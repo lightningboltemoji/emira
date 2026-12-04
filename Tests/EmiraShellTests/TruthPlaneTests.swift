@@ -17,10 +17,10 @@ private func rect(_ x: Double, _ y: Double = 0, w: Double = 640, h: Double = 460
 
 /// An `ObservedWindow` with everything but the interesting field defaulted.
 private func observed(pid: pid_t = 100, bundle: String = "com.test.app", title: String = "w",
-                      role: WindowRole = .standard, frame: Rect, minimized: Bool = false)
--> ObservedWindow {
+                      role: WindowRole = .standard, frame: Rect, minimized: Bool = false,
+                      number: CGWindowID? = nil) -> ObservedWindow {
     ObservedWindow(pid: pid, bundleId: bundle, title: title, role: role,
-                   frame: frame, isMinimized: minimized)
+                   frame: frame, isMinimized: minimized, number: number)
 }
 
 /// A `ScannedWindow` carrying a real (if unrelated) AX element — the registry only ever stores it, so
@@ -347,6 +347,74 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
             == [WindowIdentity.Rejection(observed: 0, reason: .ambiguous)])
         #expect(WindowIdentity.bind(windows, to: neither).rejections
             == [WindowIdentity.Rejection(observed: 0, reason: .ambiguous)])
+    }
+
+    @Test func aPanelOnTheWindowsFrameIsSeparatedByTheNumberAXNames() {
+        // Observed: Rex glues a cursor-effect panel over each terminal — same frame, on screen, declined
+        // as chrome on the AX side. Owner, frame and visibility all tie; the window's own number does not.
+        let windows = [observed(frame: rect(0), number: 23471)]
+        let entries = [entry(23471, frame: rect(0)), entry(23478, frame: rect(0))]
+
+        let binding = WindowIdentity.bind(windows, to: entries)
+
+        #expect(binding.rejections.isEmpty)
+        #expect(binding.matches == [WindowIdentity.Match(observed: 0, number: 23471)])
+    }
+
+    @Test func theNumberOutranksTheOnScreenGuess() {
+        // Visibility is evidence about which entry is the window; the number is the answer, so where
+        // both are present and disagree, the number is the one believed.
+        let windows = [observed(frame: rect(0), number: 1027)]
+        let entries = [entry(1027, frame: rect(0), onScreen: false), entry(2220, frame: rect(0), onScreen: true)]
+
+        #expect(WindowIdentity.bind(windows, to: entries).matches
+            == [WindowIdentity.Match(observed: 0, number: 1027)])
+    }
+
+    @Test func aLoneCandidateTheNumberDoesNotNameIsSomeoneElsesEntry() {
+        // A stale read puts window 1 where window 2 now stands, and AX has yet to list window 2. The frame
+        // alone takes 2's entry — permanently, and invisibly; the number refuses it, and the scan retries.
+        let stale = observed(frame: rect(700), number: 1)
+        let entries = [entry(1, frame: rect(0)), entry(2, frame: rect(700))]
+
+        #expect(WindowIdentity.bind([stale], to: entries).rejections
+            == [WindowIdentity.Rejection(observed: 0, reason: .noCandidate)])
+        #expect(WindowIdentity.bind([observed(frame: rect(700), number: nil)], to: entries).matches
+            == [WindowIdentity.Match(observed: 0, number: 2)])
+        #expect(WindowIdentity.bind([observed(frame: rect(0), number: 1)], to: entries).matches
+            == [WindowIdentity.Match(observed: 0, number: 1)])
+    }
+
+    @Test func theNumberOnlyChoosesAmongEntriesOnTheWindowsFrame() {
+        // It only narrows, never a match on its own. A number none of the candidates carries puts the
+        // window's own entry elsewhere — the window moved between the reads — so neither the number's entry
+        // nor the on-screen guess among the others is taken.
+        let windows = [observed(frame: rect(0), number: 99)]
+        let entries = [entry(1, frame: rect(0), onScreen: false), entry(2, frame: rect(0)),
+                       entry(99, frame: rect(700))]
+        #expect(WindowIdentity.bind(windows, to: entries).rejections
+            == [WindowIdentity.Rejection(observed: 0, reason: .noCandidate)])
+
+        let alone = [observed(frame: rect(0), number: 99)]
+        #expect(WindowIdentity.bind(alone, to: [entry(99, frame: rect(700))]).rejections
+            == [WindowIdentity.Rejection(observed: 0, reason: .noCandidate)])
+    }
+
+    @Test func withoutTheNumberTheTieStands() {
+        // The symbol gone, or the call refused: the join is exactly the public one.
+        let windows = [observed(frame: rect(0), number: nil)]
+        let entries = [entry(23471, frame: rect(0)), entry(23478, frame: rect(0))]
+
+        #expect(WindowIdentity.bind(windows, to: entries).rejections
+            == [WindowIdentity.Rejection(observed: 0, reason: .ambiguous)])
+    }
+
+    @Test func twoWindowsStackedOnOneFrameEachBindToTheirOwnNumber() {
+        let windows = [observed(frame: rect(0), number: 2), observed(frame: rect(0), number: 1)]
+        let entries = [entry(1, frame: rect(0)), entry(2, frame: rect(0))]
+
+        #expect(WindowIdentity.bind(windows, to: entries).matches
+            == [WindowIdentity.Match(observed: 0, number: 2), WindowIdentity.Match(observed: 1, number: 1)])
     }
 
     /// `WindowListEntry.current()` needs a window server, so what is pinned is the decision it turns

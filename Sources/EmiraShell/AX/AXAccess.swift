@@ -212,7 +212,7 @@ public struct AXWindow: @unchecked Sendable {
         do { return try frame.map(FrameRead.frame) ?? .gone } catch { return .unanswered }
     }
 
-    /// Every attribute emira cares about in one pass: eight round trips, once, at first sight, and up to
+    /// Every attribute emira cares about in one pass: nine round trips, once, at first sight, and up to
     /// five more only where the classifier needs them.
     ///
     /// `nil` when the element has no readable frame, or is not a window at all — `kAXWindowsAttribute`
@@ -232,7 +232,8 @@ public struct AXWindow: @unchecked Sendable {
             title: try title ?? "",
             role: role,
             frame: frame,
-            isMinimized: try isMinimized)
+            isMinimized: try isMinimized,
+            number: try WindowNumber.of(element))
     }
 
     /// `snapshot`, with up to `timeout` for each call. Set on this element alone and lifted after, since

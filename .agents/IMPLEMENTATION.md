@@ -1964,6 +1964,17 @@ invisible. Two joins run on the same scan against the same two lists: `WindowIde
 window-list entry is this AX window) and `WindowIdentity.succeed` (which arriving window is standing where a
 departed one stood). Both are pure.
 
+**`bind` weighs owner, then frame, then the window's own number.** Frame can fail two ways. An app can keep
+a second entry on a window's own rectangle — Rex glues a cursor-effect panel over every terminal, on screen
+and untitled, and Safari keeps an off-screen twin of a full-screen window — and frame cannot say which entry
+is the window. Or a frame read stale lands on another window's entry, alone on that rectangle. The number,
+where the Accessibility API names it (`WindowNumber`, `PRINCIPLES.md` §2's second exception), is the answer
+to both, and it only narrows: it keeps the candidate carrying it, and a number none of them carries puts the
+window's entry somewhere else, which is a rejection the next scan retries, never a match on the number alone.
+It is a round trip into the app like any attribute, so an app that times out on it has not answered, and the
+scan says so. Without that answer — the symbol gone, the element no window — the window server's on-screen
+flag breaks a tie where it can, and otherwise the window is unmanaged rather than guessed at.
+
 **The list is read at every level an app's own windows stand at** (`WindowListEntry.windowLevels`) — normal,
 floating, and the modal-panel level an open/save panel is presented on. Above them is chrome nothing binds to,
 and the width is the safe direction anyway: uniqueness means an extra candidate turns a match into a visible
@@ -2937,6 +2948,7 @@ emira/
     │   ├── AX/          AXAccess · AXClient · AXEnumerator · AXWriter · AXExecutor
     │   │                Observation · AXObservers · FocusIntent · FrameWrites · EnhancedUI
     │   │                PinFence (is the pin on top yet — the teleport's second fence)
+    │   │                WindowNumber (narrows the identity join — PRINCIPLES §2's second exception)
     │   ├── Capture/     CaptureService · SurfaceCache · SCKCapturer
     │   │                WindowCard (what a window kept out of capture is drawn as)
     │   │                DesktopCapturer (one display with every window taken out of it)

@@ -2,13 +2,13 @@ import CoreGraphics
 import EmiraCore
 import Foundation
 
-// Window identity, reconstructed from two public lists rather than the private `_AXUIElementGetWindow`:
-// AX knows the element, title, subrole and frame but not the window number; `CGWindowListCopyWindowInfo`
-// knows the number, owner pid and frame but hands out no AX element and (without Screen Recording) no
-// title. The join is the frame and is made exactly once per window; afterwards we key on the
-// `CGWindowID`. Parked windows get unique sliver slots partly to keep frames distinct. A match must be
-// unique or it is not a match — a mis-bind is permanent and invisible, where an unmanaged window is
-// visible and recoverable.
+// Window identity, reconstructed from two public lists: AX knows the element, title, subrole and frame but
+// not the window number; `CGWindowListCopyWindowInfo` knows the number, owner pid and frame but hands out
+// no AX element and (without Screen Recording) no title. The join is the frame — the private
+// `_AXUIElementGetWindow` (`WindowNumber`) only narrows it — and is made exactly once per window;
+// afterwards we key on the `CGWindowID`. Parked windows get unique sliver slots partly to keep frames
+// distinct. A match must be unique or it is not a match — a mis-bind is permanent and invisible, where an
+// unmanaged window is visible and recoverable.
 //
 // **A native tab group is one window, and which tab is showing is not identity.**
 // macOS tabs are real `NSWindow`s, but `kAXWindowsAttribute` lists only the *selected* one — so AX
@@ -41,15 +41,19 @@ public struct ObservedWindow: Sendable, Equatable {
     public let frame: Rect
     /// Whether the window is currently in the Dock.
     public let isMinimized: Bool
+    /// Its public number as the Accessibility API names it (`WindowNumber`) — `nil` where it will not.
+    /// Which of the entries on its frame the window is, if any; never a match on its own.
+    public let number: CGWindowID?
 
     public init(pid: pid_t, bundleId: String, title: String, role: WindowRole,
-                frame: Rect, isMinimized: Bool) {
+                frame: Rect, isMinimized: Bool, number: CGWindowID? = nil) {
         self.pid = pid
         self.bundleId = bundleId
         self.title = title
         self.role = role
         self.frame = frame
         self.isMinimized = isMinimized
+        self.number = number
     }
 }
 
@@ -173,7 +177,8 @@ public enum WindowIdentity {
         }
     }
 
-    /// Pair each observed window with the one window-list entry that has the same owner and frame.
+    /// Pair each observed window with the one window-list entry that has the same owner and frame — and,
+    /// where AX names one, the same number.
     ///
     /// - Parameter tolerance: per-edge slack in points. Small on purpose — it absorbs rounding between
     ///   two subsystems describing one rectangle; widen it and adjacent windows match each other.
@@ -194,9 +199,14 @@ public enum WindowIdentity {
             var candidates = (byPid[window.pid] ?? []).filter {
                 sameFrame($0.frame, window.frame, tolerance: tolerance)
             }
-            // Owner and frame are not always enough: Safari in native full screen carries two layer-0
-            // entries with byte-identical bounds, only one of them on screen. Consulted only after the
-            // first two facts fail to separate candidates, so an unambiguous off-screen match (minimized,
+            // Where the Accessibility API names the window's number, that is the answer, and it only narrows:
+            // it picks the window out of a panel glued to its frame, and refuses a lone candidate it does not
+            // name — a stale frame landing on another window's entry. A number elsewhere is no match.
+            if let number = window.number {
+                candidates = candidates.filter { $0.number == number }
+            }
+            // Without that answer: Safari in native full screen carries two layer-0 entries with identical
+            // bounds, only one on screen. Only ever a tiebreak, so an unambiguous off-screen match (minimized,
             // or on another Space) still binds.
             if candidates.count > 1 {
                 let live = candidates.filter(\.isOnScreen)

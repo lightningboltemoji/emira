@@ -63,11 +63,21 @@ Why this is load-bearing rather than a preference:
 **The whole toolbox:** the public Accessibility API, our own AppKit windows, ScreenCaptureKit, and Core
 Animation plus the display link on layers we own.
 
-**One private symbol, on stated terms.** The cursor is the sole exception, because no public route lets a
-background app hide the pointer at all. It is admitted only because it passes four tests, and any future
-exception is held to the same four: it does not touch SIP; it decides nothing about where a window goes, so
-failing it costs no correctness; it is reached by name at runtime, so a removed symbol is a `nil` rather than
-a binary that won't launch; and it lives in one file that a single commit could delete.
+**Two private symbols, on stated terms.** Each answers a question no public route can, and each is admitted
+only because it passes four tests, which any future exception is held to as well: it does not touch SIP;
+failing it costs no correctness, because it decides nothing about where a window goes or only narrows a choice
+the public API has already made, so that without it emira declines rather than guesses; it is reached by name
+at runtime, so a removed symbol is a `nil` rather than a binary that won't launch; and it lives in one file
+that a single commit could delete.
+
+- **The cursor** (`CursorConnection`): no public route lets a background app hide the pointer at all.
+- **A window's number** (`WindowNumber`, `_AXUIElementGetWindow`): the two public lists a window is described
+  by share only its frame, so an app's second window on that same rectangle leaves the identity join unable
+  to say which entry is which. The number only narrows what the public join found: it says which tied entry
+  is the window, and refuses a lone one that isn't. It asks a trust the cursor never did: that an answer, when
+  one comes, is right, since a wrong number among tied candidates is a mis-bind. A wrong number against a lone
+  candidate costs only an unmanaged window. The symbol has answered unchanged on every macOS emira supports,
+  and other window managers rest their whole notion of identity on it.
 
 ---
 
