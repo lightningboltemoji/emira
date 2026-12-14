@@ -132,7 +132,8 @@ public final class MockExecutor: Executor {
         // scrim the shell declined to draw is not a failure the core could act on. An `override` is
         // answered by the daemon reloading, which reaches the core as `configChanged` by its own path.
         // `setDesktopShown` tells the scrim plane what the core already knows, and asks nothing back.
-        case .extendCover, .elevateLayer, .setLayerFrame, .hideLayer, .refreshLayer, .setHoists,
+        case .extendCover, .elevateLayer, .setLayerFrame, .setLayerOpacity, .setCoverScale, .hideLayer,
+             .refreshLayer, .setHoists,
              .setPeeks, .setScrims, .setTarp, .setDesktopShown, .setCoverClearing, .keepStills,
              .raise, .closeWindow, .setCursorHidden, .warpPointer, .exec, .override:
             break

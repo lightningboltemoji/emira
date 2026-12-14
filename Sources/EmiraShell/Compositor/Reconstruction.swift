@@ -86,6 +86,7 @@ public final class Reconstruction: CoverSurface {
 
     public func raiseCover(_ bindings: [LayerBinding], onScreen: @escaping @MainActor () -> Void) {
         discardLayers()
+        overlay.setScale(1)
         overlay.setBase(store.base(of: monitor))
         // The raise must be atomic — base swap, layer creation and initial placement reach the window
         // server together, inside the transaction `CompositingExecutor` has already opened.
@@ -116,6 +117,15 @@ public final class Reconstruction: CoverSurface {
         // Total: a stale id from a closed session, or a window whose capture never arrived.
         guard let target = layers[layer] else { return }
         place(target, at: rect)
+    }
+
+    public func setLayerOpacity(_ layer: LayerId, to opacity: Double) {
+        guard let target = layers[layer] else { return }
+        target.pad.layer.opacity = Float(min(max(opacity, 0), 1))
+    }
+
+    public func setScale(_ scale: Double) {
+        overlay.setScale(CGFloat(scale))
     }
 
     public func hideLayer(_ layer: LayerId) {

@@ -31,6 +31,14 @@ public enum Effect: Sendable, Equatable, Codable {
     /// surface it built it on and the hottest path in the reducer carries nothing extra.
     case setLayerFrame(LayerId, Rect)
 
+    /// One layer's opacity this frame — a pinching cover's dissolve. A layer is opaque until told otherwise,
+    /// and a cover that is not pinching never tells it.
+    case setLayerOpacity(LayerId, Double)
+
+    /// Scale one display's window layers about the display's centre this frame — a pinching cover's
+    /// shrink and pop. The desktop behind them holds still. Every cover is raised at `1`.
+    case setCoverScale(MonitorId, Double)
+
     /// The floats to stand in for, bottom→top, each either showing or ready to — and take down every
     /// one not named. The whole set every time: a replacement, which the shell diffs. Unacked and gating
     /// nothing, so a machine that cannot film a still simply never sees one appear.

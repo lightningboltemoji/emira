@@ -186,6 +186,12 @@ import EmiraCore
         func setLayerFrame(_ layer: LayerId, to rect: Rect) {
             timeline.record("blit(\(layer.raw)@\(Int(rect.minX)))")
         }
+        func setLayerOpacity(_ layer: LayerId, to opacity: Double) {
+            timeline.record("opacity(\(layer.raw)=\(opacity))")
+        }
+        func setScale(on monitor: MonitorId, _ scale: Double) {
+            timeline.record("scale@\(monitor.raw)(\(scale))")
+        }
         func hideLayer(_ layer: LayerId) {
             timeline.record("hide(\(layer.raw))")
         }
@@ -458,6 +464,8 @@ import EmiraCore
         #expect(CompositingExecutor.plane(of: .beginTransition(MonitorId(1), [])) == .presentation)
         #expect(CompositingExecutor.plane(of: .extendCover(MonitorId(1), [])) == .presentation)
         #expect(CompositingExecutor.plane(of: .setLayerFrame(LayerId(1), .zero)) == .presentation)
+        #expect(CompositingExecutor.plane(of: .setLayerOpacity(LayerId(1), 0.5)) == .presentation)
+        #expect(CompositingExecutor.plane(of: .setCoverScale(MonitorId(1), 0.9)) == .presentation)
         #expect(CompositingExecutor.plane(of: .endTransition(MonitorId(1))) == .presentation)
         #expect(CompositingExecutor.plane(of: .setFrame(WindowId(1), .zero)) == .truth)
         #expect(CompositingExecutor.plane(of: .park(WindowId(1), .zero)) == .truth)
@@ -579,6 +587,18 @@ import EmiraCore
                           .setLayerFrame(LayerId(3), Self.rect(30))], feedback: log.sink)
 
         #expect(timeline.entries == ["beginFrame", "blit(1@10)", "blit(2@20)", "blit(3@30)", "endFrame"])
+    }
+
+    /// A pinch's frame is its scale, then each layer's rect and opacity — one transaction, so the strip
+    /// never shrinks a frame ahead of the layers inside it.
+    @Test func aPinchingFrameLandsInOneTransaction() {
+        let (executor, _, _, timeline, log) = Self.harness()
+        executor.execute([.setCoverScale(MonitorId(1), 0.9),
+                          .setLayerFrame(LayerId(1), Self.rect(10)), .setLayerOpacity(LayerId(1), 0.5)],
+                         feedback: log.sink)
+
+        #expect(timeline.entries == ["beginFrame", "scale@1(0.9)", "blit(1@10)", "opacity(1=0.5)",
+                                     "endFrame"])
     }
 
     @Test func aTruthOnlyBatchOpensNoFrame() {
@@ -882,6 +902,10 @@ import EmiraCore
         func setLayerFrame(_ layer: LayerId, to rect: Rect) {
             timeline.record("blit\(name)(\(layer.raw)@\(Int(rect.minX)))")
         }
+        func setLayerOpacity(_ layer: LayerId, to opacity: Double) {
+            timeline.record("opacity\(name)(\(layer.raw)=\(opacity))")
+        }
+        func setScale(_ scale: Double) { timeline.record("scale\(name)(\(scale))") }
         func hideLayer(_ layer: LayerId) { timeline.record("hide\(name)(\(layer.raw))") }
         func refreshLayer(_ layer: LayerId) { timeline.record("refresh\(name)(\(layer.raw))") }
         func refreshVeils() { timeline.record("veils\(name)") }
@@ -923,9 +947,17 @@ import EmiraCore
         compositor.elevate(LayerId(3))
         compositor.refreshLayer(LayerId(1))
         compositor.hideLayer(LayerId(2))
+        compositor.setLayerOpacity(LayerId(3), to: 0.5)
         #expect(timeline.entries == ["raise@1(1,2)", "raise@2(3)",
                                      "blit@1(1@10)", "blit@2(3@20)", "elevate@2(3)", "refresh@1(1)",
-                                     "hide@1(2)"])
+                                     "hide@1(2)", "opacity@2(3=0.5)"])
+    }
+
+    /// A pinch is one display's, so its scale reaches that display's surface and no other.
+    @Test func aScaleGoesToTheDisplayItNames() {
+        let (compositor, _, timeline) = Self.plane(2)
+        compositor.setScale(on: MonitorId(2), 0.9)
+        #expect(timeline.entries == ["scale@2(0.9)"])
     }
 
     /// A layer whose cover has come down is routable by nobody — total, rather than fanned out to

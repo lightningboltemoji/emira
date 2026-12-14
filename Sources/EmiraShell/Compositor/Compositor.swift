@@ -131,6 +131,14 @@ public final class Compositor: CoverPlane {
         surface(of: layer)?.setLayerFrame(layer, to: rect)
     }
 
+    public func setLayerOpacity(_ layer: LayerId, to opacity: Double) {
+        surface(of: layer)?.setLayerOpacity(layer, to: opacity)
+    }
+
+    public func setScale(on monitor: MonitorId, _ scale: Double) {
+        surfaces[monitor]?.setScale(scale)
+    }
+
     public func hideLayer(_ layer: LayerId) {
         surface(of: layer)?.hideLayer(layer)
     }

@@ -1522,6 +1522,8 @@ public enum Engine {
         /// The display this is the geometry of. An edit that changes what two screens show carries one
         /// snapshot each, and each drives its own display's cover.
         let monitor: MonitorId
+        /// The workspace this display was showing — what a pinch fades out (`Pinch`).
+        let shown: WorkspaceName
         /// The in-flight column widths both calls resolve against.
         let widths: [ColumnId: Double]
         /// Where every window on every workspace **this display holds** sat under the geometry we are
@@ -1535,7 +1537,7 @@ public enum Engine {
         func including(_ id: WindowId, at frame: Rect) -> StructuralSnapshot {
             var frames = self.frames
             frames[id] = frame
-            return StructuralSnapshot(monitor: monitor, widths: widths, frames: frames,
+            return StructuralSnapshot(monitor: monitor, shown: shown, widths: widths, frames: frames,
                                       departing: departing)
         }
     }
@@ -1568,6 +1570,7 @@ public enum Engine {
         for pin in metrics.pinFrames { frames[pin.window] = pin.frame }
         return StructuralSnapshot(
             monitor: monitor,
+            shown: shown,
             widths: widths,
             frames: frames,
             departing: s.workspaces[shown].visibleWindowIds(scrollOffset: start, metrics: metrics))
@@ -1820,8 +1823,15 @@ public enum Engine {
                       !approximatelyEqual(was, now) else { return nil }
                 return (id, was.delta(from: now))
             }
+            // **A display whose workspace changed pinches**, under that setting: the strips dissolve
+            // where they stand rather than travel, and only a window the edit carried from the one being
+            // left onto the one arriving is put in motion (`Pinch`).
+            let pinching = s.config.workspaceSwitch == .pinch && s.config.transitionMode.animates
+                && old.shown != shown
+            let movers = Set(old.departing.filter { s.workspaces.workspace(of: $0) == shown })
             if s.config.transitionMode.animates {
-                for move in moves {
+                for move in moves where !pinching || movers.contains(move.id)
+                    || s.workspaces.workspace(of: move.id) == nil {
                     s.motion.displaceWindow(move.id, by: move.delta, params: s.config.moveSpring,
                                             on: monitor)
                 }
@@ -1844,6 +1854,10 @@ public enum Engine {
             }
 
             effects += driveTransition(&s, on: monitor, to: end, scope: scope)
+            if pinching {
+                s.motion.beginPinch(from: old.shown, to: shown, movers: movers,
+                                    width: metrics.workingArea.width, on: monitor)
+            }
             // After `driveTransition`: `elevate` no-ops without a session, and that is where one is
             // born. Named on every cover that draws it — a window crossing displays is on two.
             if let mover { s.motion.elevate(mover, on: monitor) }
@@ -3105,11 +3119,11 @@ public enum Engine {
     /// scrolling off-view glides off the screen edge here while its real counterpart sits at a corner
     /// sliver. A pure read, in z-order, over the strips this display holds. Each frame is one derived
     /// rect plus three independent animated quantities: scroll offset, column widths (resize only),
-    /// displacement (structural edit).
+    /// displacement (structural edit) — and, on a pinching cover, a scale and each layer's opacity.
     ///
-    /// **One effect per binding, always** — the invariant `Effect.extendCover` asserts. A scope is fixed
-    /// when its session opens and ownership can move underneath it, so a binding this display has no
-    /// geometry for is hidden, never skipped.
+    /// **A frame for every binding, always** — the invariant `Effect.extendCover` asserts. A scope is
+    /// fixed when its session opens and ownership can move underneath it, so a binding this display has
+    /// no geometry for is hidden, never skipped.
     private static func emitLayerFrames(_ s: State, on monitor: MonitorId) -> [Effect] {
         guard let metrics = s.metrics(of: monitor), let shown = s.monitors.shown(on: monitor),
               let session = s.motion.transition(of: monitor) else { return [] }
@@ -3130,11 +3144,40 @@ public enum Engine {
                                            widths: s.motion.currentColumnWidths) else { continue }
             frames[id] = frame
         }
-        return session.bindings.map { binding in
-            guard let frame = frames[binding.window] else { return .hideLayer(binding.layer) }
-            return .setLayerFrame(binding.layer,
-                                  frame.displaced(by: s.motion.displacement(of: binding.window)))
+        // A cover still capturing has no layers to scale.
+        guard let pinch = session.pinch, !session.bindings.isEmpty else {
+            return session.bindings.map { binding in
+                guard let frame = frames[binding.window] else { return .hideLayer(binding.layer) }
+                return .setLayerFrame(binding.layer,
+                                      frame.displaced(by: s.motion.displacement(of: binding.window)))
+            }
         }
+        // A pinch draws every workspace still present where it stands on screen — at its remembered
+        // scroll, against this display, whichever display holds it now — and each at its presence. The
+        // shell scales the whole strip; a mover keeps its displacement and is drawn whole.
+        var standing: [WorkspaceName: [WindowId: Rect]] = [:]
+        func frame(of id: WindowId, on home: WorkspaceName?) -> Rect? {
+            guard let home, home != shown, pinch.presence(of: home) > 0 else { return frames[id] }
+            if standing[home] == nil {
+                standing[home] = s.workspaces[home].naturalFrames(
+                    scrollOffset: s.workspaces[scrollOffsetOf: home], metrics: metrics,
+                    widths: s.motion.currentColumnWidths)
+            }
+            return standing[home]?[id]
+        }
+        var effects: [Effect] = [.setCoverScale(monitor, pinch.scale.current)]
+        for binding in session.bindings {
+            let home = s.workspaces.workspace(of: binding.window)
+            guard let rect = frame(of: binding.window, on: home) else {
+                effects.append(.hideLayer(binding.layer))
+                continue
+            }
+            let presence = pinch.movers.contains(binding.window) ? 1 : home.map(pinch.presence(of:)) ?? 1
+            effects += [.setLayerFrame(binding.layer,
+                                       rect.displaced(by: s.motion.displacement(of: binding.window))),
+                        .setLayerOpacity(binding.layer, presence)]
+        }
+        return effects
     }
 
     /// Cross-fade `monitor`'s cover out iff its transition is fully done — cover raised, every scoped AX

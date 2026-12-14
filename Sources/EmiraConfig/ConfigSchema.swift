@@ -708,6 +708,12 @@ public enum ConfigSchema {
                 help: "How a window's still is painted into a rect it no longer fits.",
                 section: .animation),
 
+        Setting("animation.workspace", \.workspaceSwitch, .word,
+                label: "Workspace switch",
+                help: "How a workspace switch moves: slide stacks workspaces a screen apart; pinch "
+                    + "dissolves between them.",
+                section: .animation),
+
         Setting("animation.cover", \.coverMode, .word,
                 label: "Cover mode",
                 help: "exact waits for new screenshots; immediate reuses old ones; immediate-fresh retakes them in the background.",

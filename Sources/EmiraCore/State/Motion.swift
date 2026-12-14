@@ -2,9 +2,9 @@ import Foundation
 import EmiraMotion
 
 // The animation half of core `State`, alongside `World` (truth) and `Layout` (structure). It holds the
-// three animated quantities — each display's viewport offset, each in-flight column's resolved width,
-// and each in-flight window's displacement — plus the ephemeral transition sessions (the cover
-// lifecycle), one per display.
+// animated quantities — each display's viewport offset, each in-flight column's resolved width, each
+// in-flight window's displacement, the guide's focus ring, and a cover's pinch — plus the ephemeral
+// transition sessions (the cover lifecycle), one per display.
 //
 // The core owns the clock: every quantity is an `Animator` (`{current, velocity, target}`) that `Motion`
 // advances itself on `Event.tick(dt)`, never a `CAAnimation`. That is what makes interruption pure
@@ -110,6 +110,9 @@ public struct TransitionSession: Sendable, Equatable, Codable {
     /// filmed under, and so the one the stand-ins must be shadowed for. Held rather than read per
     /// binding, so a window a retarget adds later joins a cover whose windows agree about it.
     public private(set) var focusedWindow: WindowId?
+
+    /// The workspace switch this cover is drawing as a pinch, or `nil` — a cover that is not pinching.
+    public internal(set) var pinch: Pinch?
 
     init(windows: [WindowId], elevated: WindowId? = nil) {
         self.phase = .capturing
@@ -402,7 +405,12 @@ public struct Motion: Sendable, Equatable, Codable {
     /// would raise onto geometry it had already finished travelling to.
     public mutating func advance(by dt: Double, on monitors: [MonitorId],
                                  holding contents: MonitorContents) {
-        for id in monitors { withViewport(id) { $0.offset.advance(by: dt) } }
+        for id in monitors {
+            withViewport(id) {
+                $0.offset.advance(by: dt)
+                $0.transition?.pinch?.advance(by: dt)
+            }
+        }
         for id in contents.windows { windowAnimators[id]?.advance(by: dt) }
         for id in contents.columns { columnWidths[id]?.advance(by: dt) }
     }
@@ -428,6 +436,7 @@ public struct Motion: Sendable, Equatable, Codable {
     /// displays are two presentation planes, and one settling is not the other's business.
     public func isSettled(on id: MonitorId, holding contents: MonitorContents) -> Bool {
         Self.arrived(offset(of: id))
+            && (transition(of: id)?.pinch?.isSettled ?? true)
             && contents.windows.allSatisfy { windowAnimators[$0].map(Self.arrived) ?? true }
             && contents.columns.allSatisfy { columnWidths[$0].map(Self.arrived) ?? true }
     }
@@ -435,7 +444,9 @@ public struct Motion: Sendable, Equatable, Codable {
     /// Whether *nothing* anywhere is still travelling — the frame clock's question, which is one clock
     /// for every display (D9) and so asks across all of them.
     public var isSettled: Bool {
-        viewports.values.allSatisfy { Self.arrived($0.offset) }
+        viewports.values.allSatisfy {
+            Self.arrived($0.offset) && ($0.transition?.pinch?.isSettled ?? true)
+        }
             && windowAnimators.values.allSatisfy(Self.arrived)
             && columnWidths.values.allSatisfy(Self.arrived)
     }
@@ -667,6 +678,19 @@ public struct Motion: Sendable, Equatable, Codable {
     /// desktop by the edit that opened the session. Total, so call sites append it unconditionally.
     public mutating func carry(_ window: WindowId, on id: MonitorId?) {
         withViewport(id) { $0.transition?.carry(window) }
+    }
+
+    /// Draw `id`'s open transition as a pinch from `leaving` to `arriving`, carrying on from any pinch
+    /// already in flight there. A re-aim, so it bumps `retargetGeneration` and the hold deadline re-arms.
+    public mutating func beginPinch(from leaving: WorkspaceName, to arriving: WorkspaceName,
+                                    movers: Set<WindowId>, width: Double, on id: MonitorId?) {
+        withViewport(id) {
+            guard var session = $0.transition else { return }
+            $0.retargetGeneration &+= 1
+            session.pinch = Pinch(from: leaving, to: arriving, movers: movers, width: width,
+                                  interrupting: session.pinch)
+            $0.transition = session
+        }
     }
 
     /// The layer `id`'s cover draws on top, or `nil` — no session, nothing elevated, or no cover yet.

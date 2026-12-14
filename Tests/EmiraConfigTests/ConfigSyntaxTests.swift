@@ -1332,6 +1332,16 @@ import EmiraCore
         #expect(try ConfigSyntaxTests.parse("[animation]\nwindow = \"stretch\"\n").windowAnimation == .stretch)
     }
 
+    // `animation.workspace`
+
+    @Test func theWorkspaceSwitchSlidesUntilAskedOtherwise() throws {
+        #expect(try ConfigSyntaxTests.parse("").workspaceSwitch == .slide)
+        #expect(try ConfigSyntaxTests.parse("[animation]\nworkspace = \"pinch\"\n").workspaceSwitch == .pinch)
+        #expect(ConfigSyntaxTests.diagnostic("[animation]\nworkspace = \"zoom\"\n")
+                == .badValue(line: 2, key: "animation.workspace",
+                             message: "must be \"slide\" or \"pinch\", not \"zoom\""))
+    }
+
     /// The diagnostic lists the legal words *off the type*, so a third `WindowAnimation` case would be
     /// named here with nothing in the schema to update.
     @Test func anUnknownWordIsRefusedAndTheLegalOnesNamed() {

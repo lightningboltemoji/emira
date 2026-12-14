@@ -33,6 +33,13 @@ public protocol CoverSurface: AnyObject {
     /// Move one reconstruction layer to `rect` (core top-left coordinates) for this frame.
     func setLayerFrame(_ layer: LayerId, to rect: Rect)
 
+    /// Set one layer's opacity for this frame. No-op for an absent layer.
+    func setLayerOpacity(_ layer: LayerId, to opacity: Double)
+
+    /// Scale the window layers about the display's centre for this frame, the desktop behind them still.
+    /// Every raise starts at `1`.
+    func setScale(_ scale: Double)
+
     /// Take one layer off the screen without dropping it — the core has no rect for it this frame. The
     /// next `setLayerFrame` brings it back. No-op for an absent layer.
     func hideLayer(_ layer: LayerId)
@@ -85,6 +92,12 @@ public protocol CoverPlane: AnyObject {
 
     /// Move one reconstruction layer to `rect` this frame, on whichever display holds it.
     func setLayerFrame(_ layer: LayerId, to rect: Rect)
+
+    /// Set one layer's opacity for this frame, on whichever display holds it.
+    func setLayerOpacity(_ layer: LayerId, to opacity: Double)
+
+    /// Scale `monitor`'s window layers about its centre for this frame.
+    func setScale(on monitor: MonitorId, _ scale: Double)
 
     /// Take one layer off the screen until it is placed again, on whichever display holds it.
     func hideLayer(_ layer: LayerId)
@@ -295,7 +308,7 @@ public final class CompositingExecutor: Executor {
     static func plane(of effect: Effect) -> Plane {
         switch effect {
         case .beginTransition, .extendCover, .elevateLayer, .setLayerFrame, .hideLayer, .refreshLayer,
-             .endTransition, .setCoverClearing:
+             .endTransition, .setCoverClearing, .setLayerOpacity, .setCoverScale:
             return .presentation
         case .capture, .keepStills:
             return .capture
@@ -352,6 +365,11 @@ public final class CompositingExecutor: Executor {
             case .setLayerFrame(let layer, let rect):
                 surface.setLayerFrame(layer, to: rect)
                 blitted = true
+            case .setLayerOpacity(let layer, let opacity):
+                // Not counted as a blit: it rides beside its layer's `setLayerFrame`, which is.
+                surface.setLayerOpacity(layer, to: opacity)
+            case .setCoverScale(let monitor, let scale):
+                surface.setScale(on: monitor, scale)
             case .hideLayer(let layer):
                 // Not counted as a blit: a stand-in leaving the screen is a correction, not a frame of
                 // motion, and the pass that emits it emits the moving layers' frames in the same run.

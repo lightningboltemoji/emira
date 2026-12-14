@@ -28,6 +28,15 @@ public enum TransitionMode: String, Sendable, Equatable, Codable, CaseIterable {
     public var animates: Bool { self == .smooth }
 }
 
+/// How a display moves from one workspace to another.
+public enum WorkspaceSwitch: String, Sendable, Equatable, Codable, CaseIterable {
+    /// Every workspace a screen above or below the one shown, and the switch slides between them.
+    case slide
+    /// The strip shrinks toward the display's centre, the workspace being left fades out to the
+    /// wallpaper, the one arriving fades in, and the strip pops back to full size (`Pinch`).
+    case pinch
+}
+
 /// When a cover may go up — once every window in it is exact, or the moment the desktop behind it is —
 /// and how old the stills standing in may be. `WindowAnimation`'s question, what to paint where the
 /// pixels aren't there yet, asked in time; no mode changes a frame of emitted geometry.
@@ -408,6 +417,9 @@ public struct Config: Sendable, Equatable, Codable {
     /// by the compositor, never the reducer — the core's emitted geometry is identical under both,
     /// and the two differ only when a window's rect stops matching the still captured of it.
     public var windowAnimation: WindowAnimation
+    /// How a switch between workspaces moves. Read by the reducer, under `transition = smooth` alone —
+    /// `snap` has nothing to animate, and `off` no cover to draw it on.
+    public var workspaceSwitch: WorkspaceSwitch
     /// When a cover may be raised. Read by the capture plane, never the reducer: what changes is when a
     /// window is deemed to *have* pixels, not what the core does once every scoped one does.
     public var coverMode: CoverMode
@@ -479,6 +491,7 @@ public struct Config: Sendable, Equatable, Codable {
         unfocusedOpacity: Double = 1,
         unfocusedBlur: Double = 0,
         windowAnimation: WindowAnimation = .stretch,
+        workspaceSwitch: WorkspaceSwitch = .slide,
         coverMode: CoverMode = .exact,
         motionBlur: MotionBlur = MotionBlur(),
         transitionMode: TransitionMode = .smooth,
@@ -511,6 +524,7 @@ public struct Config: Sendable, Equatable, Codable {
         self.unfocusedOpacity = unfocusedOpacity
         self.unfocusedBlur = unfocusedBlur
         self.windowAnimation = windowAnimation
+        self.workspaceSwitch = workspaceSwitch
         self.coverMode = coverMode
         self.motionBlur = motionBlur
         self.transitionMode = transitionMode

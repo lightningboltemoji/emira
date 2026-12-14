@@ -174,6 +174,12 @@ public final class Overlay: NSObject {
         return mask
     }
 
+    /// Scale the window layers about the display's centre — a pinch. The base holds still: the desktop
+    /// is what the strip shrinks away from. Called inside a frame's transaction, so nothing animates it.
+    public func setScale(_ scale: CGFloat) {
+        strip.transform = CATransform3DMakeScale(scale, scale, 1)
+    }
+
     /// Put this transition's captured desktop behind the window layers, or `nil` for the black fill.
     /// Set at every raise, not once — an out-of-scope window may have moved or closed meanwhile.
     public func setBase(_ image: CGImage?) {

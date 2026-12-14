@@ -130,7 +130,8 @@ public final class AXExecutor: Executor {
             // new `Effect` case must be assigned a home rather than falling through.
             case .capture, .keepStills, .setHoists, .setPeeks, .setScrims, .setTarp, .setDesktopShown,
                  .setCoverClearing,
-                 .beginTransition, .extendCover, .elevateLayer, .setLayerFrame,
+                 .beginTransition, .extendCover, .elevateLayer, .setLayerFrame, .setLayerOpacity,
+                 .setCoverScale,
                  .hideLayer, .refreshLayer, .endTransition, .setCursorHidden, .warpPointer, .exec,
                  .override:
                 break

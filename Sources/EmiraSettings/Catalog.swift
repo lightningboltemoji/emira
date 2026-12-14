@@ -237,8 +237,11 @@ public enum Catalog {
     /// - `animation.hold-timeout` bounds **the cover**, and a preview has no cover: no truth plane,
     ///   nothing to place, nothing that can refuse. A take miming one would have to invent both a hung
     ///   app and a cover to drop, and would be teaching a mechanism the mock does not have.
+    /// - `animation.workspace` is how one workspace gives way to another, and the mock is a single
+    ///   workspace — the reason the workspace verbs give (`oneWorkspace`).
     public static let notDemonstrable: Set<String> = [
         "animation.hold-timeout",
+        "animation.workspace",
     ]
 
     /// The settings whose demonstration is more than their section's set at rest. Everything answering

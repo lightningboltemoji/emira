@@ -40,7 +40,7 @@ Four invariants hold this together. They are the whole design:
 1. **`EmiraCore` imports no framework.** Foundation + `EmiraMotion`, nothing else. If a thing can't be a value
    type or an exhaustive `enum`, it lives in the shell. This is what makes the brain unit-testable in isolation.
 2. **The core owns animation time.** No `CAAnimation` tweening. The core holds `{current, velocity, target}` per
-   animated quantity and advances them on `Event.tick(dt)`; the shell just blits `layer.frame` each frame.
+   animated quantity and advances them on `Event.tick(dt)`; the shell just blits each frame's layer geometry.
    Retargeting mid-flight is pure arithmetic (new target, keep velocity), not a `presentationLayer` teardown.
 3. **Effects can fail, and failure is just another event.** Every effect may feed a result back — `axLanded`,
    `axFailed`, `captureReady`, `coverOnScreen`, `coverUnavailable`, `crossfadeDone`, `holdTimeout`. The reducer
@@ -677,7 +677,7 @@ set outstanding to wait on, which is the timeout's own definition rather than an
 once as a join over `State` (`closeTransition` / `abortTransition`) rather than repeated at four teardown
 sites — a latch outliving its cover would drive a viewport with nothing to hide it and no clock to paint it.
 
-### The four animated quantities
+### The five animated quantities
 
 Never two authorities on one number.
 
@@ -706,11 +706,25 @@ Never two authorities on one number.
    outlives the cover by design). Hence `needsFrames = isTransitioning || !isFocusRingSettled`, while
    `syncHold` reads the first term alone. Gated on `guide.preview.enabled` and not on "any guide is on": the
    names guide has no travelling ring, so the animator must not exist for its sake.
+5. **The pinch** — a workspace switch drawn as `[animation] workspace = "pinch"` asks for (`Pinch`): the
+   strip's **scale** about the display's centre, a spring down to a floor 80 pt in from each side edge and a
+   livelier one back past `1`, and a **presence** per workspace — the one being left fades out to the
+   wallpaper and only then does the one arriving fade in, so two workspaces are never on screen at once. The
+   rule for when is one line: under `smooth`, **a display whose shown workspace an edit changes pinches**
+   (`StructuralSnapshot.shown`), whichever verb or focus report changed it; one whose workspace stays put
+   keeps its motion. It lives on the `TransitionSession`, so it ends with the cover and no teardown knows it
+   exists; it is in `isSettled`, so the cover holds until the pop is over; and `beginPinch` bumps
+   `retargetGeneration`, since it re-aims what the cover is drawing. A switch landing on a pinch in flight
+   carries it on — every workspace from the presence it has, the scale at the speed it is going — so a
+   quick 1→2→3 or 1→2→1 never jumps. What it does **not** absorb is (3): a window the edit carries from one
+   workspace onto the other (`move-to-workspace-and-focus`) keeps its displacement and is drawn whole, the
+   one thing moving through the dissolve.
 
 Every emitted layer frame is one expression: `naturalFrames` resolved at (1) and (2) — the live offset and the
-live widths — then `.displaced(by:)` (3). The preview guide draws the _same_ expression at another scale, which
-is why off-screen columns, vertical workspace slides and animated resizes all arrive there at no cost
-(`emitLayerFrames`, `GuideModel`).
+live widths — then `.displaced(by:)` (3). A pinching cover adds (5) on top: one scale for the whole strip, an
+opacity per layer, and every workspace still present drawn where it stands on screen rather than a screen
+away. The preview guide draws the expression without (5) at another scale, which is why off-screen columns,
+vertical workspace slides and animated resizes all arrive there at no cost (`emitLayerFrames`, `GuideModel`).
 
 Departures, arrivals, close, minimize, hide, `move-window`, `consume-or-expel`, `cycle-height` and boot
 adoptions all ride the one structural-edit path. A departure simply lacks a _mover_; an arrival is seeded with
@@ -1033,7 +1047,8 @@ displays by a name, rather than a second opinion about which display is looking 
   screen rather than two that agree by coincidence.
 - **The vertical term is a _sign_, not a distance** (`Workspaces.verticalOffset`): every off-screen workspace
   sits exactly one screen away, so `1 → z` animates the same screen as `1 → 2`. Presentation-plane only — on the
-  truth plane an off-workspace window is simply parked.
+  truth plane an off-workspace window is simply parked. It is the **slide's** term: a pinch draws no workspace
+  a screen away, but every one it still shows where it stands (§6, the fifth animated quantity).
 - **The cross-strip move is one call**, because the decomposition passes through a state with a window on _no_
   strip, where a placement pass landing in between leaves a real window wherever it happens to be. Internal,
   so `State.move` is the only way in — see the joins in §6.

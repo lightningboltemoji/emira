@@ -29,9 +29,10 @@ import EmiraCore
             #expect(ConfigSchema.setting(for: key) != nil,
                     "`\(key)` is on notDemonstrable but is not a setting")
         }
-        // A list that grows is a plan going quiet about what it can't show. It is down to one — the
-        // cover's own timeout, which a preview with no cover has nothing to mime.
-        #expect(Catalog.notDemonstrable.count <= 1)
+        // A list that grows is a plan going quiet about what it can't show. It is down to two — the
+        // cover's own timeout, which a preview with no cover has nothing to mime, and the workspace
+        // switch, which a mock holding one workspace has no second one to switch to.
+        #expect(Catalog.notDemonstrable.count <= 2)
     }
 
     @Test func aSettingWithNoTakeOfItsOwnFallsBackToItsSectionsSet() throws {

@@ -98,6 +98,11 @@ hold-timeout = 1
 # One of "stretch", "crop".
 window = "stretch"
 
+# How a workspace switch moves: slide stacks workspaces a screen apart; pinch dissolves between
+# them.
+# One of "slide", "pinch".
+workspace = "slide"
+
 # exact waits for new screenshots; immediate reuses old ones; immediate-fresh retakes them in
 # the background.
 # One of "exact", "immediate", "immediate-fresh".

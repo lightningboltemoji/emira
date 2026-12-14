@@ -86,7 +86,8 @@ public final class PointerExecutor: Executor {
                  .setDesktopShown,
                  .setCoverClearing, .confirmFocus, .beginTransition,
                  .extendCover,
-                 .elevateLayer, .setLayerFrame, .hideLayer, .refreshLayer, .endTransition, .focus,
+                 .elevateLayer, .setLayerFrame, .setLayerOpacity, .setCoverScale, .hideLayer, .refreshLayer,
+                 .endTransition, .focus,
                  .restoreFocus, .focusNothing, .raise, .closeWindow, .exec, .override:
                 break
             }
