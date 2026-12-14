@@ -1106,6 +1106,19 @@ import EmiraCore
                 + "'focus': bad argument 'lefft' — expected <left|right|up|down>")
     }
 
+    /// The debug commands are the CLI's alone, so a binding naming one is a line number, not a chord
+    /// that reaches the daemon.
+    @Test func aDebugCommandCannotBeBound() {
+        let error = Self.diagnostic("""
+        [keys]
+        alt-d = "debug move com.apple.Terminal 3"
+        """)
+        #expect(error?.line == 2)
+        #expect(error?.description
+                == "line 2: 'keys.alt-d' must be a command — "
+                + "'debug' is a debug command — it runs from the CLI, and cannot be bound")
+    }
+
     /// `config override` names a setting, so this file can check the binding the core could only parse — and a
     /// typo is a line number rather than a press that is logged and does nothing.
     @Test func anOverrideBindingIsCheckedAgainstTheSchema() throws {

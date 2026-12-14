@@ -36,7 +36,7 @@ import Testing
         .moveToMonitorAndFocus(.next), .moveToMonitorAndFocus(.direction(.up)),
         .moveWorkspaceToMonitor(.previous), .moveWorkspaceToMonitor(.index(3)),
         .moveWorkspaceToMonitorAndFocus(.next), .moveWorkspaceToMonitorAndFocus(.direction(.left)),
-        .closeWindow, .centerColumn, .dumpState, .watch,
+        .closeWindow, .centerColumn, .watch,
         .exec("ghostty"), .exec("osascript -e 'tell application \"Ghostty\" to new window'"),
         .override(.set(key: "layout.width-presets", value: "[0.5, 1]")),
         .override(.toggle(key: "focus.unfocused-opacity", value: "1")),
@@ -176,7 +176,6 @@ import Testing
                 "move-workspace-to-monitor-and-focus <N|left|right|up|down|next|prev>",
             "exec": "exec <shell command>",
             "config": "config override [toggle] <key> <value> | override reset [<key>]",
-            "debug": "debug",
             "watch": "watch",
         ]
         #expect(Set(expected.keys) == Set(Vocabulary.verbs.map(\.name)))
@@ -226,13 +225,13 @@ import Testing
         #expect(Command.fullscreen(.toggle).words == ["fullscreen", "toggle"])
         #expect(Command.cycleWidth.words == ["cycle-width"])
         #expect(Command.closeWindow.words == ["close-window"])
-        // `emira debug` is the documented user-facing verb for `dumpState`.
-        #expect(Command.dumpState.words == ["debug"])
+        #expect(Command.debug(.state).words == ["debug"])
+        #expect(Command.debug(.move(.app("com.apple.Terminal"), to: WorkspaceName("3")!)).words
+                == ["debug", "move", "com.apple.Terminal", "3"])
         #expect(Command.watch.words == ["watch"])
     }
 
     @Test func aliasesParseToTheSameCommand() throws {
-        #expect(try Command.parse(["dump-state"]) == .dumpState)
         #expect(try Command.parse(["focus-workspace", "prev"]) == .focusWorkspace(.previous))
         #expect(try Command.parse(["move-to-workspace", "prev"]) == .moveToWorkspace(.previous))
         // `prev-non-empty` is the short spelling; `previous-non-empty` is what `words` emits.
@@ -431,12 +430,65 @@ import Testing
         }
     }
 
-    /// An alias in, the canonical name out — so the message reads the same however it was typed.
-    @Test func errorsNameTheCanonicalVerbEvenAfterAnAlias() throws {
-        let error = try #require(throws: CommandSyntaxError.self) {
-            try Command.parse(["dump-state", "now"])
+    // The debug commands — spelled beside the vocabulary, and refused by it
+
+    static let debugs: [DebugCommand] = [
+        .state,
+        .move(.id(WindowId(12)), to: WorkspaceName("3")!),
+        .move(.app("com.apple.Terminal"), to: WorkspaceName("z")!),
+        .move(.app("/opt/tools/bin/rex"), to: .first),
+    ]
+
+    @Test func everyDebugCommandRoundTripsThroughItsWords() throws {
+        for command in Self.debugs {
+            #expect(try DebugCommand.parse(command.words) == command,
+                    "round-trip changed \(command) (spelled '\(command.words.joined(separator: " "))')")
         }
-        #expect(error == .tooManyArguments(verb: "debug", extra: ["now"]))
+    }
+
+    /// **Not the vocabulary.** Every surface but the CLI parses through `Command.parse`, so a `[keys]`
+    /// binding naming one is refused by name rather than reaching the daemon from a keystroke.
+    @Test func theVocabularyRefusesEveryDebugCommand() throws {
+        for command in Self.debugs {
+            #expect(throws: CommandSyntaxError.debugCommand("debug")) {
+                try Command.parse(Command.debug(command).words)
+            }
+        }
+        #expect(throws: CommandSyntaxError.debugCommand("dump-state")) {
+            try Command.parse(line: "dump-state")
+        }
+        #expect(Vocabulary.verb(named: "debug") == nil)
+    }
+
+    @Test func debugOpensUnderBothItsNames() {
+        #expect(DebugCommand.opens("debug"))
+        #expect(DebugCommand.opens("dump-state"))
+        #expect(!DebugCommand.opens("watch"))
+    }
+
+    /// A number is a window; anything else is an app — so an id is never read as a bundle.
+    @Test func aDebugMoveReadsANumberAsAWindowAndAnythingElseAsAnApp() throws {
+        #expect(try DebugCommand.parse(["move", "7", "2"]) == .move(.id(WindowId(7)), to: WorkspaceName("2")!))
+        #expect(try DebugCommand.parse(["move", "com.apple.Safari", "a"])
+                == .move(.app("com.apple.Safari"), to: WorkspaceName("a")!))
+    }
+
+    @Test func aDebugMoveSaysWhichWayItWasWrong() throws {
+        let grammar = "<window-id|bundle-id> <0-9|a-z>"
+        #expect(throws: CommandSyntaxError.missingArgument(verb: "debug move", expected: grammar)) {
+            try DebugCommand.parse(["move", "7"])
+        }
+        #expect(throws: CommandSyntaxError.badArgument(verb: "debug move", value: "next",
+                                                       expected: "<0-9|a-z>")) {
+            try DebugCommand.parse(["move", "7", "next"])
+        }
+        #expect(throws: CommandSyntaxError.tooManyArguments(verb: "debug move", extra: ["now"])) {
+            try DebugCommand.parse(["move", "7", "2", "now"])
+        }
+        #expect(throws: CommandSyntaxError.badArgument(verb: "debug", value: "frob",
+                                                       expected: "nothing, or 'move'")) {
+            try DebugCommand.parse(["frob"])
+        }
     }
 
     @Test func usageListsEveryVerbWithItsGrammarInAlignedColumns() {

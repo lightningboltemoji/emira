@@ -1269,10 +1269,13 @@ public enum Engine {
             // the setting it moves comes back as `configChanged`, which is where the desktop answers.
             return [.override(intent)]
 
-        // The only verbs that are permanently a no-op here: `dumpState` and `watch` are *reads*,
+        case .debug(.move(let selector, let destination)):
+            return handleDebugMove(&s, selector, to: destination)
+
+        // The only verbs that are permanently a no-op here: the state dump and `watch` are *reads*,
         // answered out of band by the shell off `Runtime.state`. Everything else in the vocabulary does
         // something — a listed verb is a promise, since `Vocabulary.usage` is `emira --help`.
-        case .dumpState, .watch:
+        case .debug(.state), .watch:
             return []
         }
     }
@@ -1930,6 +1933,49 @@ public enum Engine {
     private static func handleMoveToWorkspace(_ s: inout State, _ ref: WorkspaceRef,
                                               follow: Bool) -> [Effect] {
         return moveToWorkspace(&s, s.resolve(ref), follow: follow)
+    }
+
+    /// `debug move`: put windows on `destination` the way launch puts one a rule sends elsewhere — no
+    /// cover and no switch. Focus stays, unless the window holding it leaves the strip in view; then it
+    /// goes where `move-to-workspace` sends it, the neighbour.
+    private static func handleDebugMove(_ s: inout State, _ selector: WindowSelector,
+                                        to destination: WorkspaceName) -> [Effect] {
+        // Strip order across the workspaces, so an app's windows keep their order where they land.
+        let moving = s.workspaces.allWindowIds.filter { id in
+            guard s.workspaces.workspace(of: id) != destination else { return false }
+            switch selector {
+            case .id(let wanted): return id == wanted
+            case .app(let bundle): return s.world.windows[id]?.bundleId == bundle
+            }
+        }
+        guard !moving.isEmpty else { return [] }
+
+        // Read before anything moves: whether focus is leaving the strip in view, and if so for where.
+        let focused = s.world.focusedWindow
+        let leaving = focused.map(moving.contains) == true && destination != s.monitors.shown
+        let index = focused.flatMap { s.layout.columnIndex(ofWindow: $0) }
+        let heir = leaving
+            ? successor(s.layout, column: index.map { s.layout.columns[$0].id }, at: index, recent: nil,
+                        anchor: tiledAnchor(s), passingOver: Set(moving))
+            : focused
+
+        var sources: Set<WorkspaceName> = []
+        var anchor = s.workspaces[lastFocusOf: destination]
+        for id in moving {
+            if let source = s.workspaces.workspace(of: id) { sources.insert(source) }
+            let edit = s.move(window: id, to: destination, insertingAfter: anchor)
+            if let dead = edit.destroyedColumn { s.motion.removeColumnWidthAnimator(dead) }
+            anchor = id
+        }
+        for source in sources { s.applySoloFullscreen(on: source) }
+        s.applySoloFullscreen(on: destination)
+
+        if leaving { s.world.setFocus(heir) }
+        // No snapshot is the snap: the viewport comes to rest on whatever holds focus, at once.
+        let effects = finishStructuralEdit(&s, LayoutEdit(moved: true, destroyedColumn: nil),
+                                           focused: heir, mover: nil, animatingFrom: [])
+        guard leaving, let heir else { return effects }
+        return effects + [.focus(heir)]
     }
 
     /// Move the focused window to whatever `<mon>` is showing — `move-to-workspace` with the address

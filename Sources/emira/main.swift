@@ -29,9 +29,9 @@ func bundledVersion() -> String {
     Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
 }
 
-/// Help text. The verb list comes from `Vocabulary.usage` and the config subcommands from
-/// `ConfigCommand.usage`, so each is defined in exactly one place. `config override` is a verb, and is
-/// listed with the rest of `config` rather than with the verbs.
+/// Help text. The verb list comes from `Vocabulary.usage`, the config subcommands from
+/// `ConfigCommand.usage` and the debug commands from `DebugCommand.usage`, so each is defined in exactly
+/// one place. `config override` is a verb, and is listed with the rest of `config` rather than with the verbs.
 func help() -> String {
     """
     emira — scrollable tiling for macOS. Sends one command to the running daemon.
@@ -43,6 +43,9 @@ func help() -> String {
 
     The config — the file is read and written here, and an override is sent to the running daemon:
     \(ConfigCommand.usage)
+
+    Debugging — for tests and troubleshooting. These cannot be bound to a key, and may change:
+    \(DebugCommand.usage)
 
     Options:
       --dry-run     Print the request that would be sent, and exit.
@@ -88,7 +91,10 @@ if words.first == ConfigCommand.name, words.dropFirst().first != OverrideIntent.
 // argv → Command → Request → wire
 
 do {
-    let command = try Command.parse(words)
+    // `debug` is read here rather than by the vocabulary, which refuses it: nothing else may send one.
+    let command = DebugCommand.opens(words[0])
+        ? Command.debug(try DebugCommand.parse(Array(words.dropFirst())))
+        : try Command.parse(words)
     // The one verb naming a setting, which the core cannot check and this binary can: a typo is refused
     // where it was typed, rather than logged by a daemon nobody is reading.
     if case .override(let intent) = command { try ConfigOverrides.check(intent) }

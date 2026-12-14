@@ -6,7 +6,7 @@ import EmiraProtocol
 // `emira-daemon/main.swift` (which can't be unit-tested).
 //
 // Commands are writes: they enter the core as `Event.command(_:)` and are answered `ok` — accepted,
-// not completed. `dumpState` and `watch` are reads, answered here from `Runtime.state` without entering
+// not completed. The state dump and `watch` are reads, answered here from `Runtime.state` without entering
 // the reducer. That's safe because the pump is never re-entrant: a hop from the socket lands strictly
 // *between* pumps and can only observe a fully-reduced state.
 
@@ -19,7 +19,7 @@ public enum RequestRouter {
     public static func reply(to request: Request, from runtime: Runtime,
                              desktop: DesktopPublisher) -> Reply {
         switch request.command {
-        case .dumpState:
+        case .debug(.state):
             do {
                 return .state(json: try stateJSON(runtime.state))
             } catch {

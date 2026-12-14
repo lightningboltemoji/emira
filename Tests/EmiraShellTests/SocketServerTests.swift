@@ -122,7 +122,7 @@ import EmiraCore
         let server = try Self.started(at: path, routing: runtime)
         defer { server.stop() }
 
-        let reply = try await Self.send(Request(.dumpState), to: path)
+        let reply = try await Self.send(Request(.debug(.state)), to: path)
 
         guard case .state(let json) = reply.outcome else {
             Issue.record("expected a state dump, got \(reply.outcome)")
@@ -169,7 +169,7 @@ import EmiraCore
         #expect(try await Self.exchange(Data("not json\n".utf8), with: path).error?.code
                 == .malformedRequest)
         // Valid JSON with a version, wrong shape: the probe passes, the decode fails.
-        #expect(try await Self.exchange(Data(#"{"version":1,"nonsense":true}"#.utf8 + [0x0A]), with: path)
+        #expect(try await Self.exchange(Data(#"{"version":\#(Wire.version),"nonsense":true}"#.utf8 + [0x0A]), with: path)
                 .error?.code == .malformedRequest)
     }
 

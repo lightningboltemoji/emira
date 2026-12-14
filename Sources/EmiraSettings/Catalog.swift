@@ -212,14 +212,9 @@ public enum Catalog {
         Changes a setting rather than the desktop, so what it looks like is whatever the setting it names         looks like — and that setting already has its own row and its own preview. A take would be         borrowing one of those and calling it this verb.
         """,
 
-        "debug": """
-        A read, answered out of band over the socket. Nothing happens on the desktop at all, which is \
-        the one case where a still picture is the honest one.
-        """,
-
         "watch": """
         A read that stays open, answered over the socket for as long as someone listens. It reports the \
-        desktop and changes nothing on it, so `debug`'s reason is its reason too.
+        desktop and changes nothing on it, which is the one case where a still picture is the honest one.
         """,
     ]
 

@@ -33,7 +33,7 @@ import EmiraCore
     @Test func theWireShapeKeepsVersionFlatAndCommandVerbatim() throws {
         let line = try Wire.encode(Request(.focus(.left), client: Client(pid: 7)))
         let text = String(decoding: line.dropLast(), as: UTF8.self)
-        #expect(text == #"{"client":{"pid":7},"command":{"focus":{"_0":"left"}},"version":1}"#)
+        #expect(text == #"{"client":{"pid":7},"command":{"focus":{"_0":"left"}},"version":\#(Wire.version)}"#)
     }
 
     @Test func everyOutcomeRoundTrips() throws {
@@ -70,7 +70,7 @@ import EmiraCore
     /// The daemon probes the version before decoding, so a request it can't decode still yields a
     /// sentence naming both versions.
     @Test func aFutureClientGetsAMismatchNotADecodeError() throws {
-        let futureLine = Data(#"{"client":{"pid":9},"verb":"focus left","version":2}"#.utf8)
+        let futureLine = Data(#"{"client":{"pid":9},"verb":"focus left","version":\#(Wire.version + 1)}"#.utf8)
 
         let reply: Reply
         if let claimed = Wire.probeVersion(futureLine), claimed != Wire.version {
@@ -107,7 +107,9 @@ enum CommandSamples {
         .float(.on), .float(.toggle),
         .focusWorkspace(.name(.first)), .focusWorkspace(.next), .focusWorkspace(.previous),
         .focusWorkspace(.nextOccupied), .focusWorkspace(.previousOccupied),
-        .closeWindow, .centerColumn, .dumpState, .watch,
+        .closeWindow, .centerColumn, .debug(.state), .watch,
+        .debug(.move(.id(WindowId(12)), to: WorkspaceName("3")!)),
+        .debug(.move(.app("com.apple.Terminal"), to: .first)),
         .exec("osascript -e 'tell application \"Ghostty\" to new window'"),
         .override(.set(key: "layout.width-presets", value: "[0.5, 1]")),
         .override(.toggle(key: "focus.unfocused-opacity", value: "1")),

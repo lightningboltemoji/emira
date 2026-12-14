@@ -25,7 +25,7 @@ import EmiraCore
     @Test func anUnbindablyLongPathFailsBeforeAnySyscall() {
         let long = "/tmp/" + String(repeating: "d", count: 200) + ".sock"
         #expect(throws: WireError.socketPathTooLong(path: long, limit: Wire.maxSocketPathBytes)) {
-            try SocketClient.send(Request(.dumpState), to: long)
+            try SocketClient.send(Request(.debug(.state)), to: long)
         }
     }
 
@@ -40,7 +40,7 @@ import EmiraCore
 
     /// An unreadable reply at our own version is malformed, not a version mismatch.
     @Test func anUndecodableReplyAtOurVersionStaysMalformed() {
-        let broken = Data(#"{"version":1,"result":"accepted"}"#.utf8)
+        let broken = Data(#"{"version":\#(Wire.version),"result":"accepted"}"#.utf8)
         #expect(throws: WireError.self) { try SocketClient.decodeReply(broken) }
     }
 }

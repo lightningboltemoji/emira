@@ -18,6 +18,9 @@ public enum CommandSyntaxError: Error, Equatable, CustomStringConvertible {
     case badArgument(verb: String, value: String, expected: String)
     /// Trailing words the verb doesn't take — a typo we refuse to silently discard.
     case tooManyArguments(verb: String, extra: [String])
+    /// A debug command where only the vocabulary is accepted — a `[keys]` binding, or anything else that
+    /// is not the CLI.
+    case debugCommand(String)
 
     public var description: String {
         switch self {
@@ -32,6 +35,8 @@ public enum CommandSyntaxError: Error, Equatable, CustomStringConvertible {
         case .tooManyArguments(let verb, let extra):
             let plural = extra.count == 1 ? "" : "s"
             return "'\(verb)': unexpected argument\(plural) '\(extra.joined(separator: " "))'"
+        case .debugCommand(let word):
+            return "'\(word)' is a debug command — it runs from the CLI, and cannot be bound"
         }
     }
 }
@@ -45,7 +50,7 @@ public enum CommandSyntaxError: Error, Equatable, CustomStringConvertible {
 // `Direction(rawValue:)` were two statements of one fact, and now there is one.
 //
 // The shape is `Argument`, and the rule is `Setting.Kind`'s one vocabulary over: **one case per shape of
-// control, never per verb.** Five cases carry twenty-six verbs.
+// control, never per verb.** Five cases carry twenty-five verbs.
 
 /// The command vocabulary: every verb emira answers to, and the grammar of what each one takes.
 ///
@@ -54,9 +59,9 @@ public enum CommandSyntaxError: Error, Equatable, CustomStringConvertible {
 /// that parses back to.
 public enum Vocabulary {
 
-    /// The verb `word` names, by its canonical spelling or any of its aliases.
+    /// The verb `word` names.
     public static func verb(named word: String) -> Verb? {
-        verbs.first { $0.matches(word) }
+        verbs.first { $0.name == word }
     }
 
     /// One indented line per verb, columns aligned. The CLI adds its own header.
@@ -72,13 +77,12 @@ public enum Vocabulary {
     }
 }
 
-/// One spelling of one command: canonical name, aliases, what it takes, and a summary.
+/// One spelling of one command: its name, what it takes, and a summary.
 ///
 /// `build` is deliberately **not public**. The vocabulary is offerable outside this module; turning
 /// words into the reducer's input is not.
 public struct Verb: Sendable {
     public let name: String
-    public let aliases: [String]
     public let summary: String
     /// The grammar of this verb's argument — what a control has to ask for, and what `signature` prints.
     public let argument: Argument
@@ -87,10 +91,9 @@ public struct Verb: Sendable {
     /// spelling and the grammar without either being restated at the call site.
     let build: @Sendable (Verb, [String]) throws -> Command
 
-    init(_ name: String, aliases: [String] = [], argument: Argument = .none, summary: String,
+    init(_ name: String, argument: Argument = .none, summary: String,
          build: @escaping @Sendable (Verb, [String]) throws -> Command) {
         self.name = name
-        self.aliases = aliases
         self.argument = argument
         self.summary = summary
         self.build = build
@@ -109,10 +112,8 @@ public struct Verb: Sendable {
         return false
     }
 
-    public func matches(_ word: String) -> Bool { word == name || aliases.contains(word) }
-
     /// What a verb takes after its name — **one case per shape of control**, which is why five of them
-    /// cover twenty-six verbs. A case serving a single verb is the sign the table has stopped paying for
+    /// cover twenty-five verbs. A case serving a single verb is the sign the table has stopped paying for
     /// itself; `.line` is the field, for the arguments that are genuinely open.
     public enum Argument: Sendable, Equatable {
         /// Nothing. The verb is the whole command, and a word after it is a typo.
@@ -202,8 +203,7 @@ extension Command {
         case .centerColumn:                   return ["center-column"]
         case .exec(let line):                 return ["exec", line]
         case .override(let intent):           return ["config", OverrideIntent.word] + intent.words
-        // `debug` is the user-facing spelling; `dump-state` parses as an alias.
-        case .dumpState:                      return ["debug"]
+        case .debug(let command):             return [DebugCommand.name] + command.words
         case .watch:                          return ["watch"]
         }
     }
@@ -212,10 +212,10 @@ extension Command {
     /// - Throws: `CommandSyntaxError`, whose `description` is already a printable diagnostic.
     public static func parse(_ words: [String]) throws -> Command {
         guard let word = words.first, !word.isEmpty else { throw CommandSyntaxError.noVerb }
+        guard !DebugCommand.opens(word) else { throw CommandSyntaxError.debugCommand(word) }
         guard let verb = Vocabulary.verb(named: word) else {
             throw CommandSyntaxError.unknownVerb(word)
         }
-        // Errors always name the *canonical* verb, even when the user typed an alias.
         return try verb.build(verb, Array(words.dropFirst()))
     }
 
@@ -336,9 +336,6 @@ extension Vocabulary {
              summary: "Change a setting in memory, until reset — the file is left alone.",
              build: { verb, args in .override(try overrideIntent(args, verb: verb)) }),
 
-        Verb("debug", aliases: ["dump-state"], summary: "Print the daemon's live state as JSON.",
-             build: bare(.dumpState)),
-
         Verb("watch", summary: "Print the desktop as JSON, and again whenever it changes.",
              build: bare(.watch)),
     ]
@@ -408,7 +405,7 @@ extension Vocabulary {
     /// all mean *points*. Strictly a magnitude, which also rejects `nan`, `inf` and `0`.
     ///
     /// `pt` and a bare number are accepted spellings of `px` rather than units in their own right —
-    /// aliases, exactly as a verb has them, so `.magnitude` lists what may be *offered*.
+    /// aliases, so `.magnitude` lists what may be *offered*.
     private static func sizeDelta(_ args: [String], verb: Verb) throws -> SizeDelta {
         let word = try only(args, verb: verb)
         var digits = Substring(word)
@@ -612,6 +609,73 @@ extension MonitorRef {
         case .direction(let direction): return direction.rawValue
         case .next: return "next"
         case .previous: return "previous"
+        }
+    }
+}
+
+// The debug commands
+//
+// Spelled here for the reason the vocabulary is — one mapping, testable without the CLI — and parsed only by
+// the CLI, which reads `debug` the way it reads `config`: before the vocabulary is asked.
+
+extension DebugCommand {
+    /// The word that opens them.
+    public static let name = "debug"
+
+    /// `debug`, or the alias it has always had.
+    public static func opens(_ word: String) -> Bool { word == name || word == "dump-state" }
+
+    /// The words after `debug` — the spelling `parse` accepts back.
+    public var words: [String] {
+        switch self {
+        case .state: return []
+        case .move(let selector, let destination): return ["move", selector.word, destination.description]
+        }
+    }
+
+    /// One indented line per command, columns aligned, for `emira --help`.
+    public static var usage: String {
+        let lines = [
+            (name, "Print the daemon's live state as JSON."),
+            ("\(name) move <window-id|bundle-id> <0-9|a-z>",
+             "Put a window, or every window of an app, on a workspace at once."),
+        ]
+        let width = lines.map(\.0.count).max() ?? 0
+        return lines.map { signature, summary in
+            "  \(signature)\(String(repeating: " ", count: width - signature.count + 2))\(summary)"
+        }.joined(separator: "\n")
+    }
+
+    /// Read the words after `debug`. A window is a number, the id the state dump prints; anything else is
+    /// an app's `bundleId`.
+    /// - Throws: `CommandSyntaxError`, naming `debug` or `debug move`.
+    public static func parse(_ words: [String]) throws -> DebugCommand {
+        guard let sub = words.first else { return .state }
+        let verb = "\(name) move"
+        let grammar = "<window-id|bundle-id> <0-9|a-z>"
+        guard sub == "move" else {
+            throw CommandSyntaxError.badArgument(verb: name, value: sub, expected: "nothing, or 'move'")
+        }
+        let args = words.dropFirst()
+        guard args.count >= 2, let window = args.first, let address = args.dropFirst().first else {
+            throw CommandSyntaxError.missingArgument(verb: verb, expected: grammar)
+        }
+        guard args.count == 2 else {
+            throw CommandSyntaxError.tooManyArguments(verb: verb, extra: Array(args.dropFirst(2)))
+        }
+        guard let destination = WorkspaceName(address) else {
+            throw CommandSyntaxError.badArgument(verb: verb, value: address, expected: "<0-9|a-z>")
+        }
+        return .move(UInt64(window).map { .id(WindowId($0)) } ?? .app(window), to: destination)
+    }
+}
+
+extension WindowSelector {
+    /// How this selector is written as a single word: the bare id, or the bundle id.
+    var word: String {
+        switch self {
+        case .id(let id): return String(id.raw)
+        case .app(let bundle): return bundle
         }
     }
 }

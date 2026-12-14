@@ -39,10 +39,10 @@ import EmiraCore
     }
 
     @Test func probeReadsTheVersionOfAMessageItCannotDecode() throws {
-        // A v2 envelope: the payload has moved, so `Request` can't decode it, but the version is
-        // still legible.
-        let future = Data(#"{"client":{"pid":7},"verb":"focus left","version":2}"#.utf8)
-        #expect(Wire.probeVersion(future) == 2)
+        // A next-version envelope: the payload has moved, so `Request` can't decode it, but the
+        // version is still legible.
+        let future = Data(#"{"client":{"pid":7},"verb":"focus left","version":\#(Wire.version + 1)}"#.utf8)
+        #expect(Wire.probeVersion(future) == Wire.version + 1)
         #expect(throws: WireError.self) { try Wire.decode(Request.self, from: future) }
     }
 
@@ -100,7 +100,7 @@ import EmiraCore
     @Test func aFullRoundTripSurvivesTheBuffer() throws {
         let sent = [Request(.focus(.right)),
                     Request(.moveToWorkspace(.name(WorkspaceName("2")!))),
-                    Request(.dumpState)]
+                    Request(.debug(.state))]
         var stream = Data()
         for request in sent { stream.append(try Wire.encode(request)) }
 

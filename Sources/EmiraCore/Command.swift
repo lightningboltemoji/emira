@@ -207,9 +207,28 @@ public enum Command: Sendable, Codable, Equatable {
     /// Change a setting in memory, over what the config file says, until it is reset or the daemon
     /// restarts. Says nothing about the desktop: what changes it arrives as `configChanged`.
     case override(OverrideIntent)
-    /// Dump the live `State` as JSON over the socket — introspection for `emira debug`.
-    case dumpState
+    /// Look inside emira, or arrange it for a test — the commands behind `emira debug`, which are not the
+    /// vocabulary: none can be bound to a key, and any may change between releases.
+    case debug(DebugCommand)
     /// Stream the desktop as JSON lines, a snapshot now and another whenever it changes — for a bar or
-    /// a script that shows where you are. A read, like `dumpState`, but the connection stays open.
+    /// a script that shows where you are. A read, like `debug state`, but the connection stays open.
     case watch
+}
+
+/// What `emira debug` can ask of the daemon. One enum, so that what is *not* the vocabulary is answered
+/// in one place: `Command.parse` refuses all of it, and only the CLI can send it.
+public enum DebugCommand: Sendable, Codable, Equatable {
+    /// Dump the live `State` as JSON over the socket.
+    case state
+    /// Put windows on a workspace at once, as launch places one a rule sends elsewhere: no cover, no
+    /// switch, and focus kept unless the window holding it leaves the strip in view.
+    case move(WindowSelector, to: WorkspaceName)
+}
+
+/// Which windows a debug command acts on.
+public enum WindowSelector: Sendable, Codable, Equatable {
+    /// One window, by the id the state dump prints.
+    case id(WindowId)
+    /// Every window of one app, by its `bundleId` — a bundle identifier, or an executable's path.
+    case app(String)
 }

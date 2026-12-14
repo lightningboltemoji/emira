@@ -84,6 +84,14 @@ check it before anything is sent, so a typo is a line number or an exit code rat
 (`OverrideIntent.word`). The vocabulary's `config` takes only `override`, which is what keeps a binding from
 naming `config set` and reaching a daemon that has no file to write. `--help` lists all five together.
 
+**`debug` is a door beside the vocabulary, not a verb in it.** `Command.debug` carries a `DebugCommand` — the
+state dump, and `move`, which puts a window or every window of an app on a workspace the way launch places one a
+rule sends elsewhere: no cover, no switch, focus kept unless it was on a window leaving the strip in view. It
+exists so a test can stage a desktop in one round trip rather than by walking focus. Being one enum is what
+keeps it out of the promise: `Command.parse` refuses it by name, so no `[keys]` binding can reach it and the
+settings window never offers it, and only the CLI — which reads `debug` before the vocabulary, as it reads
+`config` — can send one. `--help` lists it under its own heading, as unstable.
+
 **A verb is one list for the whole machine, whatever a workspace is doing.** `layout strip|stack` puts the
 focused workspace into an arrangement, and eight of the other verbs have no meaning in one of them —
 everything about a column's width, a window's height, and which column a window belongs to. Each of those is
@@ -95,7 +103,7 @@ than something surprising.
 **The table is `Vocabulary`, and the grammar in it is data.** A surface that must _offer_ the vocabulary
 rather than read it can call neither `usage` nor `parse`, since both answer only once something has been typed.
 So a `Verb` carries its argument as a **shape**, `Verb.Argument`, and the printed grammar is derived from it.
-Five shapes carry twenty-six verbs — `Setting.Kind`'s rule one vocabulary over, **one case per shape of
+Five shapes carry twenty-five verbs — `Setting.Kind`'s rule one vocabulary over, **one case per shape of
 control, never per verb** — and each reads its choices off the type that parses them back. It is top-level
 rather than nested in `Command`: a consumer of the _spellings_ is not a consumer of the reducer's input.
 
@@ -748,7 +756,7 @@ this is that split one container out.
 metrics-borne kind would lay every parked workspace out in the shown one's arrangement. Not a `protocol`
 existential either: `State` is `Equatable + Codable + Sendable` end to end and replay depends on it, and two
 implementations neither of which anyone outside `EmiraCore` can add buy nothing for an `any`. Storing it here
-reaches every call site for free — `Workspaces[name]` carries it, `StripPlacement` carries it, `dumpState`
+reaches every call site for free — `Workspaces[name]` carries it, `StripPlacement` carries it, the state dump
 serialises it — and not one existing signature changed.
 
 **`Stack` is `Strip`'s counterpart, and it holds no state at all.** `n` equal tiles staggered down and right
@@ -2444,7 +2452,7 @@ the vocabulary — what emira takes, it must be able to give back.
 **IPC is one `Request`, one `Reply`, then close — except `watch`.** Versioning is a **probe, not a decode**:
 `version` is a flat top-level `Int` on both messages and `Wire.probeVersion` reads it _before_ decoding, so a
 peer from another build gets a sentence instead of an undecodable envelope. `Reply.state` and `Reply.desktop`
-carry **opaque JSON**, so a CLI one release behind still prints what a newer daemon sends. `dumpState` and
+carry **opaque JSON**, so a CLI one release behind still prints what a newer daemon sends. The state dump and
 `watch` are **reads**, answered out of band straight off `Runtime.state` — safe _because of_ invariant 4, since
 the socket's main-actor hop always lands between pumps. All socket I/O runs on one private serial queue; the main
 thread never blocks on a client. The idle deadline bounds a peer that never speaks or never drains its reply,
@@ -2731,8 +2739,8 @@ and a save leaves the window up.
   no amount of `emira debug` polling tells them apart (worse, polling perturbs the subject). So
   **frames-per-transition** is reported permanently on cover dismissal, with the capture head stitched in by the
   daemon: `41 frames in 336 ms (122 fps); 145 ms capture head → 481 ms`.
-- **Observability.** `emira debug` dumps the live `State` as JSON over the socket, and `emira watch` streams the
-  public `DesktopStatus` as it changes; `os_log` behind a small
+- **Observability.** `emira debug` dumps the live `State` as JSON over the socket, `emira debug move` stages a
+  desktop for a test without animating it, and `emira watch` streams the public `DesktopStatus` as it changes; `os_log` behind a small
   `Logging` wrapper; the daemon logs every command, key press, capture batch and transition to stderr. Note that
   a bundled app's stderr goes nowhere — reading `capture:` / `transition:` lines means running the daemon from a
   terminal.

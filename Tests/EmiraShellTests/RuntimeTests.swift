@@ -80,7 +80,7 @@ import EmiraCore
 
         runtime.dispatch(.crossfadeDone(MonitorId(1)))                       // inert when idle
         runtime.dispatch(.windowFrameChanged(WindowId(9), Rect(x: 0, y: 0, width: 10, height: 10)))
-        runtime.dispatch(.command(.dumpState))                 // deferred command, no-op
+        runtime.dispatch(.command(.debug(.state)))                 // deferred command, no-op
 
         #expect(executor.batches.isEmpty)                      // an executor never sees empty work
     }

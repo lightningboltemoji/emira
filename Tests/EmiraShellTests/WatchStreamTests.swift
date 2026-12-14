@@ -101,7 +101,7 @@ final class Collected: @unchecked Sendable {
         #expect(try await SocketServerTests.send(Request(.focus(.left)), to: path).outcome == .ok)
         #expect(try Self.desktop(try await watcher.next()).focus?.window == WindowId(2))
 
-        guard case .state = try await SocketServerTests.send(Request(.dumpState), to: path).outcome else {
+        guard case .state = try await SocketServerTests.send(Request(.debug(.state)), to: path).outcome else {
             Issue.record("debug should still be answered while someone watches")
             return
         }
