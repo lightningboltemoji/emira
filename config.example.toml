@@ -168,7 +168,7 @@ duration = 0.55
 
 # 0 fades the old workspace out before the new one in; 1 fades it after, under the new one.
 # Must be at least 0.
-overlap = 0
+overlap = 1
 
 # ζ for the pop back to full size — 1 settles without overshoot, less overshoots.
 # Must be at least 0.

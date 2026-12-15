@@ -160,7 +160,7 @@ import Testing
         for frame in drawn {
             let out = leaving.compactMap { layers[$0].flatMap { frame.opacity[$0] } }.max() ?? 0
             let into = arriving.compactMap { layers[$0].flatMap { frame.opacity[$0] } }.max() ?? 0
-            #expect(out == 0 || into == 0, "both workspaces drawn at once: \(out), \(into)")
+            #expect(out == 1 || into == 1, "the wallpaper showed through: \(out), \(into)")
         }
     }
 

@@ -30,8 +30,8 @@ import EmiraMotion
         return samples
     }
 
-    @Test func neverBothWorkspacesAtOnce() {
-        var p = pinch(one, two)
+    @Test func noOverlapNeverShowsBothWorkspacesAtOnce() {
+        var p = pinch(one, two, PinchSettings(overlap: 0))
         #expect(p.presence(of: one) == 1)
         #expect(p.presence(of: two) == 0)
         for sample in run(&p, for: 1, watching: [one, two]) {
@@ -120,8 +120,8 @@ import EmiraMotion
         #expect(t.shrink == SpringParams(response: 0.24, dampingRatio: 1))
         #expect(t.popAt == 0.16)
         #expect(t.pop == SpringParams(response: 0.38, dampingRatio: 0.62))
-        #expect(t.fadeOut == Pinch.Span(start: 0.04, length: 0.10))
         #expect(t.fadeIn == Pinch.Span(start: 0.14, length: 0.12))
+        #expect(t.fadeOut == Pinch.Span(start: 0.26, length: 0.10))
     }
 
     @Test func theDefaultPinchSettlesInTheReferenceDuration() {
@@ -192,8 +192,8 @@ import EmiraMotion
         #expect(Pinch.Timeline(PinchSettings(overlap: 1), width: width).fadeOut.start == base.fadeIn.end)
     }
 
-    @Test func fullOverlapSettlesAsTheDefaultDoes() {
-        #expect(abs(settle(pinch(one, two, PinchSettings(overlap: 1))) - settle(pinch(one, two))) < 1e-9)
+    @Test func noOverlapSettlesAsTheDefaultDoes() {
+        #expect(abs(settle(pinch(one, two, PinchSettings(overlap: 0))) - settle(pinch(one, two))) < 1e-9)
     }
 
     @Test func overlapIsClampedToOne() {

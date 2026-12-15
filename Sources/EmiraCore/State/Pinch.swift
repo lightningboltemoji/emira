@@ -16,7 +16,7 @@ public struct PinchSettings: Sendable, Equatable, Codable {
     /// The pop's ζ: `1` settles without overshoot, less overshoots.
     public var dampingRatio: Double
 
-    public init(depth: Double = 80, duration: Double = Pinch.referenceDuration, overlap: Double = 0,
+    public init(depth: Double = 80, duration: Double = Pinch.referenceDuration, overlap: Double = 1,
                 dampingRatio: Double = 0.62) {
         self.depth = depth
         self.duration = duration
