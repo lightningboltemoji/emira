@@ -58,6 +58,9 @@ public struct Reply: Sendable, Equatable, Codable {
         /// One line of `watch`: a `DesktopStatus`, already encoded. A string for `state`'s reason — the
         /// CLI prints it rather than reading it, so it prints fields it has never heard of.
         case desktop(json: String)
+        /// One line of `watch presentation`: a `PresentationStatus`, already encoded, for `desktop`'s
+        /// reason.
+        case presentation(json: String)
     }
 
     public let version: Int
@@ -75,6 +78,8 @@ public struct Reply: Sendable, Equatable, Codable {
     public static func state(json: String) -> Reply { Reply(.state(json: json)) }
 
     public static func desktop(json: String) -> Reply { Reply(.desktop(json: json)) }
+
+    public static func presentation(json: String) -> Reply { Reply(.presentation(json: json)) }
 
     /// The error, if this reply is a failure.
     public var error: ReplyError? {

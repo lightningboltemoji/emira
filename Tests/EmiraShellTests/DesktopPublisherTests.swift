@@ -10,12 +10,14 @@ import EmiraProtocol
 
 /// A stand-in for the socket server: whether anyone is listening is the test's to say, and every line
 /// it is handed is kept, decoded.
-final class RecordingWatchers: DesktopWatchers, @unchecked Sendable {
+final class RecordingWatchers: Watchers, @unchecked Sendable {
     var isWatched = true
     var lines: [DesktopStatus] = []
 
-    func broadcast(_ reply: Reply) {
-        guard case .desktop(let json) = reply.outcome,
+    func isWatched(_ stream: WatchStream) -> Bool { stream == .desktop && isWatched }
+
+    func broadcast(_ reply: Reply, to stream: WatchStream) {
+        guard stream == .desktop, case .desktop(let json) = reply.outcome,
               let status = try? JSONDecoder().decode(DesktopStatus.self, from: Data(json.utf8)) else {
             Issue.record("broadcast something other than a desktop: \(reply.outcome)")
             return

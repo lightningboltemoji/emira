@@ -54,7 +54,7 @@ import Testing
             .float(.on), .float(.toggle),
             .focusWorkspace(.name(WorkspaceName("a")!)), .focusWorkspace(.next),
             .focusWorkspace(.previousOccupied),
-            .closeWindow, .centerColumn, .debug(.state), .watch,
+            .closeWindow, .centerColumn, .debug(.state), .watch(.desktop), .watch(.presentation),
             .debug(.move(.id(WindowId(12)), to: WorkspaceName("3")!)),
             .debug(.move(.app("com.apple.Terminal"), to: .first)),
             .exec("osascript -e 'tell application \"Ghostty\" to new window'"),

@@ -17,7 +17,8 @@ public enum RequestRouter {
     /// does no I/O and no waiting, so the socket server's hop is brief.
     @MainActor
     public static func reply(to request: Request, from runtime: Runtime,
-                             desktop: DesktopPublisher) -> Reply {
+                             desktop: DesktopPublisher,
+                             presentation: PresentationPublisher) -> Reply {
         switch request.command {
         case .debug(.state):
             do {
@@ -27,8 +28,10 @@ public enum RequestRouter {
             }
 
         // The first line of the stream; the server keeps the connection for the rest.
-        case .watch:
+        case .watch(.desktop):
             return desktop.snapshot(runtime.state)
+        case .watch(.presentation):
+            return presentation.snapshot()
 
         // Every other verb is a write; the reducer decides what it means.
         default:

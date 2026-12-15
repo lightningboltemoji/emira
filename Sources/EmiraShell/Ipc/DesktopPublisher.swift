@@ -6,20 +6,12 @@ import EmiraProtocol
 // that diffs the published projection and hands a line to every watcher when it changes. It displays
 // state rather than changing it, so it is not an `Effect`, and with nobody watching it builds nothing.
 
-/// Whoever is listening for the desktop: whether anyone is, and a way to reach them all. `SocketServer`
-/// is the real one; a test records what it was handed.
-public protocol DesktopWatchers: AnyObject, Sendable {
-    var isWatched: Bool { get }
-    /// Hand every watcher `reply`. Returns at once; the writing is the watchers' own.
-    func broadcast(_ reply: Reply)
-}
-
 /// Publishes `DesktopStatus` to the watchers whenever it changes.
 @MainActor
 public final class DesktopPublisher {
 
     /// Set once the server exists, since the server's handler is what answers a `watch` from here.
-    public weak var watchers: (any DesktopWatchers)?
+    public weak var watchers: (any Watchers)?
 
     private let names: GuideNames
     /// The snapshot every watcher has, or `nil` while there are none — the next one to attach is sent a
@@ -32,14 +24,14 @@ public final class DesktopPublisher {
 
     /// One drain's worth of state.
     public func stateChanged(_ state: State) {
-        guard let watchers, watchers.isWatched else {
+        guard let watchers, watchers.isWatched(.desktop) else {
             last = nil
             return
         }
         let next = status(of: state)
         guard next != last else { return }
         last = next
-        if let reply = Self.reply(next) { watchers.broadcast(reply) }
+        if let reply = Self.reply(next) { watchers.broadcast(reply, to: .desktop) }
     }
 
     /// The first line a new watcher is sent: the desktop as it stands, which is also what every other

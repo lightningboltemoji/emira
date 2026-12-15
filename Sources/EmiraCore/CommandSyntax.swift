@@ -204,7 +204,8 @@ extension Command {
         case .exec(let line):                 return ["exec", line]
         case .override(let intent):           return ["config", OverrideIntent.word] + intent.words
         case .debug(let command):             return [DebugCommand.name] + command.words
-        case .watch:                          return ["watch"]
+        case .watch(.desktop):                return ["watch"]
+        case .watch(let stream):              return ["watch", stream.rawValue]
         }
     }
 
@@ -336,8 +337,9 @@ extension Vocabulary {
              summary: "Change a setting in memory, until reset — the file is left alone.",
              build: { verb, args in .override(try overrideIntent(args, verb: verb)) }),
 
-        Verb("watch", summary: "Print the desktop as JSON, and again whenever it changes.",
-             build: bare(.watch)),
+        Verb("watch", argument: .watchStream,
+             summary: "Print the desktop, or where windows are drawn, as JSON whenever it changes.",
+             build: { verb, args in .watch(try watchStream(args, verb: verb)) }),
     ]
 
     /// A verb that takes no arguments: any word after it is a typo, not something to ignore.
@@ -382,6 +384,14 @@ extension Vocabulary {
         try noMore(args.dropFirst(), verb: verb.name)
         guard let toggle = Toggle(rawValue: word) else { throw badArgument(word, verb: verb) }
         return toggle
+    }
+
+    /// `desktop|presentation`, defaulting to the desktop: a bare `watch` has always meant it.
+    private static func watchStream(_ args: [String], verb: Verb) throws -> WatchStream {
+        guard let word = args.first else { return .desktop }
+        try noMore(args.dropFirst(), verb: verb.name)
+        guard let stream = WatchStream(rawValue: word) else { throw badArgument(word, verb: verb) }
+        return stream
     }
 
     /// `strip|stack` — which arrangement the focused workspace takes. Required: a bare `layout` names
@@ -515,6 +525,10 @@ extension Verb.Argument {
 
     /// `<left|toggle-left|right|toggle-right|off>`. No default: a side is not something to guess.
     static let pin = Verb.Argument.words(PinIntent.allCases.map(\.rawValue), default: nil)
+
+    /// `[desktop|presentation]`, and a bare `watch` is the desktop.
+    static let watchStream = Verb.Argument.words(WatchStream.allCases.map(\.rawValue),
+                                                 default: WatchStream.desktop.rawValue)
 
     /// `<strip|stack>`. No default, for `pin`'s reason.
     static let layoutKind = Verb.Argument.words(Layout.Kind.allCases.map(\.rawValue), default: nil)

@@ -36,7 +36,7 @@ public enum SocketServerError: Error, Equatable, CustomStringConvertible {
 
 /// The unix-domain socket server the CLI dials. `@unchecked Sendable` on a stated invariant: every
 /// stored property is read and written only on `queue`, except `watching`, which is behind its lock.
-public final class SocketServer: DesktopWatchers, @unchecked Sendable {
+public final class SocketServer: Watchers, @unchecked Sendable {
 
     /// `@MainActor` because that's where the `Runtime` lives; the server hops for this call only.
     public typealias Handler = @MainActor @Sendable (Request) -> Reply
@@ -59,9 +59,10 @@ public final class SocketServer: DesktopWatchers, @unchecked Sendable {
     private var connections: [UInt64: Connection] = [:]
     private var nextConnectionId: UInt64 = 1
 
-    /// Connections that have asked to `watch` and not yet gone — counted from the moment the request is
-    /// read, before its first line exists, so the publisher never builds for nobody or misses somebody.
-    private var watching = 0
+    /// Connections that have asked to `watch` and not yet gone, per stream — counted from the moment the
+    /// request is read, before its first line exists, so a publisher never builds for nobody or misses
+    /// somebody.
+    private var watching: [WatchStream: Int] = [:]
     private let watchLock = NSLock()
 
     public init(path: String, idleTimeout: TimeInterval = 5, handler: @escaping Handler) {
@@ -86,16 +87,20 @@ public final class SocketServer: DesktopWatchers, @unchecked Sendable {
 
     // Watchers
 
-    /// Whether anyone is watching. Read from the main actor on every drain, so it takes a lock rather
-    /// than a hop to `queue`, which may be waiting on a slow peer.
-    public var isWatched: Bool { watchLock.withLock { watching > 0 } }
+    /// Whether anyone is watching `stream`. Read from the main actor on every drain and every frame, so it
+    /// takes a lock rather than a hop to `queue`, which may be waiting on a slow peer.
+    public func isWatched(_ stream: WatchStream) -> Bool {
+        watchLock.withLock { watching[stream, default: 0] > 0 }
+    }
 
-    /// Queue `reply` for every watcher. Each keeps at most one line waiting: a newer one replaces it.
-    public func broadcast(_ reply: Reply) {
+    /// Queue `reply` for every watcher of `stream`. Each keeps at most one line waiting: a newer one
+    /// replaces it, which is what lets a reader of a stream that moves every frame fall behind safely.
+    public func broadcast(_ reply: Reply, to stream: WatchStream) {
         guard let line = try? Wire.encode(reply) else { return }
         queue.async { [weak self] in
             guard let self else { return }
-            for connection in self.connections.values where connection.outbox != nil {
+            for connection in self.connections.values
+            where connection.outbox != nil && connection.watching == stream {
                 self.publish(line, to: connection)
             }
         }
@@ -240,9 +245,9 @@ public final class SocketServer: DesktopWatchers, @unchecked Sendable {
         }
 
         connection.isAnswering = true
-        if request.command == .watch {
-            connection.asksToWatch = true
-            watchLock.withLock { watching += 1 }
+        if case .watch(let stream) = request.command {
+            connection.watching = stream
+            watchLock.withLock { watching[stream, default: 0] += 1 }
         }
         let id = connection.id
         let handler = self.handler
@@ -253,7 +258,7 @@ public final class SocketServer: DesktopWatchers, @unchecked Sendable {
             guard let self else { return }
             self.queue.async {
                 guard let connection = self.connections[id] else { return }
-                if connection.asksToWatch, reply.error == nil, let line = try? Wire.encode(reply) {
+                if connection.watching != nil, reply.error == nil, let line = try? Wire.encode(reply) {
                     self.beginWatching(connection, first: line)
                 } else {
                     self.answer(reply, on: connection)
@@ -292,7 +297,7 @@ public final class SocketServer: DesktopWatchers, @unchecked Sendable {
 
     private func closeConnection(_ id: UInt64) {
         guard let connection = connections.removeValue(forKey: id) else { return }
-        if connection.asksToWatch { watchLock.withLock { watching -= 1 } }
+        if let stream = connection.watching { watchLock.withLock { watching[stream, default: 1] -= 1 } }
         // Each source's cancel handler drops its hold on the fd; the last one closes it. A suspended
         // source never runs its cancel handler, so each is resumed after it is cancelled.
         if let outbox = connection.outbox {
@@ -374,8 +379,8 @@ private final class Connection {
     var source: DispatchSourceRead?
     /// Set once the request has been taken: one request per connection, and no second answer.
     var isAnswering = false
-    /// Set when the request is a `watch`, which is what `watching` counts.
-    var asksToWatch = false
+    /// Which stream the request asked to `watch`, if it did — what `watching` counts.
+    var watching: WatchStream?
     /// A watcher's writing, once its first line exists.
     var outbox: Outbox?
     /// The sources still holding the fd. Each one's cancel handler drops its hold; the last closes it.

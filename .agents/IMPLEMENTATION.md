@@ -136,7 +136,7 @@ EmiraCore       pure — geometry, ids, Command/Event/Effect, State, layout engi
     │           rules, Config values, the Engine reducer.        (deps: EmiraMotion)
     ▲
    ├── EmiraProtocol   Codable request/reply envelope, wire framing, the socket client, and
-   │                   `DesktopStatus`, the schema `watch` publishes.
+   │                   `DesktopStatus` and `PresentationStatus`, the schemas `watch` publishes.
    └── EmiraConfig     pure — the TOML grammar and the config schema; text ⇄ `Config`.
     ▲
 EmiraGuide      AppKit — the guides' layer tree, and no window; with it the layer pieces a
@@ -1912,7 +1912,7 @@ window carried across the corner would pass under a patch cut around where it wa
 | `Display/`                | `CADisplayLink` → `tick(dt)`, a hold deadline per cover, and the display set as a source                 | `FrameClock`, `HoldTimer`                           |
 | `Input/`                  | the two intent sources: chords → `Event.command` through Carbon `RegisterEventHotKey`, or a consuming `CGEventTap` for the fn ones; and a gesture `CGEventTap` → the three trackpad events | `HotkeyBinder`, `GestureTapper`   |
 | `Config/`                 | the half that needs a disk: read → watch → report                                                        | `FileWatcher`                                       |
-| `Ipc/`                    | unix socket, JSON-lines, `Request` → `Reply`; `watch`'s stream (`DesktopSubject`, `DesktopPublisher`)     | a real socket, in-test; `DesktopWatchers`           |
+| `Ipc/`                    | unix socket, JSON-lines, `Request` → `Reply`; `watch`'s two streams (`DesktopSubject`, `DesktopPublisher`, `PresentationPublisher`) | a real socket, in-test; `Watchers` |
 | `MenuBar/`, `Onboarding/` | the two GUIs; the policy half of each is pure                                                            | `StatusModel`, `OnboardingModel`                    |
 | `Teardown.swift`          | the exit path: place the quit cascade, wait, bounded                                                     | `WindowWriter`                                      |
 
@@ -2466,8 +2466,8 @@ the vocabulary — what emira takes, it must be able to give back.
 
 **IPC is one `Request`, one `Reply`, then close — except `watch`.** Versioning is a **probe, not a decode**:
 `version` is a flat top-level `Int` on both messages and `Wire.probeVersion` reads it _before_ decoding, so a
-peer from another build gets a sentence instead of an undecodable envelope. `Reply.state` and `Reply.desktop`
-carry **opaque JSON**, so a CLI one release behind still prints what a newer daemon sends. The state dump and
+peer from another build gets a sentence instead of an undecodable envelope. `Reply.state`, `Reply.desktop` and
+`Reply.presentation` carry **opaque JSON**, so a CLI one release behind still prints what a newer daemon sends. The state dump and
 `watch` are **reads**, answered out of band straight off `Runtime.state` — safe _because of_ invariant 4, since
 the socket's main-actor hop always lands between pumps. All socket I/O runs on one private serial queue; the main
 thread never blocks on a client. The idle deadline bounds a peer that never speaks or never drains its reply,
@@ -2487,6 +2487,20 @@ change landing during the hop to main is published rather than lost; `DesktopPub
 drain nobody is watching. The connection is exempt from the idle deadline, and a watcher leaving is heard when it
 happens: end of file on its read side, told apart from a half-close by a zero-byte write, which only fails for
 a peer that has gone.
+
+**`watch presentation` is where windows are drawn, which mid-transition is not where they are.** The reals
+teleport once a cover is on the glass, so anything outside emira that reads the window server's list to draw
+beside a window — a bar casting window shadows into its strip, a border — draws beside a window nobody can see.
+`PresentationStatus` is the other half of that read, and it is spelled in the window server's terms so a reader
+needs to know nothing about emira: per window its `kCGWindowNumber`, its bounds as `kCGWindowBounds` (global,
+top-left), an alpha, whether its stand-in casts the key window's shadow, and its corner radius. A window listed
+stands where it says; one not listed is where the window server says; an empty list hands the reader back to the
+window server. `CoverPlane.drawn` answers it: every binding of every cover that is up — from the raise to the
+*start* of the dismissal, since the fade is a picture of the truth — after its displacement and the pinch's
+scale, at opacity `0` for a window with no stand-in, whose real is behind the cover all the same.
+`PresentationPublisher` asks after every presentation run (`CompositingExecutor.onPresented`), so it runs at
+the frame rate and is silent at rest, and builds nothing when nobody is watching. **Watchers are counted per
+stream** and each is sent only its own, so a bar reading the desktop is never woken by a frame.
 
 **The socket path is checked, never trusted.** `$TMPDIR/emira.sock` (per-user and `0700` by construction,
 reboot-cleaned, short enough for `sun_path`), overridable via `EMIRA_SOCKET`. Bind only if nothing is there, or
@@ -2755,7 +2769,8 @@ and a save leaves the window up.
   **frames-per-transition** is reported permanently on cover dismissal, with the capture head stitched in by the
   daemon: `41 frames in 336 ms (122 fps); 145 ms capture head → 481 ms`.
 - **Observability.** `emira debug` dumps the live `State` as JSON over the socket, `emira debug move` stages a
-  desktop for a test without animating it, and `emira watch` streams the public `DesktopStatus` as it changes; `os_log` behind a small
+  desktop for a test without animating it, `emira watch` streams the public `DesktopStatus` as it changes, and
+  `emira watch presentation` where every cover draws each window, frame by frame; `os_log` behind a small
   `Logging` wrapper; the daemon logs every command, key press, capture batch and transition to stderr. Note that
   a bundled app's stderr goes nowhere — reading `capture:` / `transition:` lines means running the daemon from a
   terminal.

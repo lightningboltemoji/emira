@@ -36,7 +36,7 @@ import Testing
         .moveToMonitorAndFocus(.next), .moveToMonitorAndFocus(.direction(.up)),
         .moveWorkspaceToMonitor(.previous), .moveWorkspaceToMonitor(.index(3)),
         .moveWorkspaceToMonitorAndFocus(.next), .moveWorkspaceToMonitorAndFocus(.direction(.left)),
-        .closeWindow, .centerColumn, .watch,
+        .closeWindow, .centerColumn, .watch(.desktop), .watch(.presentation),
         .exec("ghostty"), .exec("osascript -e 'tell application \"Ghostty\" to new window'"),
         .override(.set(key: "layout.width-presets", value: "[0.5, 1]")),
         .override(.toggle(key: "focus.unfocused-opacity", value: "1")),
@@ -176,7 +176,7 @@ import Testing
                 "move-workspace-to-monitor-and-focus <N|left|right|up|down|next|prev>",
             "exec": "exec <shell command>",
             "config": "config override [toggle] <key> <value> | override reset [<key>]",
-            "watch": "watch",
+            "watch": "watch [desktop|presentation]",
         ]
         #expect(Set(expected.keys) == Set(Vocabulary.verbs.map(\.name)))
         for verb in Vocabulary.verbs {
@@ -228,7 +228,8 @@ import Testing
         #expect(Command.debug(.state).words == ["debug"])
         #expect(Command.debug(.move(.app("com.apple.Terminal"), to: WorkspaceName("3")!)).words
                 == ["debug", "move", "com.apple.Terminal", "3"])
-        #expect(Command.watch.words == ["watch"])
+        #expect(Command.watch(.desktop).words == ["watch"])
+        #expect(Command.watch(.presentation).words == ["watch", "presentation"])
     }
 
     @Test func aliasesParseToTheSameCommand() throws {
@@ -357,6 +358,16 @@ import Testing
         #expect(throws: CommandSyntaxError.badArgument(verb: "fullscreen", value: "yes",
                                                        expected: "[on|off|toggle]")) {
             try Command.parse(["fullscreen", "yes"])
+        }
+    }
+
+    /// A bare `watch` has always been the desktop, and a bar that runs it keeps working.
+    @Test func aBareWatchIsTheDesktop() throws {
+        #expect(try Command.parse(["watch"]) == .watch(.desktop))
+        #expect(try Command.parse(["watch", "presentation"]) == .watch(.presentation))
+        #expect(throws: CommandSyntaxError.badArgument(verb: "watch", value: "frames",
+                                                       expected: "[desktop|presentation]")) {
+            try Command.parse(["watch", "frames"])
         }
     }
 

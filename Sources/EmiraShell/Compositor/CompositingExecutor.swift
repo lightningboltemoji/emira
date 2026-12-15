@@ -61,6 +61,10 @@ public protocol CoverSurface: AnyObject {
     /// animation, not a layer blit. `duration` is how long the dissolve lasts; every length reveals the
     /// same desktop, since a cover is only ever taken down once the reals have landed under it.
     func dismiss(over duration: TimeInterval, completion: @escaping @MainActor () -> Void)
+
+    /// Every window this cover stands in for, as it is drawn now, bottom to top — including those it
+    /// shows nowhere, at opacity `0`. Whether the cover is up at all is the plane's to say.
+    var drawn: [DrawnWindow] { get }
 }
 
 /// The whole presentation plane — every display's surface, the frame boundary their blits share, and
@@ -117,6 +121,11 @@ public protocol CoverPlane: AnyObject {
     /// alpha animation, not a layer blit.
     func dismiss(on monitor: MonitorId, over duration: TimeInterval,
                  completion: @escaping @MainActor () -> Void)
+
+    /// Every window the covers that are up are drawing, as each is drawn now. A cover counts from its
+    /// raise to the start of its dismissal: by then the reals stand where the stand-ins do, and what is
+    /// fading is a picture of the truth.
+    var drawn: [DrawnWindow] { get }
 }
 
 /// The `Executor` that splits an effect batch across the two planes.
@@ -159,6 +168,10 @@ public final class CompositingExecutor: Executor {
     /// display, since two covers are two transitions and averaging them would describe neither.
     public var onCoverDismissed: (@MainActor (_ monitor: MonitorId, _ framesBlitted: Int,
                                               _ duration: TimeInterval) -> Void)?
+
+    /// Called after every presentation run: a frame committed, a cover raised or taken down. Whoever
+    /// reads `CoverPlane.drawn` asks then, since nothing else changes what it says.
+    public var onPresented: (@MainActor () -> Void)?
 
     /// The mode a cover being taken down was raised under, read for one decision: how long it takes to
     /// leave. What a mode does to the *geometry* is settled in the core.
@@ -392,6 +405,7 @@ public final class CompositingExecutor: Executor {
         // One run of blits is one frame, however many layers and however many screens they reached.
         if blitted { for monitor in Array(framesBlitted.keys) { framesBlitted[monitor]? += 1 } }
         for monitor in dismissing { dismiss(monitor, feedback: feedback) }
+        onPresented?()
     }
 
     /// Take one display's cover down and report what it cost.

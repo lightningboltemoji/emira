@@ -45,10 +45,13 @@ import EmiraCore
     static func started(at path: String, routing runtime: Runtime,
                         idleTimeout: TimeInterval = 5) throws -> SocketServer {
         let desktop = publisher(for: runtime)
+        // No cover is ever up here, so what the presentation plane draws is nothing.
+        let presentation = PresentationPublisher(drawn: { [] }, number: { _ in nil })
         let server = SocketServer(path: path, idleTimeout: idleTimeout) {
-            RequestRouter.reply(to: $0, from: runtime, desktop: desktop)
+            RequestRouter.reply(to: $0, from: runtime, desktop: desktop, presentation: presentation)
         }
         desktop.watchers = server
+        presentation.watchers = server
         try server.start()
         return server
     }
@@ -197,9 +200,11 @@ import EmiraCore
         let runtime = Self.bootedRuntime()
         // A handler slower than its own deadline: what a main actor busy elsewhere looks like from here.
         let desktop = Self.publisher(for: runtime)
+        let presentation = PresentationPublisher(drawn: { [] }, number: { _ in nil })
         let server = SocketServer(path: path, idleTimeout: 0.5) { request in
             usleep(1_500_000)
-            return RequestRouter.reply(to: request, from: runtime, desktop: desktop)
+            return RequestRouter.reply(to: request, from: runtime, desktop: desktop,
+                                       presentation: presentation)
         }
         try server.start()
         defer { server.stop() }

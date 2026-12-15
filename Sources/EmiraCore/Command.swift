@@ -210,9 +210,20 @@ public enum Command: Sendable, Codable, Equatable {
     /// Look inside emira, or arrange it for a test — the commands behind `emira debug`, which are not the
     /// vocabulary: none can be bound to a key, and any may change between releases.
     case debug(DebugCommand)
-    /// Stream the desktop as JSON lines, a snapshot now and another whenever it changes — for a bar or
-    /// a script that shows where you are. A read, like `debug state`, but the connection stays open.
-    case watch
+    /// Stream JSON lines, a snapshot now and another whenever it changes. A read, like `debug state`,
+    /// but the connection stays open. Which stream is `WatchStream`'s to say.
+    case watch(WatchStream)
+}
+
+/// What a `watch` streams. Two, because they change at two rates and a reader wants one or the other:
+/// the desktop's facts change a few times a command, and the presentation plane changes every frame.
+public enum WatchStream: String, Sendable, Codable, Equatable, CaseIterable {
+    /// Where you are: what each display shows, its columns and where focus is — for a bar or a script.
+    case desktop
+    /// Where windows are *drawn* while a cover stands in for them, which is not where the window server
+    /// has them. For anything that draws beside windows and would otherwise trust the window server's
+    /// list mid-transition: a shadow, a border.
+    case presentation
 }
 
 /// What `emira debug` can ask of the daemon. One enum, so that what is *not* the vocabulary is answered

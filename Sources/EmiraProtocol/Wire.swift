@@ -10,7 +10,7 @@ import Foundation
 public enum Wire {
 
     /// Bump whenever `Request`/`Reply` change shape in a way an older peer can't read.
-    public static let version = 2
+    public static let version = 3
 
     /// Overrides the socket path — the escape hatch for tests and for two daemons side by side.
     public static let socketEnvironmentKey = "EMIRA_SOCKET"

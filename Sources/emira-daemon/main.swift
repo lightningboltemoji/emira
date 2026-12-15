@@ -23,6 +23,7 @@ func summary(of reply: Reply) -> String {
     case .failed(let error):  return "failed (\(error.code.rawValue))"
     case .state(let json):    return "state (\(json.utf8.count) bytes)"
     case .desktop(let json):  return "desktop (\(json.utf8.count) bytes)"
+    case .presentation(let json): return "presentation (\(json.utf8.count) bytes)"
     }
 }
 
@@ -453,6 +454,11 @@ let runtime = Runtime(
 /// What `emira watch` streams. Its watchers are the socket server's, wired once that exists.
 let desktop = DesktopPublisher(names: GuideNames())
 
+/// What `emira watch presentation` streams: the covers, asked after every frame they draw.
+let presentation = PresentationPublisher(drawn: { compositor.drawn },
+                                         number: { registry.record($0)?.number })
+executor.onPresented = { presentation.presented() }
+
 showWorkspaces(runtime.state)
 runtime.onStateChanged = { state in
     showWorkspaces(state)
@@ -866,13 +872,15 @@ loader.start()
 
 let socketPath = Wire.socketPath()
 let server = SocketServer(path: socketPath) { request in
-    let reply = RequestRouter.reply(to: request, from: runtime, desktop: desktop)
+    let reply = RequestRouter.reply(to: request, from: runtime, desktop: desktop,
+                                    presentation: presentation)
     log("\(request.command.words.joined(separator: " ")) "
         + "(pid \(request.client.pid)) → \(summary(of: reply))")
     return reply
 }
 
 desktop.watchers = server
+presentation.watchers = server
 
 do {
     try server.start()

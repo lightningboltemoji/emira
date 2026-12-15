@@ -32,6 +32,9 @@ private struct CoverLayer {
     /// The scrim's photograph over the window at its veil, cropped to where the stand-in stands — `nil`
     /// when there was no photograph to draw it from, and the stand-in is opaque.
     let veil: CALayer?
+    /// Its corners' rounding as read off the capture — what `drawn` reports, since `.stretch` keeps it
+    /// in the still's alpha rather than on any layer.
+    let cornerRadius: Double
 }
 
 /// The `CoverSurface` implementation: builds and animates the reconstruction inside an `Overlay`.
@@ -47,6 +50,15 @@ public final class Reconstruction: CoverSurface {
     private let store: any CaptureStore
     /// The current transition's layers, keyed by the core's `LayerId`.
     private var layers: [LayerId: CoverLayer] = [:]
+
+    /// Every binding of the current transition, bottom to top — those with no still and so no layer
+    /// too, since the window still stands somewhere behind the cover. `drawn` reads it; nothing else.
+    private var bindings: [LayerBinding] = []
+    /// The rect the core last handed each binding, before the scale: a layer's frame holds it only
+    /// after the conversion to the overlay's coordinates, and a binding with no layer holds it nowhere.
+    private var placed: [LayerId: Rect] = [:]
+    /// What `setScale` last asked for; every raise starts at `1`.
+    private var scale = 1.0
 
     /// How a still is painted into the rect the core hands it. Read only when a layer is *built*, so a
     /// reload landing mid-transition changes the next cover, not the one on screen.
@@ -87,6 +99,7 @@ public final class Reconstruction: CoverSurface {
     public func raiseCover(_ bindings: [LayerBinding], onScreen: @escaping @MainActor () -> Void) {
         discardLayers()
         overlay.setScale(1)
+        scale = 1
         overlay.setBase(store.base(of: monitor))
         // The raise must be atomic — base swap, layer creation and initial placement reach the window
         // server together, inside the transaction `CompositingExecutor` has already opened.
@@ -109,11 +122,15 @@ public final class Reconstruction: CoverSurface {
     public func elevate(_ layer: LayerId) {
         // Core Animation treats `addSublayer` on a layer it already hosts as a reorder to the top, not
         // a duplicate. Total: the core can name a layer whose window had no still.
+        if let index = bindings.firstIndex(where: { $0.layer == layer }) {
+            bindings.append(bindings.remove(at: index))
+        }
         guard let target = layers[layer] else { return }
         overlay.addLayer(target.pad.layer)
     }
 
     public func setLayerFrame(_ layer: LayerId, to rect: Rect) {
+        if placed[layer] != nil { placed[layer] = rect }
         // Total: a stale id from a closed session, or a window whose capture never arrived.
         guard let target = layers[layer] else { return }
         place(target, at: rect)
@@ -125,7 +142,22 @@ public final class Reconstruction: CoverSurface {
     }
 
     public func setScale(_ scale: Double) {
+        self.scale = scale
         overlay.setScale(CGFloat(scale))
+    }
+
+    public var drawn: [DrawnWindow] {
+        // The strip scales about its own centre, and the strip is the display.
+        let center = overlay.displayFrame.center
+        return bindings.map { binding in
+            let rect = (placed[binding.layer] ?? .zero).scaled(by: scale, about: center)
+            guard let layer = layers[binding.layer], !layer.pad.layer.isHidden else {
+                return DrawnWindow(window: binding.window, frame: rect, opacity: 0,
+                                   focused: binding.isFocused, cornerRadius: Self.fallbackCornerRadius)
+            }
+            return DrawnWindow(window: binding.window, frame: rect, opacity: Double(layer.pad.layer.opacity),
+                               focused: binding.isFocused, cornerRadius: layer.cornerRadius)
+        }
     }
 
     public func hideLayer(_ layer: LayerId) {
@@ -199,6 +231,10 @@ public final class Reconstruction: CoverSurface {
     /// `SurfaceCapturer`: its far half is left in the neighbouring desktop.
     private func addLayers(_ bindings: [LayerBinding]) {
         for binding in bindings {
+            if placed[binding.layer] == nil {
+                self.bindings.append(binding)
+                placed[binding.layer] = store.surface(for: binding.window)?.frame ?? .zero
+            }
             guard layers[binding.layer] == nil,
                   let surface = store.surface(for: binding.window) else { continue }
             let layer = makeLayer(for: binding, with: surface)
@@ -237,7 +273,7 @@ public final class Reconstruction: CoverSurface {
                 root.addSublayer(veiling)
             }
             cover = CoverLayer(window: window, pad: pad, root: root, clip: nil, still: nil,
-                               natural: surface.frame.size, veil: veiling)
+                               natural: surface.frame.size, veil: veiling, cornerRadius: Double(radius))
 
         case .crop:
             let clip = CALayer()
@@ -265,7 +301,7 @@ public final class Reconstruction: CoverSurface {
             // its silhouette outright. Re-stated every frame by `place`.
             root.shadowPath = Self.shadowPath(for: .zero, radius: radius)
             cover = CoverLayer(window: window, pad: pad, root: root, clip: clip, still: still,
-                               natural: surface.frame.size, veil: veiling)
+                               natural: surface.frame.size, veil: veiling, cornerRadius: Double(radius))
         }
 
         // A layer starts at its capture's own rect, where the crop is the identity, so neither mode
@@ -314,6 +350,8 @@ public final class Reconstruction: CoverSurface {
     private func discardLayers() {
         for layer in layers.values { layer.pad.layer.removeFromSuperlayer() }
         layers.removeAll()
+        bindings.removeAll()
+        placed.removeAll()
     }
 
     /// The wash over the space a growing window has yet to fill. Translucent so the desktop behind it

@@ -107,7 +107,7 @@ do {
     }
 
     // A line per change, flushed as it comes: whatever reads this is reading it live.
-    if request.command == .watch {
+    if case .watch = request.command {
         try SocketClient.watch(request) { json in
             print(json)
             fflush(stdout)
@@ -121,7 +121,7 @@ do {
     case .state(let json):
         print(json)                                 // `emira debug`
         exit(ExitCode.success)
-    case .desktop(let json):
+    case .desktop(let json), .presentation(let json):
         print(json)
         exit(ExitCode.success)
     case .failed(let error):

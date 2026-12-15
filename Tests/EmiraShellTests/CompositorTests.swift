@@ -164,6 +164,7 @@ import EmiraCore
         /// The last raise's presentation fence, always held: a real one is a refresh away, so firing it
         /// from inside `raiseCover` would model the very thing the fence exists to prevent.
         private(set) var heldFence: (@MainActor () -> Void)?
+        var drawn: [DrawnWindow] = []
 
         init(_ timeline: Timeline) { self.timeline = timeline }
 
@@ -747,6 +748,20 @@ import EmiraCore
                                      "closeCover@1", "dismiss@1", "discard"])
     }
 
+    /// `watch presentation` asks after every run, and only after: the frame is committed and the
+    /// dismissal has begun, so what the plane reports is what the glass is about to show.
+    @Test func everyPresentationRunEndsByReportingItWasPresented() {
+        let (executor, _, _, timeline, log) = Self.harness()
+        executor.onPresented = { timeline.record("presented") }
+        executor.execute([.setLayerFrame(LayerId(1), Self.rect(42)), .endTransition(MonitorId(1))],
+                         feedback: log.sink)
+        executor.execute([.setLayerFrame(LayerId(2), Self.rect(7))], feedback: log.sink)
+
+        #expect(timeline.entries == ["beginFrame", "blit(1@42)", "endFrame",
+                                     "closeCover@1", "dismiss@1", "discard", "presented",
+                                     "beginFrame", "blit(2@7)", "endFrame", "presented"])
+    }
+
     @Test func aFinishedCrossFadeAcksCrossfadeDone() {
         let (executor, _, _, _, log) = Self.harness()
         executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
@@ -882,6 +897,8 @@ import EmiraCore
         /// The last raise's presentation fence, always held: a real one is a refresh away.
         private(set) var heldFence: (@MainActor () -> Void)?
         private(set) var dismissedOver: TimeInterval?
+        /// What the surface says it draws — the plane decides whether anyone is told.
+        var drawn: [DrawnWindow] = []
 
         init(_ timeline: Timeline, _ name: String) {
             self.timeline = timeline
@@ -958,6 +975,29 @@ import EmiraCore
         let (compositor, _, timeline) = Self.plane(2)
         compositor.setScale(on: MonitorId(2), 0.9)
         #expect(timeline.entries == ["scale@2(0.9)"])
+    }
+
+    /// What the plane says is drawn is what the covers that are *up* draw: from the raise to the start
+    /// of the dismissal, display by display in order. A fading cover is a picture of the truth, so a
+    /// reader is handed back to the window server the moment the fade begins rather than when it lands.
+    @Test func whatIsDrawnIsWhatTheCoversThatAreUpDraw() {
+        let (compositor, surfaces, _) = Self.plane(2)
+        func window(_ id: UInt64) -> DrawnWindow {
+            DrawnWindow(window: WindowId(id), frame: .zero, opacity: 1, focused: false, cornerRadius: 12)
+        }
+        surfaces[0].drawn = [window(1), window(2)]
+        surfaces[1].drawn = [window(3)]
+        surfaces[0].completesDismissal = false
+        #expect(compositor.drawn.isEmpty)
+
+        compositor.raiseCover(on: MonitorId(2), Self.otherBindings) { }
+        compositor.raiseCover(on: MonitorId(1), Self.bindings) { }
+        #expect(compositor.drawn.map(\.window) == [WindowId(1), WindowId(2), WindowId(3)])
+
+        compositor.dismiss(on: MonitorId(1), over: 0.2) { }
+        #expect(compositor.drawn.map(\.window) == [WindowId(3)])
+        compositor.setSurfaces([])
+        #expect(compositor.drawn.isEmpty)
     }
 
     /// A layer whose cover has come down is routable by nobody — total, rather than fanned out to

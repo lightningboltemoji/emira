@@ -103,7 +103,7 @@ import Testing
     /// excludes it, rather than a name in a list.
     @Test func aReadHidesNothing() {
         let s = Self.world()
-        for read in [Command.debug(.state), .watch] {
+        for read in [Command.debug(.state), .watch(.desktop)] {
             let (next, effects) = Engine.reduce(s, .command(read))
             #expect(effects.isEmpty, "\(read)")
             #expect(!next.pointer.isCursorHidden)

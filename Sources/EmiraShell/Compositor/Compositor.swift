@@ -44,6 +44,11 @@ public final class Compositor: CoverPlane {
     /// second `coverOnScreen` is a teleport the reducer has already made.
     private var fenceOwed: Set<MonitorId> = []
 
+    /// The displays whose cover is up: raised, and not yet being taken down. What `drawn` reads — a
+    /// surface keeps its layers through the dismissal's fade, but they are a picture of the truth by
+    /// then, and a reader should be back on the window server.
+    private var drawing: Set<MonitorId> = []
+
     /// The pins each display's cover is being held clear of. Kept because a surface can be rebuilt
     /// under a standing decision — a display whose geometry changed gets a fresh `Overlay`, flush with
     /// the screen, while the core still believes a pin is clear and so re-emits nothing.
@@ -78,6 +83,7 @@ public final class Compositor: CoverPlane {
         }
         clearing = clearing.filter { live.contains($0.key) }
         route = route.filter { live.contains($0.value) }
+        drawing = drawing.filter(live.contains)
         fenceOwed = fenceOwed.filter(live.contains)
         for monitor in raiseGeneration.keys where !live.contains(monitor) {
             raiseGeneration[monitor]? &+= 1
@@ -105,6 +111,7 @@ public final class Compositor: CoverPlane {
         // A raise replaces whatever this display was showing, so its old layers stop being routable.
         route = route.filter { $0.value != monitor }
         bind(bindings, to: monitor)
+        drawing.insert(monitor)
         guard let surface = surfaces[monitor], isAttached(monitor) else {
             fenceOwed.remove(monitor)
             return onScreen()
@@ -162,11 +169,16 @@ public final class Compositor: CoverPlane {
         let mine = (dismissGeneration[monitor] ?? 0) &+ 1
         dismissGeneration[monitor] = mine
         route = route.filter { $0.value != monitor }
+        drawing.remove(monitor)
         guard let surface = surfaces[monitor] else { return completion() }
         surface.dismiss(over: duration) { [weak self] in
             guard let self, self.dismissGeneration[monitor] == mine else { return }
             completion()
         }
+    }
+
+    public var drawn: [DrawnWindow] {
+        surfaces.filter { drawing.contains($0.key) }.sorted { $0.key < $1.key }.flatMap { $0.value.drawn }
     }
 
     private func bind(_ bindings: [LayerBinding], to monitor: MonitorId) {

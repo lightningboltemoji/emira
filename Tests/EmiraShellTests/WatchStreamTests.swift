@@ -17,7 +17,7 @@ final class RawWatcher: @unchecked Sendable {
     private var buffer = LineBuffer(maxLineBytes: 1 << 24)
     private var lines: [Data] = []
 
-    init(path: String, request: Request = Request(.watch)) throws {
+    init(path: String, request: Request = Request(.watch(.desktop))) throws {
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
         var enabled: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
@@ -120,7 +120,7 @@ final class Collected: @unchecked Sendable {
         // Far more than a socket buffer holds, sent while nobody reads.
         let sent = 40
         let padding = String(repeating: "x", count: 100_000)
-        for index in 0..<sent { server.broadcast(.desktop(json: "\(index)|\(padding)")) }
+        for index in 0..<sent { server.broadcast(.desktop(json: "\(index)|\(padding)"), to: .desktop) }
         try await Task.sleep(for: .milliseconds(300))
 
         var received: [String] = []
@@ -144,8 +144,36 @@ final class Collected: @unchecked Sendable {
         _ = try await watcher.next()
 
         try await Task.sleep(for: .milliseconds(800))
-        server.broadcast(.desktop(json: "{}"))
+        server.broadcast(.desktop(json: "{}"), to: .desktop)
         #expect(try await watcher.next().outcome == .desktop(json: "{}"))
+    }
+
+    /// Two streams on one socket, at two rates: a reader of either is sent its own lines and none of
+    /// the other's, which is what keeps a bar reading the desktop from being woken every frame.
+    @Test func eachWatcherIsSentOnlyItsOwnStream() async throws {
+        let path = SocketServerTests.temporaryPath()
+        let server = try SocketServerTests.started(at: path, routing: SocketServerTests.bootedRuntime())
+        defer { server.stop() }
+        let desktop = try RawWatcher(path: path)
+        let frames = try RawWatcher(path: path, request: Request(.watch(.presentation)))
+        defer { desktop.close(); frames.close() }
+
+        guard case .desktop = try await desktop.next().outcome else {
+            Issue.record("the desktop's first line is not the desktop")
+            return
+        }
+        #expect(try await frames.next().outcome == .presentation(json: #"{"version":1,"windows":[]}"#))
+        #expect(server.isWatched(.desktop) && server.isWatched(.presentation))
+
+        server.broadcast(.presentation(json: "a"), to: .presentation)
+        server.broadcast(.desktop(json: "b"), to: .desktop)
+        server.broadcast(.presentation(json: "c"), to: .presentation)
+        #expect(try await desktop.next().outcome == .desktop(json: "b"))
+        let next = try await frames.next().outcome
+        #expect(next == .presentation(json: "a") || next == .presentation(json: "c"))
+        if next == .presentation(json: "a") {
+            #expect(try await frames.next().outcome == .presentation(json: "c"))
+        }
     }
 
     /// Gone is noticed when it happens rather than at the next change, so nothing is built for a
@@ -156,10 +184,10 @@ final class Collected: @unchecked Sendable {
         defer { server.stop() }
         let watcher = try RawWatcher(path: path)
         _ = try await watcher.next()
-        #expect(server.isWatched)
+        #expect(server.isWatched(.desktop))
 
         watcher.close()
-        #expect(try await Self.eventually { !server.isWatched })
+        #expect(try await Self.eventually { !server.isWatched(.desktop) })
     }
 
     /// Closing only the write half is a peer with nothing more to say, not a peer that has gone — the
@@ -174,8 +202,8 @@ final class Collected: @unchecked Sendable {
 
         shutdown(watcher.fd, SHUT_WR)
         try await Task.sleep(for: .milliseconds(200))
-        #expect(server.isWatched)
-        server.broadcast(.desktop(json: "{}"))
+        #expect(server.isWatched(.desktop))
+        server.broadcast(.desktop(json: "{}"), to: .desktop)
         #expect(try await watcher.next().outcome == .desktop(json: "{}"))
     }
 
@@ -185,9 +213,9 @@ final class Collected: @unchecked Sendable {
         let server = try SocketServerTests.started(at: path, routing: SocketServerTests.bootedRuntime())
         defer { server.stop() }
 
-        let reply = try await SocketServerTests.send(Request(.watch, version: Wire.version + 1), to: path)
+        let reply = try await SocketServerTests.send(Request(.watch(.desktop), version: Wire.version + 1), to: path)
         #expect(reply.error?.code == .versionMismatch)
-        #expect(!server.isWatched)
+        #expect(!server.isWatched(.desktop))
     }
 
     /// The CLI's own client: every snapshot's JSON, as it comes, until the daemon goes — which it hears

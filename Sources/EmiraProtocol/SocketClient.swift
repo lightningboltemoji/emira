@@ -82,7 +82,7 @@ public enum SocketClient {
     /// Hand each snapshot's JSON to `line` while the daemon keeps the connection open. No normal return:
     /// the stream ending is `streamEnded`, and a caller stops early by throwing from `line`. `timeout`
     /// bounds only dialing and asking, since a desktop nobody touches is silent for hours.
-    public static func watch(_ request: Request = Request(.watch),
+    public static func watch(_ request: Request = Request(.watch(.desktop)),
                              to path: String = Wire.socketPath(),
                              timeout: TimeInterval = 5,
                              _ line: (String) throws -> Void) throws -> Never {
@@ -102,7 +102,7 @@ public enum SocketClient {
             if received > 0 {
                 for reply in try buffer.append(Data(chunk[0..<received])) {
                     switch try decodeReply(reply).outcome {
-                    case .desktop(let json):
+                    case .desktop(let json), .presentation(let json):
                         answered = true
                         try line(json)
                     case .failed(let error):
