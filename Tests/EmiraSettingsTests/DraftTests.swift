@@ -3,10 +3,6 @@ import EmiraConfig
 import EmiraCore
 @testable import EmiraSettings
 
-// The edit session. What only a draft can be asked: that an edit lands as text, that setting something
-// to its default takes the key out rather than writing it down, and that a refused value leaves the file
-// exactly as it was.
-
 @Suite struct DraftTests {
 
     static func setting(_ key: String) throws -> Setting {
@@ -34,7 +30,6 @@ import EmiraCore
         #expect(draft.isDirty)
         #expect(draft.config.columnGap == 20)
         #expect(draft.rendered.contains("column-gap = 20"))
-        // Every other byte where the author left it, the comment included.
         #expect(draft.rendered.contains("# a comment the author wrote"))
         #expect(draft.rendered.contains("window-gap = 4"))
     }
@@ -119,8 +114,6 @@ import EmiraCore
     }
 
     @Test func aFileThatDoesNotParseIsRefusedAtTheDoor() {
-        // The window opens read-only on this: splicing text whose meaning is unknown is the one thing a
-        // GUI must not do.
         #expect(throws: ConfigSyntaxError.self) {
             _ = try Draft("[layout]\ncolumn-gap = ")
         }
@@ -147,7 +140,6 @@ import EmiraCore
 
         #expect(draft.refusal == nil)
         #expect(draft.config.keys.count == 1)
-        // The trailing comment described that binding, so it goes with it.
         #expect(!draft.rendered.contains("actually use"))
         #expect(draft.rendered == "[keys]\nalt-l = \"focus right\"")
     }
@@ -161,9 +153,8 @@ import EmiraCore
         #expect(draft.config.keys.first?.spelling == "focus left")
     }
 
-    /// **A refused rename leaves the binding where it was, not deleted.** The whole reason this is one
-    /// edit rather than a `remove` and a `set`: two edits have a state between them in which the user's
-    /// binding does not exist.
+    /// Why a rename is one edit rather than a `remove` and a `set`: two edits have a state between them
+    /// in which the user's binding does not exist.
     @Test func aRefusedRenameLeavesTheBindingAlone() throws {
         var draft = try Draft("[keys]\nalt-h = \"focus left\"\nalt-l = \"focus right\"\n")
         let before = draft.rendered
@@ -175,8 +166,7 @@ import EmiraCore
         #expect(!draft.isDirty)
     }
 
-    /// An edit names the key a take is looked up by — and after a rename that is the *new* name, since
-    /// the row under the pointer is the renamed one.
+    /// After a rename that is the new name, since the row under the pointer is the renamed one.
     @Test func anEditNamesTheKeyItLeavesBehind() {
         #expect(Draft.Edit.unset("keys.alt-h").key == "keys.alt-h")
         #expect(Draft.Edit.rename("keys.alt-h", to: "keys.cmd-j").key == "keys.cmd-j")

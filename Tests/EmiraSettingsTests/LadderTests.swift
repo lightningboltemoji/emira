@@ -3,9 +3,6 @@ import EmiraConfig
 import EmiraCore
 @testable import EmiraSettings
 
-// The two preset ladders. Both claims are about honesty rather than about motion: **the number of beats
-// is the number of rungs the user typed**, and **a setting about heights animates a height**.
-
 @Suite struct LadderTests {
 
     static let area = PreviewModelTests.workingArea
@@ -46,8 +43,8 @@ import EmiraCore
             let t = (Double(rung) + 0.5) * Scenes.rung
             return Self.state(take, config, at: t).frames[focus]?.width ?? 0
         }
-        // Three distinct widths, and the fourth sample is back on the first — the loop returns to its
-        // start by playing rather than by rewinding.
+        // The fourth sample is back on the first: the loop returns to its start by playing rather than
+        // by rewinding.
         #expect(Set(widths.prefix(3).map { ($0 * 100).rounded() }).count == 3)
         #expect(abs(widths[3] - widths[0]) < 0.001)
     }
@@ -55,7 +52,6 @@ import EmiraCore
     // Height
 
     @Test func theHeightLadderAnimatesAHeightAndNotAWidth() throws {
-        // A setting about heights has to animate a height — the axis is the claim.
         let config = Self.config(heights: [0.25, 0.5, 0.75])
         let take = try Self.take("layout.height-presets", config)
         let focus = take.scene.focus
@@ -70,8 +66,6 @@ import EmiraCore
     }
 
     @Test func theStackmateTakesWhatTheFocusedWindowGivesUp() throws {
-        // A vertical setting shown by a vertical motion — and the pair visibly *trade* the column
-        // rather than one of them changing in isolation.
         let config = Self.config(heights: [0.25, 0.75])
         let take = try Self.take("layout.height-presets", config)
         let column = try #require(take.scene.focusedColumn)
@@ -105,7 +99,6 @@ import EmiraCore
         let atRest = Self.state(take, config, at: 0.5 * Scenes.rung)
         let returned = Self.state(take, config, at: take.period - 1e-6)
         #expect(atRest.frames == returned.frames)
-        // Auto is the two of them sharing.
         let top = try #require(atRest.frames[focus]).height
         let bottom = try #require(atRest.frames[mate]).height
         #expect(abs(top - bottom) < 0.001)

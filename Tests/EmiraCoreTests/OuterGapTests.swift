@@ -2,19 +2,14 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-/// Outer gaps — the margin the strip keeps clear at the edges of the working area, and the split it
-/// forces: `LayoutMetrics.contentArea` (the *logical* viewport the strip lives in) versus `workingArea`
-/// (the *physical* extent that decides what is on screen). Nearly every test here pins which of the two
-/// a given query asks, because they agree exactly when the gaps are zero — so a wrong choice is silent.
+/// The logical and physical areas agree when the gaps are zero, so a query asking the wrong one fails
+/// silently everywhere but here.
 @Suite struct OuterGapTests {
 
     private let w0 = WindowId(1), w1 = WindowId(2), w2 = WindowId(3), w3 = WindowId(4)
 
-    /// A 1000×700 display with a uniform 40 pt margin → a 920×620 content area at (40, 40). Columns are
-    /// half the *content* width = 460, so two fill it exactly and the third starts precisely at the
-    /// content area's right edge — the alignment that makes the margin the only thing it can bleed into.
-    ///
-    ///   content viewport [0, 920) in strip space · columns at strip 0 · 460 · 920 · 1380
+    /// A 920×620 content area at (40, 40), with half-width columns at strip 0 · 460 · 920 · 1380: the
+    /// third starts exactly at the content area's right edge.
     private func metrics(columnGap: Double = 0, windowGap: Double = 0,
                          gaps: EdgeInsets = EdgeInsets(uniform: 40)) -> LayoutMetrics {
         LayoutMetrics(
@@ -35,8 +30,6 @@ import Testing
         #expect(m.workingArea == Rect(x: 0, y: 0, width: 1000, height: 700))
     }
 
-    /// The physical viewport is the logical one *outset* by the horizontal gaps — a wider viewport
-    /// parked `outerGaps.left` further left. One shift, no new geometry.
     @Test func thePhysicalViewportIsTheLogicalOneOutsetByTheHorizontalGaps() {
         let m = metrics(gaps: EdgeInsets(top: 5, left: 10, bottom: 15, right: 50))
         #expect(m.contentArea == Rect(x: 10, y: 5, width: 940, height: 680))
@@ -50,8 +43,6 @@ import Testing
 
     // What "100%" means
 
-    /// A proportion is a share of the *content* width, so a full-width column fills the strip's area and
-    /// leaves the margin showing — which is what a user who asked for a margin means by full.
     @Test func aProportionResolvesAgainstTheContentWidthNotTheDisplay() {
         let m = metrics()
         let full = ColumnLayout(id: ColumnId(1), windowIds: [w0], widthPreset: 0,
@@ -62,9 +53,8 @@ import Testing
         #expect(Layout(columns: [half]).resolvedWidth(of: half, metrics: m) == 460)
     }
 
-    /// `fullscreen` means the same 100% everything else does: the content width, so a fullscreen column
-    /// fills the strip's area with the outer margin still showing. A second definition of "full" is how
-    /// the two verbs would come to rest one outer gap apart.
+    /// A second definition of "full" would bring `fullscreen` and a 100% preset to rest one outer gap
+    /// apart.
     @Test(arguments: [0.0, 20.0, 60.0])
     func fullscreenIsTheContentWidthNotTheDisplayWidth(columnGap: Double) {
         let m = metrics(columnGap: columnGap)        // 1000 wide, 40 pt outer gaps ⇒ 920 of content
@@ -73,12 +63,6 @@ import Testing
         #expect(Layout(columns: [column]).resolvedWidth(of: column, metrics: m) == 920)
     }
 
-    /// **The two gaps are different quantities and both are owed.** A proportion is a share of the
-    /// content area *and* of the `column-gap` the strip lays columns out with, so widths summing to 1
-    /// fill the content area exactly: the run ends flush with the strip's right edge, the outer margin
-    /// is still there, and the strip does not scroll. Charging the column gaps on top of a full content
-    /// width instead leaves a run `(n − 1) · column-gap` too long — a strip that scrolls by a gap and a
-    /// last column sitting on the display edge with its outer margin eaten.
     @Test(arguments: [0.0, 20.0, 60.0])
     func widthsSummingToOneFillTheContentAreaWhateverTheColumnGap(columnGap: Double) {
         let m = metrics(columnGap: columnGap)        // 920 of content at x = 40, on a 1000 display
@@ -96,8 +80,6 @@ import Testing
         #expect(abs((frames[w1]?.minX ?? 0) - ((frames[w0]?.maxX ?? 0) + columnGap)) < 1e-9)
     }
 
-    /// The same claim for an uneven partition and a longer run — the arithmetic is not tuned for equal
-    /// splits, because the `n` gaps the columns pay and the `n − 1` between them cancel either way.
     @Test(arguments: [0.0, 20.0, 60.0])
     func anUnevenPartitionFillsItToo(columnGap: Double) {
         var m = metrics(columnGap: columnGap)
@@ -111,8 +93,6 @@ import Testing
         #expect(strip.maxOffset(viewportWidth: m.contentArea.width) == 0)
     }
 
-    /// The width floor a correction imposes is capped at the content width too — one definition of
-    /// "as wide as it can be", shared by the preset, the override and the correction.
     @Test func aCorrectionCannotWidenAColumnPastTheContentWidth() {
         var m = metrics()
         m.corrections = [w0: SizeCorrection(wanted: Size(width: 460, height: 620),
@@ -123,10 +103,8 @@ import Testing
 
     // The load-bearing split — tile vs park
 
-    /// At rest the third column's left edge sits exactly on the content area's right edge, so it is
-    /// invisible to the *logical* viewport and visible to the *physical* one. It must be tiled, bleeding
-    /// 40 pt into the margin: parking it would teleport the window out of the margin, and would pop the
-    /// cross-fade since `naturalFrames` never parks and would draw it there anyway.
+    /// Parking it would also pop the dissolve, since `naturalFrames` never parks and draws it in the
+    /// margin anyway.
     @Test func aColumnBleedingIntoTheMarginIsTiledNotParked() {
         let layout = fourColumns()
         let m = metrics()
@@ -144,8 +122,6 @@ import Testing
         #expect(strip.visibleColumnIndices(viewportWidth: 1000, offset: -40) == [0, 1, 2])
     }
 
-    /// A column genuinely past the display edge still parks — the bleed rule widens the visible set, it
-    /// doesn't abolish it.
     @Test func aColumnPastTheDisplayEdgeStillParks() {
         let m = metrics()
         let frames = fourColumns().targetFrames(scrollOffset: 0, metrics: m)
@@ -154,8 +130,6 @@ import Testing
         #expect(!fourColumns().visibleWindowIds(scrollOffset: 0, metrics: m).contains(w3))
     }
 
-    /// A park nub hugs the *physical* corner: inset by the margin it would poke a window 40 pt into the
-    /// screen on purpose, which is the opposite of what parking is for.
     @Test func parkNubsHugThePhysicalCornerNotTheContentEdge() {
         let m = metrics()
         // Scroll far right so col0 parks at ordinal 0.
@@ -165,9 +139,6 @@ import Testing
 
     // The other side of the split — scroll math frames against the logical viewport
 
-    /// "Reveal this column" means put it where it can comfortably be seen — inside the margin, flush
-    /// with the *content* edge. Revealing into the physical extent would scroll a column to sit half in
-    /// the gap and call it shown.
     @Test func revealFramesAColumnAgainstTheContentEdge() {
         let layout = fourColumns()
         let m = metrics()
@@ -185,7 +156,6 @@ import Testing
         #expect(frames[w0] == Rect(x: -420, y: 40, width: 460, height: 620))
     }
 
-    /// Centering and the end-of-strip clamp frame against the content width for the same reason.
     @Test func centerAndClampFrameAgainstTheContentWidth() {
         let layout = fourColumns()
         let m = metrics()
@@ -197,10 +167,6 @@ import Testing
 
     // The rule that tells a user how to pick the numbers
 
-    /// After a reveal leaves a column flush with the content's right edge, its neighbour starts one
-    /// `column-gap` further on while the display edge is one `outer-gap-right` further on — so a
-    /// neighbour bleeds into the margin at rest iff `outer-gap` > `column-gap`. A config with the
-    /// inter-column gap twice the outer one therefore never bleeds except in motion.
     @Test(arguments: [0.0, 20.0, 40.0, 60.0])
     func aNeighbourBleedsAtRestExactlyWhenTheOuterGapExceedsTheColumnGap(columnGap: Double) {
         let layout = fourColumns()
@@ -216,8 +182,6 @@ import Testing
         if columnGap < 40 { #expect(frames[w3]?.minX == 960 + columnGap) }
     }
 
-    /// Top and bottom gaps enter through the column's box, so they cost no arithmetic of their own —
-    /// a column is as tall as the logical viewport and the margin above and below falls out.
     @Test func verticalGapsShortenTheColumnAndPushItDown() {
         let m = metrics(windowGap: 20, gaps: EdgeInsets(top: 10, left: 0, bottom: 30, right: 0))
         let layout = Layout(columns: [ColumnLayout(id: ColumnId(1), windowIds: [w0, w1])])
@@ -238,8 +202,7 @@ import Testing
 
     // Nothing changes at zero
 
-    /// The gaps are additive with the struts and default to nothing, so a zero-gap `LayoutMetrics` is
-    /// byte-identical to one without them — which lets the rest of the suite stand as the guard.
+    /// So the rest of the suite, written without gaps, stands as the guard.
     @Test func zeroGapsLeaveEveryQueryUnchanged() {
         let layout = fourColumns()
         let plain = LayoutMetrics(workingArea: Rect(x: 0, y: 0, width: 1000, height: 700),
@@ -253,8 +216,6 @@ import Testing
                 == layout.sweptWindowIds(from: 0, to: 900, metrics: plain))
     }
 
-    /// The capture scope has to be at least the park set, or a window is on screen with no layer to
-    /// draw it — so the sweep asks the same physical question `visibleWindowIds` does.
     @Test func theSweptScopeCoversEveryWindowTheMarginMakesVisible() {
         let layout = fourColumns()
         let m = metrics()

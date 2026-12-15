@@ -2,20 +2,14 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// The scrim derivation (`State.scrimBindings`): which windows the shell is asked to draw see-through,
-// at what veil, in what order, and on whose display — plus the post-pass that speaks when the answer
-// changes, and again when the desktop it is masked against has settled.
-
 @Suite struct ScrimTests {
 
-    /// A ½-width world of `count` windows on one display, at rest, with the setting on.
     static func world(_ count: UInt64, opacity: Double = 0.7) -> State {
         var config = EngineFix.halfWidth
         config.unfocusedOpacity = opacity
         return EngineFix.world(count, config: config)
     }
 
-    /// One display's set — the fixtures below build a single display.
     static func set(_ s: State, _ monitor: MonitorId = MonitorId(1)) -> [ScrimBinding] {
         s.scrims[monitor] ?? []
     }
@@ -24,7 +18,7 @@ import Testing
         s.scrims.keys.sorted().flatMap { s.scrims[$0] ?? [] }.map(\.window)
     }
 
-    // Off is the default, and the default is what a window manager owes somebody who asked for nothing.
+    // Off by default
 
     @Test func nothingIsSeeThroughUntilTheSettingAsksForIt() {
         let s = EngineFix.world(2, config: EngineFix.halfWidth)
@@ -54,9 +48,8 @@ import Testing
     }
 
     @Test func focusRestingOnNothingKeepsTheVeilWhereItWas() throws {
-        // A `nil` focus report is routine — an app focuses a window emira has not adopted, a launcher
-        // takes the keyboard — and read literally it draws every window on the strip see-through,
-        // including the one the user is working in, and rests there until something moves focus back.
+        // A `nil` focus report is routine (an app focusing a window emira hasn't adopted, a launcher
+        // taking the keyboard), and read literally it veils the window the user is working in.
         var s = Self.world(2)
         let working = try #require(s.world.focusedWindow)
         let before = Self.set(s)
@@ -72,8 +65,7 @@ import Testing
     }
 
     @Test func aParkedWindowIsNotSeeThrough() {
-        // Three ½-width columns on a 1000-wide viewport: one of them is off the strip, and a window
-        // nobody can see is not a window to draw the desktop over.
+        // Three ½-width columns on a 1000-wide viewport, so one is parked.
         let s = Self.world(3)
         #expect(s.world.placedOnScreen.count == 2)
         #expect(Self.windows(s).allSatisfy { s.world.placedOnScreen.contains($0) })
@@ -90,9 +82,8 @@ import Testing
         #expect(Self.world(2, opacity: 2).scrims.isEmpty)
     }
 
-    /// The effect belongs to the strip, and this is where it says so. A cascade's tiles are backed by
-    /// each other rather than by the desktop, and the overlaps are the whole of what says which is on
-    /// top — so `stack` is declined by the layout rather than rediscovered as an overlap by the plane.
+    /// Declined by the layout, since a cascade's tiles overlap, rather than rediscovered by the plane as
+    /// overlaps.
     @Test func aCascadesTilesAreNotSeeThrough() {
         var config = EngineFix.stacked(EngineFix.halfWidth)
         config.unfocusedOpacity = 0.7
@@ -124,22 +115,18 @@ import Testing
         #expect(Self.windows(s) == ordered)
     }
 
-    // The display a scrim is backed by — the regression that made the effect vanish for exactly the
-    // window a scrolling tiler leaves hanging off the edge of the screen.
+    // The display a scrim is backed by
 
     @Test func aColumnHangingOffTheEdgeIsBackedByTheDisplayShowingIt() {
-        // Columns that do not tile the viewport: two 700-wide columns on a 1000-wide screen, so the
-        // minimal scroll that reveals the second leaves the first hanging off the left edge — on the
-        // screen, but with its centre in the parked region beyond it. A full-width preset cannot show
-        // this, because there the neighbour goes fully off and is simply parked.
+        // Two 700-wide columns on a 1000-wide screen: revealing the second leaves the first hanging off
+        // the left edge, its centre off every screen.
         var config = Config(widthPresets: PresetCycle([.proportion(0.7)]))
         config.unfocusedOpacity = 0.7
         config.fullscreenWhenAlone = false
         var s = EngineFix.world(2, config: config)
         s = EngineFix.settle(s)
 
-        // On display 1's scrim, though its centre is off every screen — so the geometric question, which
-        // is the one a hoist asks, has no answer for it.
+        // On display 1's scrim, though the geometric question a hoist asks has no answer for it.
         let hanging = try! #require(Self.set(s).first { s.world.windows[$0.window]!.frame.center.x < 0 })
         #expect(s.world.monitor(at: s.world.windows[hanging.window]!.frame.center) == nil)
     }
@@ -163,8 +150,6 @@ import Testing
         #expect(!Self.windows(settled).contains(settled.world.focusedWindow!))
     }
 
-    /// Nothing is held on a desktop that raises no cover: both columns are already on the glass, the
-    /// focus change moves no window, and the veil has nothing to wait for.
     @Test func anUncoveredFocusChangeMovesTheVeilAtOnce() {
         let s = Self.world(2)
         let (next, effects) = Engine.reduce(s, .command(.focus(.left)))
@@ -174,15 +159,12 @@ import Testing
 
     // The hand — every veil is lifted while a window is moving under it.
 
-    /// Two veiled columns and a float in front of them, focused. The float is what the hand takes.
     static func withFloat() -> (State, WindowId) {
         let float = WindowId(9)
         let s = EngineFix.run(world(2), [.windowCreated(EngineFix.snapshot(9, role: .dialog))]).0
         return (s, float)
     }
 
-    /// The mask is cut against the window server when a set arrives, so a hole left standing under a
-    /// moving float stays where the float was picked up.
     @Test func aWindowInTheHandLiftsEveryVeil() {
         let (s, float) = Self.withFloat()
         #expect(!s.scrims.isEmpty)
@@ -193,8 +175,7 @@ import Testing
         #expect(next.scrims.isEmpty)
     }
 
-    /// Set back down at `dragEnded` and not the mouse-up: an app is still draining the resize when the
-    /// button comes up, and a veil cut then is cut around a window that has not finished moving.
+    /// At `dragEnded`, not the mouse-up: an app is still draining the resize when the button comes up.
     @Test func theVeilIsSetBackDownOnceTheWindowHasStopped() {
         let (s, float) = Self.withFloat()
         let before = Self.set(s)
@@ -220,8 +201,6 @@ import Testing
         #expect(next.scrims == s.scrims)
     }
 
-    /// Lifted for any window in the hand, adopted or not: a tiled column dragged wider leaves its hole
-    /// behind exactly as a float does.
     @Test func aTiledWindowInTheHandLiftsItWhateverTheSetting() throws {
         var s = Self.world(2)
         s.config.interactiveResize = false
@@ -233,28 +212,25 @@ import Testing
         #expect(next.scrims.isEmpty)
     }
 
-    // The gate — `settleScrims`' half of D8.
+    // The gate (`settleScrims`)
 
     static func setScrims(_ effects: [Effect]) -> [ScrimBinding]? {
         for effect in effects { if case .setScrims(_, let bindings, _, _) = effect { return bindings } }
         return nil
     }
 
-    /// How the set in `effects` reaches the glass, or `nil` for no set at all.
     static func change(_ effects: [Effect]) -> ScrimChange? {
         for effect in effects { if case .setScrims(_, _, let change, _) = effect { return change } }
         return nil
     }
 
-    /// The windows the set in `effects` names as still on their way, or `nil` for no set at all.
     static func moving(_ effects: [Effect]) -> Set<WindowId>? {
         for effect in effects { if case .setScrims(_, _, _, let moving) = effect { return moving } }
         return nil
     }
 
-    /// **A set names what the window server has not caught up with.** The teleport writes the frames and
-    /// the set goes with it, but the server trails an `axLanded` — so the shell is told which panes are
-    /// merely where they were, or a window that has just gone opaque declines against its old place.
+    /// The window server trails an `axLanded`, so without the names a window that has just gone opaque
+    /// declines against its old place.
     @Test func theTeleportsSetNamesTheWindowsItIsStillMoving() throws {
         var s = Self.aboutToScroll()
         var effects: [Effect] = []
@@ -284,17 +260,13 @@ import Testing
         #expect(Self.moving(quiet) == [])
     }
 
-    /// A world where the next `focus left` genuinely scrolls. Three ½-width columns on a 1000-wide
-    /// viewport shows two, so focus reaching the third is a cover rather than a bare focus write — and
-    /// two on the glass is what leaves a scrim standing to hold.
+    /// Two of three ½-width columns on screen, so the next `focus left` raises a cover and leaves a scrim
+    /// standing to hold.
     static func aboutToScroll() -> State {
         let s = world(3)
         return EngineFix.settle(s, Engine.reduce(s, .command(.focus(.left))).1)
     }
 
-    /// **A covered transition's veil moves behind its cover.** A capture head is time with no cover in
-    /// it: focus has moved in the core, and nothing on the glass has. The scrim is what the desktop
-    /// looks like, and during the head it still looks like the old one — so the old set stands.
     @Test func aCoveredTransitionHoldsTheVeilThroughItsCaptureHead() {
         var s = Self.aboutToScroll()
         let before = Self.set(s)
@@ -308,9 +280,8 @@ import Testing
         #expect(Self.set(s) == before)
     }
 
-    /// And through the raise, which is the moment that matters to the cover: `Reconstruction` reads the
-    /// veil off the scrim plane when it *builds* a layer, so a set applied before `coverOnScreen` would
-    /// put this transition's focus change on stand-ins filmed under the old one.
+    /// `Reconstruction` reads the veil off the scrim plane as it builds a layer, so a set applied before
+    /// `coverOnScreen` would veil stand-ins filmed under the old focus.
     @Test func theVeilIsStillTheOldOneWhenTheCoverIsBuilt() {
         var s = Self.aboutToScroll()
         let before = s.scrims
@@ -326,8 +297,6 @@ import Testing
         #expect(s.scrims == before)
     }
 
-    /// The release: the cover is on the glass, the reals teleport behind it, and the new set rides in
-    /// the same batch — under the cover, where every other correction a transition makes is made.
     @Test func theVeilLandsInTheBatchThatTeleportsTheReals() {
         var s = Self.aboutToScroll()
         let before = Self.set(s)
@@ -346,8 +315,6 @@ import Testing
         #expect(!landed.map(\.window).contains(s.world.focusedWindow!))
     }
 
-    /// A set is one display's, so holding one display must not take another's answer down with it. The
-    /// right display is idle throughout and keeps answering for itself.
     @Test func aHeldDisplayDoesNotHoldTheOtherOne() {
         var config = MonitorSessionTests.fullWidth
         config.unfocusedOpacity = 0.7
@@ -367,8 +334,6 @@ import Testing
                 "the idle display's own answer is unchanged, not dropped with the held one's")
     }
 
-    /// **A set names the display it is for, and reaches no other.** The right display's scrim is drawing
-    /// its own windows against its own stacking, and a focus change on the left is nothing to it.
     @Test func aSetNamesOneDisplay() throws {
         // ½-width columns, so the focus change below is on the glass already and scrolls nothing.
         var config = EngineFix.halfWidth
@@ -393,7 +358,6 @@ import Testing
         return EngineFix.world(count, config: config)
     }
 
-    /// The windows a batch writes, in order.
     static func written(_ effects: [Effect]) -> [WindowId] {
         effects.compactMap { effect -> WindowId? in
             switch effect {
@@ -403,8 +367,6 @@ import Testing
         }
     }
 
-    /// **A frame report is not a set.** The set names windows and veils, and where they stand is the
-    /// window server's — so our own write echoing back a fraction of a point off its target is nothing.
     @Test func anEchoOfOurOwnWriteIsNotANewSet() throws {
         let s = Self.world(2)
         let veiled = try #require(Self.set(s).first).window
@@ -415,9 +377,6 @@ import Testing
         #expect(next.scrims == s.scrims)
     }
 
-    /// **An uncovered move holds the veil until it lands.** The batch that writes the frames reaches the
-    /// plane before the window server has moved, so a set in it would be masked against where the windows
-    /// were. It goes with the last landing instead.
     @Test func anUncoveredPlacementHoldsTheVeilUntilItsWritesLand() throws {
         // Focus on the middle of three ½-width columns, so the next `focus left` scrolls.
         var s = Self.uncovered(3)
@@ -443,8 +402,7 @@ import Testing
         #expect(!landed.map(\.window).contains(try #require(s.world.focusedWindow)))
     }
 
-    /// **A move that changes no veil still sends the set again when it lands**, so the plane recuts the
-    /// mask where the window came to rest. Nothing else would: the set itself carries no geometry.
+    /// Nothing else would recut the mask: the set carries no geometry.
     @Test func aPlacementThatMovesNoVeilIsSentAgainWhenItLands() throws {
         let rest = Self.uncovered(2)
         let veiled = try #require(Self.set(rest).first).window
@@ -464,8 +422,7 @@ import Testing
         #expect(landed.scrims == rest.scrims)
     }
 
-    /// **Most `windowSelfPlaced`s are our own writes echoing back to a stop**, already recut when they
-    /// landed. A window that stopped where the strip put it writes nothing and sends nothing.
+    /// Most `windowSelfPlaced`s are our own writes echoing back to a stop, already recut when they landed.
     @Test func anEchoThatStopsIsNotARecut() throws {
         let s = Self.uncovered(2)
         let veiled = try #require(Self.set(s).first).window
@@ -473,8 +430,7 @@ import Testing
         #expect(effects.isEmpty)
     }
 
-    /// **A window emira does not write back is recut when it stops.** Nothing was written for a float
-    /// its app moved, so nothing will land, and its stopping is the moment the desktop settled.
+    /// Nothing was written for a float its app moved, so no landing will recut it.
     @Test func aFloatThatPlacedItselfIsRecutWhenItStops() throws {
         let float = WindowId(9)
         let (created, arriving) = Engine.reduce(Self.world(2), .windowCreated(
@@ -490,9 +446,7 @@ import Testing
         #expect(Self.change(effects) == .cut)
     }
 
-    /// **A window off the layout reaching or leaving the glass is a recut.** It moves no veil, so no set
-    /// changes for it — but a mask was cut around a float that has since closed or gone to the Dock, and
-    /// one that has just arrived needs cutting out. Each sends the same set again, at once.
+    /// It moves no veil, but the mask was cut around it, or needs cutting out.
     @Test func aFloatReachingOrLeavingTheGlassIsARecut() throws {
         let float = WindowId(9)
         let rest = Self.world(2)
@@ -508,8 +462,6 @@ import Testing
         }
     }
 
-    /// One that was not on the glass on either side of the event — a float minimized and then closed —
-    /// left nothing a mask was cut around.
     @Test func aFloatThatWasNotOnTheGlassIsNoRecut() throws {
         let float = WindowId(9)
         var s = Self.world(2)
@@ -519,8 +471,8 @@ import Testing
         #expect(Self.setScrims(effects) == nil)
     }
 
-    /// **A hand resize sets the veil down once the neighbours it re-tiled have landed**, not at
-    /// `dragEnded` itself: adopting a width moves them, and a mask cut first is cut where they were.
+    /// Not at `dragEnded` itself: adopting a width moves the neighbours, and a mask cut first is cut where
+    /// they were.
     @Test func aHandResizeSetsTheVeilDownOnceItsNeighboursLand() throws {
         var s = Self.uncovered(2)
         let wider = Rect(x: 0, y: 0, width: 620, height: 800)
@@ -540,9 +492,7 @@ import Testing
         #expect(Self.change(landing) == .dissolve, "an ordinary set, which fades in")
     }
 
-    /// **A covered transition is recut ahead of its dismissal.** Its set went at the teleport, masked
-    /// against writes still on their way; the last landing sends it again in front of `endTransition`,
-    /// so the repaint is under the cover rather than revealed by it.
+    /// So the repaint is under the cover rather than revealed by it.
     @Test func aCoveredTransitionIsRecutAheadOfItsDismissal() throws {
         var config = EngineFix.halfWidth
         config.unfocusedOpacity = 0.7
@@ -575,8 +525,8 @@ import Testing
         #expect(Self.change(closing) == .cut)
     }
 
-    // Which desktops are in sight. A display showing a full-screen window's Space has no desktop on it to
-    // photograph, and the core knows that from the window going, before macOS has finished taking it away.
+    // Which desktops are in sight: the core knows a full-screen Space is in front from the window going,
+    // before macOS has finished taking it away.
 
     static func desktopShown(_ effects: [Effect]) -> [MonitorId: Bool] {
         effects.reduce(into: [:]) { if case .setDesktopShown(let m, let shown) = $1 { $0[m] = shown } }

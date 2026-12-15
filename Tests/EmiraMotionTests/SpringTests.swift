@@ -1,12 +1,9 @@
 import Testing
 @testable import EmiraMotion
 
-/// Integrator-level properties of the analytic damped spring.
 @Suite struct SpringTests {
-    // 120 Hz frame, the display floor we design against.
     static let dt = 1.0 / 120.0
 
-    /// Run a spring to rest, returning the peak displacement past the target (for overshoot checks).
     private func peakToward(_ target: Double, from start: Double,
                             _ params: SpringParams, steps: Int) -> (peak: Double, end: (Double, Double)) {
         var current = start
@@ -28,14 +25,14 @@ import Testing
         let next = Spring.step(current: 0, velocity: 0, target: 1_000,
                                params: stiff, dt: 10.0)
         #expect(next.current.isFinite)
-        #expect(abs(next.current - 1_000) < 1e-6)  // fully settled after a 10 s step
+        #expect(abs(next.current - 1_000) < 1e-6)
         #expect(abs(next.velocity) < 1e-6)
     }
 
     @Test func criticallyDampedDoesNotOvershoot() {
         let (peak, end) = peakToward(100, from: 0, .critical(frequency: 25), steps: 900)
-        #expect(peak <= 100 + 1e-6)                 // no overshoot
-        #expect(abs(end.0 - 100) < 0.01)            // arrives
+        #expect(peak <= 100 + 1e-6)
+        #expect(abs(end.0 - 100) < 0.01)
     }
 
     @Test func overdampedDoesNotOvershoot() {
@@ -48,8 +45,8 @@ import Testing
     @Test func underdampedOvershootsThenSettles() {
         let under = SpringParams(response: 0.3, dampingRatio: 0.35)
         let (peak, end) = peakToward(1, from: 0, under, steps: 1500)
-        #expect(peak > 1)                           // characteristic overshoot
-        #expect(abs(end.0 - 1) < 0.01)              // still converges
+        #expect(peak > 1)
+        #expect(abs(end.0 - 1) < 0.01)
         #expect(abs(end.1) < 0.01)
     }
 
@@ -60,9 +57,8 @@ import Testing
         #expect(next.velocity == 0)
     }
 
-    /// The spelling a config file uses (`stiffness`/`damping-ratio`) has to agree with
-    /// `critical(frequency:)` at ζ = 1. `.smooth` is defined by the former, so the agreement is exact
-    /// there and within a rounding of the square root here.
+    /// The config file's spelling has to agree with `critical(frequency:)` at ζ = 1: exactly for
+    /// `.smooth`, which it defines, and to a rounding of the square root otherwise.
     @Test func theStiffnessAndRatioSpellingRoundTrips() {
         let spring = SpringParams(stiffness: 800, dampingRatio: 1.0)
         #expect(spring == SpringParams.smooth)

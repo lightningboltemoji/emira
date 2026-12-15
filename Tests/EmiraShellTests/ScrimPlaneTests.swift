@@ -4,13 +4,8 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// The scrim plane's half of the decision. The core names windows; this is where the window server's
-// answer about what is actually in front of and behind them turns that into a mask — and where a
-// binding the desktop photograph cannot honestly back is declined.
-
 @Suite @MainActor struct ScrimPlaneTests {
 
-    /// A `ScrimSurface` that is a record of calls rather than a window.
     final class RecordingSurface: ScrimSurface {
         private(set) var veils: [ScrimVeil] = []
         private(set) var desktop: CGImage?
@@ -26,7 +21,6 @@ import EmiraCore
         var isOnActiveSpace = true
     }
 
-    /// A `DelayScheduler` whose work runs only when a test says so — the settling re-reads hang off it.
     @MainActor final class ManualScheduler: DelayScheduler {
         private var work: [@MainActor () -> Void] = []
         private(set) var scheduled = 0
@@ -36,7 +30,6 @@ import EmiraCore
             self.work.append(work)
         }
 
-        /// Fire everything pending — "the interval elapsed". Answers whether there was anything.
         @discardableResult
         func fire() -> Bool {
             let due = work
@@ -46,7 +39,6 @@ import EmiraCore
         }
     }
 
-    /// A filmer that answers with a 1×1 image, immediately — enough for "there is a photograph".
     final class InstantFilmer: DesktopFilmer {
         var answers = true
         private(set) var films: [(monitor: MonitorId, radius: Double?, strip: Rect?)] = []
@@ -67,14 +59,12 @@ import EmiraCore
     static let display = Rect(x: 0, y: 0, width: 1000, height: 800)
     static let monitor = MonitorId(1)
 
-    /// A corner read off its window at rest.
     static func atRest(_ radius: Double) -> CornerReading { CornerReading(radius: radius, isAtRest: true) }
 
     static func pane(_ number: CGWindowID, _ frame: Rect) -> StackedWindow {
         StackedWindow(number: number, frame: frame)
     }
 
-    /// Window `n` is bound to window number `n` — the join `WindowRegistry` makes on a real desktop.
     static func plane(stack: [StackedWindow], filmer: InstantFilmer = InstantFilmer(),
                       scheduler: ManualScheduler = ManualScheduler())
         -> (Scrims, RecordingSurface) {
@@ -88,8 +78,6 @@ import EmiraCore
         return (scrims, surface)
     }
 
-    /// A window-server answer two applies can see differently — what a correction is made of. It counts
-    /// its reads, since a set that draws nothing must not take one.
     @MainActor final class Stack {
         var panes: [StackedWindow]
         private(set) var reads = 0
@@ -113,30 +101,24 @@ import EmiraCore
         return (scrims, surface)
     }
 
-    /// Window `n`, see-through on this display. Where it stands is whatever the stack says.
     static func binding(_ raw: UInt64, veil: Double = 0.3) -> ScrimBinding {
         ScrimBinding(window: WindowId(raw), veil: veil)
     }
 
-    /// The whole of what a set is, on the one display these fixtures build.
     static func show(_ scrims: Scrims, _ bindings: [ScrimBinding], _ change: ScrimChange = .dissolve,
                      moving: Set<WindowId> = []) {
         scrims.setScrims(bindings, on: monitor, change: change, moving: moving)
     }
 
-    /// One window's shape, or `nil` for a window the plane is drawing nothing for.
     static func shape(_ surface: RecordingSurface, _ raw: UInt64) -> CGPath? {
         surface.veils.first { $0.window == WindowId(raw) }?.shape
     }
 
-    /// Whether the desktop shows through for `raw` at a point given in **core** (top-left) coordinates —
-    /// the space the fixtures are written in. The shapes themselves are in the surface's, flipped.
+    /// The point is in core (top-left) coordinates, as the fixtures are; the shapes are flipped.
     static func shows(_ surface: RecordingSurface, _ raw: UInt64, _ x: Double, _ y: Double) -> Bool {
         guard let shape = shape(surface, raw) else { return false }
         return shape.contains(CGPoint(x: x, y: display.maxY - y))
     }
-
-    // The rule: a window is see-through only where the desktop is what lies behind it.
 
     @Test func aWindowWithNothingBehindItIsDrawnAtItsVeil() {
         let frame = Rect(x: 0, y: 0, width: 400, height: 400)
@@ -149,8 +131,8 @@ import EmiraCore
         #expect(scrims.veil(of: WindowId(1)) == 0.3)
     }
 
-    /// The set arrives bottom→top, and the shapes keep that order — the convention every binding array
-    /// carries. Nothing overlaps once the subtractions are made, so it decides nothing about the drawing.
+    /// The convention every binding array carries. Nothing overlaps once the subtractions are made, so
+    /// the order changes nothing drawn.
     @Test func theShapesComeBackBottomToTop() {
         let front = Rect(x: 0, y: 0, width: 100, height: 100)
         let back = Rect(x: 500, y: 0, width: 100, height: 100)
@@ -159,9 +141,7 @@ import EmiraCore
         #expect(surface.veils.map(\.window) == [WindowId(2), WindowId(1)])
     }
 
-    /// A window stops at its own silhouette, so it is rounded by the radius a capture measured off it —
-    /// and only a window nothing has filmed takes the guess. Outside the corner is the window's own
-    /// shadow, which a square silhouette would lighten by the veil.
+    /// Outside the corner is the window's own shadow, which a square shape would lighten by the veil.
     @Test func aWindowIsRoundedByItsMeasuredRadiusAndAnUnfilmedOneByTheFallback() {
         let measured = Rect(x: 0, y: 0, width: 400, height: 400)
         let unfilmed = Rect(x: 500, y: 0, width: 400, height: 400)
@@ -180,11 +160,6 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 40, 40) && Self.shows(surface, 2, 540, 40))
     }
 
-    /// The rule's first clause, and the whole reason the effect belongs to a layout where windows never
-    /// overlap: the photograph holds the desktop, so an **opaque** window behind would be replaced by
-    /// wallpaper — the depth of the desktop read inside out.
-    ///
-    /// **Where it reaches, and no further**: the rule is about a region, so the decline is one.
     @Test func anOpaqueWindowBehindDeclinesTheOneInFrontWhereItReaches() {
         let front = Rect(x: 0, y: 0, width: 400, height: 400)
         let behind = Rect(x: 200, y: 200, width: 400, height: 400)
@@ -197,9 +172,8 @@ import EmiraCore
         #expect(scrims.veil(of: WindowId(1)) == 0.3)
     }
 
-    /// A window closes on the glass long after AX says it is gone — the length of its app's teardown —
-    /// and nothing announces the moment it leaves. Subtracted like any other opaque pane, it leaves a
-    /// hole in the veil that outlives the window it was cut around.
+    /// A closed window stays on the glass for its app's teardown and nothing announces it leaving, so
+    /// cut out like any other opaque pane it would leave a hole that outlives it.
     @Test func aPaneManagementHasLetGoOfIsOutOfTheWalkEntirely() {
         let front = Rect(x: 0, y: 0, width: 400, height: 400)
         let closing = Rect(x: 200, y: 200, width: 400, height: 400)
@@ -218,9 +192,7 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 100, 100))
     }
 
-    /// The reading a mask was cut against moves with nothing in the core to say so: a window emira never
-    /// managed leaves the glass, and no set is coming to correct the hole it was cut around.
-    /// `WorldWatcher` fans its own sweep out; a cut that comes out the same paints nothing.
+    /// No set comes when a window emira never managed leaves the glass; `WorldWatcher`'s sweep recuts.
     @Test func aRecutFollowsTheReadingAndAnUnchangedOnePaintsNothing() {
         let front = Rect(x: 0, y: 0, width: 400, height: 400)
         let foreign = Rect(x: 200, y: 200, width: 400, height: 400)
@@ -240,12 +212,10 @@ import EmiraCore
         #expect(surface.changes.last == .cut)
     }
 
-    /// The rule's second clause, and the case the strip's promise does not cover: a pin stands beside
-    /// the strip rather than over it, and the strip is never clipped to fit, so a column scrolled far
-    /// enough runs under the band. Both are see-through, so the pin's veil crosses the band whole.
+    /// The strip is never clipped to fit beside a pin, so a column scrolled far enough runs under it.
     @Test func aColumnUnderAPinLeavesThePinsVeilWhole() {
-        let pin = Rect(x: 0, y: 0, width: 500, height: 800)        // half the display, left, frontmost
-        let under = Rect(x: 200, y: 0, width: 400, height: 800)    // 300 pt of it under the pin
+        let pin = Rect(x: 0, y: 0, width: 500, height: 800)
+        let under = Rect(x: 200, y: 0, width: 400, height: 800)
         let focused = Rect(x: 600, y: 0, width: 400, height: 800)
         let (scrims, surface) = Self.plane(stack: [Self.pane(1, pin),
                                                    Self.pane(3, focused),
@@ -258,8 +228,8 @@ import EmiraCore
         #expect(!Self.shows(surface, 2, 350, 400), "and not where the pin covers it")
     }
 
-    // A window the core has written and the server has not yet moved. Every moment the core can name is
-    // earlier than the reading becoming true, and a pin's band is the one place no cover hides that.
+    // A window the core has written and the server has not yet moved. A pin's band is the one place no
+    // cover hides that.
 
     /// The column focus has just left goes opaque in the set that teleports it, while the server still
     /// has it under the pin — so declining for it would cut the pin's veil to a sliver for a frame.
@@ -273,8 +243,7 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 350, 400), "the pin keeps its veil over a window already on its way")
     }
 
-    /// …and it is waited on only until the reading moves, which is the one evidence available that the
-    /// server has caught up. A pane read at a frame it was never named at is simply where it is.
+    /// The reading moving is the one evidence available that the server has caught up.
     @Test func theDeclineComesBackOnceTheServerHasShownTheMove() {
         let pin = Rect(x: 0, y: 0, width: 500, height: 800)
         let stack = Stack([Self.pane(1, pin), Self.pane(2, Rect(x: 200, y: 0, width: 400, height: 800))])
@@ -283,15 +252,14 @@ import EmiraCore
         Self.show(scrims, [Self.binding(1)], .dissolve, moving: [WindowId(2)])
         #expect(Self.shows(surface, 1, 350, 400))
 
-        // The server shows the move — to somewhere that still overlaps, so the decline has work to do.
+        // Somewhere that still overlaps, so the decline has work to do.
         stack.panes = [Self.pane(1, pin), Self.pane(2, Rect(x: 250, y: 0, width: 400, height: 800))]
         scheduler.fire()
         #expect(!Self.shows(surface, 1, 350, 400), "where the server has actually placed it, it declines")
         #expect(Self.shows(surface, 1, 100, 400), "and no further")
     }
 
-    /// A write the server never shows — an app that refused the frame — is not waited on for ever. The
-    /// watch ending is what says so, and it cuts once more on the way out.
+    /// An app that refused the frame.
     @Test func aMoveTheServerNeverShowsIsGivenUpOnWhenTheWatchEnds() {
         let pin = Rect(x: 0, y: 0, width: 500, height: 800)
         let under = Rect(x: 200, y: 0, width: 400, height: 800)
@@ -305,22 +273,19 @@ import EmiraCore
         #expect(!Self.shows(surface, 1, 350, 400), "and standing there for good, it declines again")
     }
 
-    /// A column at the edge of the viewport hangs off the screen, and its frame runs through the
-    /// **parking lot** in the corner that every off-viewport window is stacked in. The overlap is a
-    /// pixel wide on the glass, and only what is on the glass may decide anything.
+    /// A column hanging off the screen runs through the corner every parked window is stacked in, where
+    /// the overlap on the glass is a pixel wide.
     @Test func anOverlapBeyondTheScreenEdgeDoesNotDisqualifyTheWindowOnIt() {
-        let scrimmed = Rect(x: 400, y: 0, width: 800, height: 700)     // 200 pt past the right edge
-        let parked = Rect(x: 999, y: 650, width: 800, height: 700)     // the nub in the corner
+        let scrimmed = Rect(x: 400, y: 0, width: 800, height: 700)
+        let parked = Rect(x: 999, y: 650, width: 800, height: 700)
         let (scrims, surface) = Self.plane(stack: [Self.pane(1, scrimmed), Self.pane(2, parked)])
-        Self.show(scrims, [Self.binding(1)])   // the parked one is not on screen
+        Self.show(scrims, [Self.binding(1)])
 
         #expect(scrims.veil(of: WindowId(1)) == 0.3)
         #expect(Self.shows(surface, 1, 600, 300), "the window keeps the screen it is on")
         #expect(!Self.shows(surface, 1, 999.5, 680), "and loses only the sliver the nub reaches")
     }
 
-    /// A window *in front* is not a decline and costs nothing: those pixels are not on the screen. It
-    /// comes out of the shape all the same, which is the same subtraction the decline is.
     @Test func aWindowInFrontTakesItsOverlapOutToo() {
         let front = Rect(x: 0, y: 0, width: 200, height: 200)
         let scrimmed = Rect(x: 100, y: 100, width: 400, height: 400)
@@ -333,8 +298,6 @@ import EmiraCore
         #expect(!Self.shows(surface, 1, 150, 150))
     }
 
-    /// A window emira never adopted — a dialog, a system panel. The core cannot name it, so the plane
-    /// has to: it is opaque, and where it is *behind* a named window that window declines.
     @Test func anUnmanagedWindowIsAnOccluderAndDeclinesTheOneOverItWhereItReaches() {
         let scrimmed = Rect(x: 0, y: 0, width: 400, height: 400)
         let stranger = Rect(x: 100, y: 100, width: 100, height: 100)
@@ -353,8 +316,6 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 101, 101))
     }
 
-    /// A dialog an app puts up over its own veiled window, frontmost and so no sheet. No cover films it, so
-    /// its radius is asked for by window number — and it is cut out at that, not at the guess.
     @Test func anUnmanagedWindowInFrontIsCutOutAtTheRadiusMeasuredForItsNumber() {
         let veiled = Rect(x: 0, y: 0, width: 800, height: 600)
         let dialog = Rect(x: 100, y: 100, width: 300, height: 200)
@@ -372,8 +333,7 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 104, 104))
     }
 
-    /// Every cut names the windows it outlined without a radius — a veiled one, or one taken out of it,
-    /// managed or not — and every number on screen, departed too, so answers for windows gone can be dropped.
+    /// Every number on screen is named too, departed or not, so answers for windows gone can be dropped.
     @Test func aCutNamesTheWindowsItOutlinedAtAGuess() {
         let veiled = Rect(x: 0, y: 0, width: 800, height: 600)
         let dialog = Rect(x: 100, y: 100, width: 300, height: 200)
@@ -399,8 +359,6 @@ import EmiraCore
         #expect(asked.last?.onScreen == [77, 1, 2, 99, 66, 88])
     }
 
-    /// A window read only while it animated is cut at that reading rather than the fallback, and named as
-    /// guessed all the same, so the survey films it until it is read at rest.
     @Test func aWindowReadOnlyAnimatingIsCutAtItsReadingAndStillSurveyed() {
         let veiled = Rect(x: 0, y: 0, width: 800, height: 600)
         let dialog = Rect(x: 100, y: 100, width: 300, height: 200)
@@ -422,7 +380,6 @@ import EmiraCore
         #expect(asked == [2])
     }
 
-    /// A radius arriving is a mask cut without it: the plane cuts again, and the dialog comes out at it.
     @Test func aMeasuredRadiusCutsTheMaskAgain() {
         let veiled = Rect(x: 0, y: 0, width: 800, height: 600)
         let dialog = Rect(x: 100, y: 100, width: 300, height: 200)
@@ -443,9 +400,6 @@ import EmiraCore
         #expect(surface.changes.last == .cut)
     }
 
-    /// A sheet is part of its window: a window emira never adopted, standing wholly on a see-through
-    /// one, is veiled with it rather than taken out of it — behind the window focus went to, as a veiled
-    /// window's sheet always is.
     @Test func anUnmanagedWindowWhollyOnAScrimIsVeiledWithIt() {
         let scrimmed = Rect(x: 0, y: 0, width: 400, height: 400)
         let focused = Rect(x: 420, y: 0, width: 400, height: 400)
@@ -462,8 +416,6 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 200, 150), "the sheet is veiled with the window it stands on")
     }
 
-    /// Only wholly, and only on a see-through window. A popup hanging off the edge of a scrimmed
-    /// window stays opaque rather than veiled where it overlaps, and so does a dialog on a focused one.
     @Test func anUnmanagedWindowPartlyOnAScrimOrOnAnOpaqueWindowStillOccludes() {
         let scrimmed = Rect(x: 0, y: 0, width: 400, height: 400)
         let focused = Rect(x: 420, y: 0, width: 400, height: 400)
@@ -482,9 +434,8 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 200, 150))
     }
 
-    /// **The frontmost window is never a sheet.** A window just opened lands in front of everything,
-    /// and until a scan names it, it is a stranger wholly on a see-through window — which is a sheet's
-    /// shape. A veiled window's sheet stands behind the window focus went to, so in front is an arrival.
+    /// A window just opened has a sheet's shape until a scan names it. A veiled window's sheet stands
+    /// behind the window focus went to, so one in front of everything is an arrival.
     @Test func aStrangerInFrontOfEverythingOccludesTheVeilItLandedOn() {
         let scrimmed = Rect(x: 0, y: 0, width: 400, height: 400)
         let focused = Rect(x: 420, y: 0, width: 400, height: 400)
@@ -502,14 +453,12 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 50, 50))
     }
 
-    /// **Every frame in the mask is the window server's**, the see-through windows' included, read when
-    /// the set arrives. So the same set named again once the moves it describes have landed repaints
-    /// where the windows now stand — which is what the core sends it again for (`Engine.settleScrims`).
+    /// The core names a set again once its moves have landed (`Engine.settleScrims`).
     @Test func theSameSetNamedAgainRepaintsWhereTheWindowServerNowHasTheWindows() {
         let scrimmed = Rect(x: 0, y: 0, width: 400, height: 400)
-        let stale = Rect(x: 100, y: 100, width: 200, height: 200)   // an occluder still where it was
-        let settled = Rect(x: 600, y: 0, width: 200, height: 200)   // and where it has since landed
-        let resized = Rect(x: 0, y: 0, width: 380, height: 400)     // the see-through one, landed too
+        let stale = Rect(x: 100, y: 100, width: 200, height: 200)
+        let settled = Rect(x: 600, y: 0, width: 200, height: 200)
+        let resized = Rect(x: 0, y: 0, width: 380, height: 400)
         let stack = Stack([Self.pane(9, stale), Self.pane(1, scrimmed)])
         let (scrims, surface) = Self.plane(stack: stack)
         Self.show(scrims, [Self.binding(1)])
@@ -525,13 +474,10 @@ import EmiraCore
 
     // The settle — the window server catches up after the write that moved it, and says nothing.
 
-    /// **A set is cut again while the window server is still catching up.** The reading a mask is cut
-    /// against goes stale under it: an app's move reaches the server after the AX write has landed, and
-    /// nothing reports when it does.
     @Test func aMaskIsCutAgainWhenTheWindowServerCatchesUp() {
         let scrimmed = Rect(x: 0, y: 0, width: 400, height: 400)
-        let before = Rect(x: 600, y: 0, width: 200, height: 200)      // the occluder, where it was
-        let after = Rect(x: 200, y: 200, width: 200, height: 200)     // and where the move lands it
+        let before = Rect(x: 600, y: 0, width: 200, height: 200)
+        let after = Rect(x: 200, y: 200, width: 200, height: 200)
         let stack = Stack([Self.pane(9, before), Self.pane(1, scrimmed)])
         let clock = ManualScheduler()
         let (scrims, surface) = Self.plane(stack: stack, scheduler: clock)
@@ -544,8 +490,6 @@ import EmiraCore
         #expect(surface.changes.last == .cut, "the veils did not move, only what is under them")
     }
 
-    /// And it stops: a reading with nothing new in it, `settleQuiet` times over, ends the watch. A set
-    /// that draws nothing is never watched at all.
     @Test func theWatchEndsWhenTheReadingStopsChanging() {
         let stack = Stack([Self.pane(1, Rect(x: 0, y: 0, width: 400, height: 400))])
         let clock = ManualScheduler()
@@ -559,9 +503,8 @@ import EmiraCore
         #expect(!clock.fire(), "a set that draws nothing has no desktop to wait for")
     }
 
-    /// **Under a cover a set is cut once and not watched.** The cover hides the scrim, and every re-read
-    /// waits on the cover's own commit each frame. The cut still happens, because the cover's stand-ins
-    /// draw the veils it decides. The watch comes once the cover lifts.
+    /// Every re-read would wait on the cover's commit. The cut still happens, because the cover's
+    /// stand-ins draw the veils it decides.
     @Test func aCoveredSetIsCutOnceAndWatchedWhenTheCoverLifts() {
         let stack = Stack([Self.pane(1, Rect(x: 0, y: 0, width: 400, height: 400))])
         let clock = ManualScheduler()
@@ -578,7 +521,6 @@ import EmiraCore
         #expect(stack.reads == 2)
     }
 
-    /// A cover rising over a watch already in flight disowns it, for the same reason.
     @Test func aRisingCoverDisownsAWatchInFlight() {
         let stack = Stack([Self.pane(1, Rect(x: 0, y: 0, width: 400, height: 400))])
         let clock = ManualScheduler()
@@ -592,7 +534,6 @@ import EmiraCore
         #expect(!clock.fire(), "and nothing is scheduled after it")
     }
 
-    /// A reading that *does* change keeps the watch alive, which is what carries a desktop still moving.
     @Test func aReadingThatChangesKeepsTheWatchAlive() {
         let scrimmed = Rect(x: 0, y: 0, width: 400, height: 400)
         let stack = Stack([Self.pane(9, Rect(x: 600, y: 0, width: 100, height: 100)),
@@ -610,15 +551,12 @@ import EmiraCore
 
     // The slow write — a window that moves whenever its app gets round to it.
 
-    /// A veiled window beside an opaque one, the opaque one free to move onto it.
     static func besideAMover() -> (stack: Stack, under: Rect, moved: Rect) {
         let under = Rect(x: 0, y: 0, width: 400, height: 400)
         return (Stack([Self.pane(9, Rect(x: 600, y: 0, width: 100, height: 100)), Self.pane(1, under)]),
                 under, Rect(x: 100, y: 100, width: 100, height: 100))
     }
 
-    /// **A write still out holds the watch open**, since quiet says nothing about a window its app has
-    /// not got to: it moves when it recovers, and the set that would recut it is held for that landing.
     @Test func aWriteStillOutKeepsTheWatchReadingPastQuiet() {
         let (stack, _, moved) = Self.besideAMover()
         let clock = ManualScheduler()
@@ -640,8 +578,7 @@ import EmiraCore
         #expect(!clock.fire(), "and it ends with the write")
     }
 
-    /// Quiet still ends what quiet can answer. A stale frame is a claim about the *server* catching up,
-    /// so a window the write has not moved declines again on the old schedule, watched or not.
+    /// A stale frame is a claim about the server catching up, not the app, so quiet still ends it.
     @Test func aStaleFrameStillEndsAtQuietWhileAWriteIsOut() {
         let pin = Rect(x: 300, y: 0, width: 100, height: 800)
         let under = Rect(x: 200, y: 0, width: 400, height: 800)
@@ -656,8 +593,8 @@ import EmiraCore
         #expect(clock.fire(), "the write is still being watched")
     }
 
-    /// Past its settle, a watch is waiting on an app rather than on the server, and it may be a second:
-    /// it yields to the frame loop, as an arrival watch does, without giving up on the write.
+    /// Past its settle a watch is waiting on an app, which may take a second, so it yields to the frame
+    /// loop as an arrival watch does.
     @Test func aWatchPastItsSettleReadsNothingWhileFramesArePainted() {
         let (stack, _, _) = Self.besideAMover()
         let clock = ManualScheduler()
@@ -678,8 +615,8 @@ import EmiraCore
         #expect(stack.reads == before + 1)
     }
 
-    /// **A window can leave a mask with no set on the way**: an app placing itself, a write given up on
-    /// landing after all. Told that something is moving, the plane reads until the desktop stands still.
+    /// For a window leaving a mask with no set on the way: an app placing itself, or a write given up on
+    /// landing after all.
     @Test func anExpectedMovementIsWatchedOntoTheMask() {
         let (stack, _, moved) = Self.besideAMover()
         let clock = ManualScheduler()
@@ -694,8 +631,8 @@ import EmiraCore
         while clock.fire() {}
     }
 
-    /// Reports outrun readings, so one arriving mid-watch starts its quiet over and adds no second watch:
-    /// a watch restarted for each would be pushed back by every report and never read at all.
+    /// Reports outrun readings: a watch restarted for each would be pushed back by every report and
+    /// never read at all.
     @Test func anExpectedMovementExtendsTheWatchRunning() {
         let (stack, _, _) = Self.besideAMover()
         let clock = ManualScheduler()
@@ -710,7 +647,6 @@ import EmiraCore
         #expect(!clock.fire())
     }
 
-    /// Nothing is read for a movement no mask can show: under a cover, or with nothing veiled.
     @Test func anExpectedMovementReadsNothingWithNoMaskToKeep() {
         let (stack, _, _) = Self.besideAMover()
         let clock = ManualScheduler()
@@ -729,7 +665,6 @@ import EmiraCore
 
     // The arrival — an app announces a window, and the window server shows it in its own time.
 
-    /// A plane holding one veiled window, with the set's own settle watch already over.
     static func veiling(_ stack: Stack, _ clock: ManualScheduler) -> (Scrims, RecordingSurface) {
         let (scrims, surface) = Self.plane(stack: stack, scheduler: clock)
         Self.show(scrims, [Self.binding(1)])
@@ -737,8 +672,6 @@ import EmiraCore
         return (scrims, surface)
     }
 
-    /// **An announced window is cut out of the veil it lands on**, at the first reading that has it —
-    /// no set is coming for a window nobody has adopted yet.
     @Test func anAnnouncedWindowIsCutOutOfTheVeilItLandsOn() {
         let scrimmed = Rect(x: 0, y: 0, width: 400, height: 400)
         let stack = Stack([Self.pane(2, Rect(x: 420, y: 0, width: 400, height: 400)), Self.pane(1, scrimmed)])
@@ -755,7 +688,6 @@ import EmiraCore
         #expect(surface.changes.last == .cut)
     }
 
-    /// The watch waits for the stacking to move, then for it to stand still `arrivalQuiet` readings over.
     @Test func theArrivalWatchEndsOnceTheStackingHasMovedAndStoodStill() {
         let stack = Stack([Self.pane(1, Rect(x: 0, y: 0, width: 400, height: 400))])
         let clock = ManualScheduler()
@@ -770,8 +702,7 @@ import EmiraCore
         #expect(!clock.fire(), "and it stood still")
     }
 
-    /// An announcement nothing answers on these displays — a window elsewhere, or one never shown — is
-    /// given up on after `arrivalLimit` readings. A second announcement replaces the first watch.
+    /// A second announcement replaces the first watch rather than adding one.
     @Test func anAnnouncementNothingAnswersIsGivenUpOn() {
         let stack = Stack([Self.pane(1, Rect(x: 0, y: 0, width: 400, height: 400))])
         let clock = ManualScheduler()
@@ -784,8 +715,6 @@ import EmiraCore
         #expect(readings == Scrims.arrivalLimit)
     }
 
-    /// **It yields to the frame loop**, as reconciliation does: a list read mid-frame waits on our own
-    /// commit. The skipped reading still counts against the limit, and the watch reads once frames stop.
     @Test func anArrivalWatchReadsNothingWhileFramesArePainted() {
         let stack = Stack([Self.pane(1, Rect(x: 0, y: 0, width: 400, height: 400))])
         let clock = ManualScheduler()
@@ -803,7 +732,6 @@ import EmiraCore
         #expect(stack.reads == before + 1)
     }
 
-    /// With nothing veiled there is nothing for an arrival to land under, and nothing is read.
     @Test func anAnnouncementWithNothingVeiledReadsNothing() {
         let stack = Stack([Self.pane(1, Rect(x: 0, y: 0, width: 400, height: 400))])
         let clock = ManualScheduler()
@@ -816,8 +744,6 @@ import EmiraCore
 
     // The hand, and the other display.
 
-    /// **A set that draws nothing takes no window list.** A cut to no veils is what a hand's lift is, and
-    /// the mask it would build is the one being taken away.
     @Test func aSetThatDrawsNothingIsTakenOffWithoutReadingTheStacking() {
         let scrimmed = Rect(x: 0, y: 0, width: 600, height: 600)
         let stack = Stack([Self.pane(9, Rect(x: 100, y: 100, width: 200, height: 200)),
@@ -833,8 +759,6 @@ import EmiraCore
         #expect(scrims.veil(of: WindowId(1)) == 0)
     }
 
-    /// **A veil set back down is cut where the windows are now.** The core names the same set again when
-    /// the hand lets go, so what moved is the stacking — read afresh, with the float where it landed.
     @Test func aVeilSetBackDownIsCutWhereTheHeldWindowCameToRest() {
         let scrimmed = Rect(x: 0, y: 0, width: 600, height: 600)
         let picked = Rect(x: 100, y: 100, width: 200, height: 200)
@@ -854,8 +778,6 @@ import EmiraCore
         #expect(surface.changes.last == .dissolve)
     }
 
-    /// **A set names one display and reaches no other.** Holding one screen's veil while another moves is
-    /// the core's business (`Engine.settleScrims`), and it only works if the held one is left alone.
     @Test func aSetForAnotherDisplayLeavesThisOneAlone() {
         let here = Rect(x: 0, y: 0, width: 400, height: 400)
         let (scrims, surface) = Self.plane(stack: [Self.pane(1, here)])
@@ -869,11 +791,8 @@ import EmiraCore
         #expect(scrims.veil(of: WindowId(2)) == 0)
     }
 
-    // The photograph. A film is a full-screen capture, so what has to hold is that one is taken exactly
-    // when somebody is going to read it — the set the core names is the whole of that question.
+    // The photograph: a full-screen capture, taken only when a set will read it.
 
-    /// The plane with one window veiled on its display, which is what makes the photograph worth
-    /// taking. The stack is left empty: these are about the film, not about the mask cut against it.
     static func filming(_ filmer: InstantFilmer = InstantFilmer()) -> (Scrims, RecordingSurface) {
         let (scrims, surface) = Self.plane(stack: [], filmer: filmer)
         scrims.setScrims([Self.binding(1)], on: Self.monitor, change: .cut, moving: [])
@@ -885,8 +804,7 @@ import EmiraCore
         #expect(surface.desktop != nil)
     }
 
-    /// The setting off is the set never arriving, so this is how off costs nothing: no capture at boot,
-    /// none every `desktopMaxAge` after, and no photograph held for a picture nobody reads.
+    /// With the setting off no set ever arrives, so this is what off costs.
     @Test func aDisplayNobodyIsVeilingFilmsNothing() {
         let filmer = InstantFilmer()
         let (scrims, surface) = Self.plane(stack: [], filmer: filmer)
@@ -897,9 +815,8 @@ import EmiraCore
         #expect(scrims.backdrop(of: Self.monitor) == nil)
     }
 
-    /// An old desktop is a better backdrop than none, and `nil` here would take every scrim down.
-    /// Driven through `setBlur` because it is the one refilm the throttle does not stand in the way
-    /// of: `desktopMayHaveChanged` inside `desktopMaxAge` of the film never reaches the filmer.
+    /// An old desktop is a better backdrop than none. Driven through `setBlur`, the one refilm the
+    /// throttle does not hold back.
     @Test func aFailedFilmLeavesTheStandingPhotographAlone() {
         let filmer = InstantFilmer()
         let (scrims, surface) = Self.filming(filmer)
@@ -910,9 +827,8 @@ import EmiraCore
         #expect(surface.desktop != nil)
     }
 
-    /// A failure is an attempt, and it stands against the throttle like any other: a desktop that
-    /// declines to be filmed at all — no Screen Recording grant — would otherwise be asked again at
-    /// every cover that comes down and every set the core names.
+    /// A desktop that declines to be filmed at all (no Screen Recording grant) would otherwise be asked
+    /// again at every cover that comes down and every set the core names.
     @Test func aFilmThatFailedStillPacesTheNextOne() {
         let filmer = InstantFilmer()
         let (scrims, _) = Self.filming(filmer)
@@ -925,7 +841,6 @@ import EmiraCore
 
     // Out of sight. A display showing a full-screen window's Space films as black where the desktop was.
 
-    /// A filmer whose answers wait to be given, so a film can be in flight when the desktop goes.
     final class HeldFilmer: DesktopFilmer {
         private(set) var pending: [@MainActor (DesktopFilm) -> Void] = []
         func film(desktopOf monitor: MonitorId, blurredBy radius: Double?, keeping strip: Rect?,
@@ -934,7 +849,6 @@ import EmiraCore
         }
     }
 
-    /// What the plane had stands, the throttle's way round included: a black photograph is not a stale one.
     @Test func aDesktopOutOfSightIsNotFilmed() {
         let filmer = InstantFilmer()
         let (scrims, surface) = Self.filming(filmer)
@@ -959,8 +873,6 @@ import EmiraCore
         #expect(surface.desktop == nil)
     }
 
-    /// The desktop may have changed while it was away, and a film was turned away from it: it is filmed
-    /// as soon as it is back, inside the throttle, and the throttle paces the next as before.
     @Test func theDesktopBackIsFilmedOnceItIsOnTheGlass() {
         let filmer = InstantFilmer()
         let clock = ManualScheduler()
@@ -975,8 +887,8 @@ import EmiraCore
         #expect(filmer.films.count == 2)
     }
 
-    /// The core says the desktop is back as macOS starts bringing it back, and the server lists none of
-    /// its windows until macOS has: held until the scrim is on the active Space, a veil never comes off.
+    /// The core hears the desktop is back as macOS starts bringing it back, and the server lists none
+    /// of its windows until macOS has.
     @Test func theHoldLastsUntilTheScrimIsOnTheActiveSpace() {
         let here = Rect(x: 100, y: 100, width: 400, height: 300)
         let stack = Stack([Self.pane(1, here)])
@@ -1003,8 +915,7 @@ import EmiraCore
     }
 
     /// For a few frames after macOS has shown the desktop, the server still has the window that was full
-    /// screen at that size, in front of the neighbours it is landing beside. The hold waits out the
-    /// reading changing, so no frame in between takes their veils off.
+    /// screen at that size, in front of the neighbours it is landing beside.
     @Test func theHoldLastsUntilTheReadingStandsStill() {
         let here = Rect(x: 100, y: 100, width: 400, height: 300)
         let slot = Rect(x: 550, y: 100, width: 400, height: 300)
@@ -1025,8 +936,8 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 200, 200))
     }
 
-    /// The reading of a full-screen Space lists none of the desktop's windows, and cut against it every
-    /// veil would come off them, to come back only once something cut again after the desktop returned.
+    /// The reading of a full-screen Space lists none of the desktop's windows, so a cut against it would
+    /// take every veil off.
     @Test func aDesktopOutOfSightHoldsItsMask() {
         let here = Rect(x: 100, y: 100, width: 400, height: 300)
         let stack = Stack([Self.pane(1, here)])
@@ -1045,7 +956,7 @@ import EmiraCore
     }
 
     /// The window going full screen grows over its neighbours in the reading a few milliseconds before the
-    /// core says why, and a cut then takes their veils off. What is held is the mask as it last stood still.
+    /// core says why.
     @Test func aDesktopGoingOutOfSightHoldsTheMaskItLastStoodStillAt() {
         let here = Rect(x: 100, y: 100, width: 400, height: 300)
         let stack = Stack([Self.pane(1, here)])
@@ -1065,8 +976,7 @@ import EmiraCore
         #expect(surface.veils == still)
     }
 
-    /// A watch can stand still on a reading that is lagging, and a recut is what puts the mask right. It is
-    /// watched like a set's, so the mask the display holds going out of sight is the corrected one.
+    /// A watch can stand still on a reading that lags, and only a recut puts the mask right.
     @Test func aRecutIsWhatTheHoldKeeps() {
         let here = Rect(x: 100, y: 100, width: 400, height: 300)
         let stack = Stack([Self.pane(1, here)])
@@ -1086,7 +996,6 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 200, 200))
     }
 
-    /// The arrival watch stands still on the newcomer cut out of the veil, and that is the mask held.
     @Test func whatAnArrivalStoodStillAtIsWhatTheHoldKeeps() {
         let here = Rect(x: 100, y: 100, width: 400, height: 300)
         let stack = Stack([Self.pane(1, here)])
@@ -1105,8 +1014,6 @@ import EmiraCore
         #expect(Self.shows(surface, 1, 400, 300))
     }
 
-    /// A watch that ends with a pane still taken as moving cuts once more on the way out, against the reading
-    /// it stood still at: that last cut is the mask held.
     @Test func theCutAWatchEndsOnIsWhatTheHoldKeeps() {
         let pin = Rect(x: 0, y: 0, width: 500, height: 800)
         let under = Rect(x: 200, y: 0, width: 400, height: 800)
@@ -1136,8 +1043,7 @@ import EmiraCore
 
     // The frost. The blur is baked into the film, so the radius has to reach the filmer.
 
-    /// A new radius does not make the standing photograph stale, it makes it wrong — so it is refilmed
-    /// at once, outside the throttle that paces a desktop which may merely have changed.
+    /// A new radius makes the standing photograph wrong, not stale, so it skips the throttle.
     @Test func aNewRadiusRefilmsEveryDisplayAtOnce() {
         let filmer = InstantFilmer()
         let (scrims, _) = Self.filming(filmer)
@@ -1146,7 +1052,6 @@ import EmiraCore
         #expect(filmer.films.map(\.radius) == [0, 5])
     }
 
-    /// Most reloads leave it alone, and a full-screen capture per display is not what one of those costs.
     @Test func theRadiusItAlreadyHasFilmsNothing() {
         let filmer = InstantFilmer()
         let (scrims, _) = Self.filming(filmer)
@@ -1154,7 +1059,6 @@ import EmiraCore
         #expect(filmer.films.count == 1)
     }
 
-    /// A radius nobody is reading refilms nothing either: there is no standing photograph to be wrong.
     @Test func aNewRadiusFilmsNothingOnADisplayNobodyIsVeiling() {
         let filmer = InstantFilmer()
         let (scrims, _) = Self.plane(stack: [], filmer: filmer)
@@ -1162,12 +1066,9 @@ import EmiraCore
         #expect(filmer.films.isEmpty)
     }
 
-    /// The plane holds the radius, not the photograph — so a display plugged in later films at it
-    /// without anybody re-applying the config.
-    ///
-    /// The set arrives before the surface does, which is the real order: `screensChanged` reaches the
-    /// core first so every cover is closed against the surface that raised it, and only then are the
-    /// displays swapped. A set naming a display that does not exist yet films nothing and waits.
+    /// The set arrives before the surface, as on a real desktop: `screensChanged` reaches the core
+    /// first so every cover is closed against the surface that raised it, and only then are the displays
+    /// swapped.
     @Test func aDisplayBuiltAfterTheRadiusWasSetFilmsAtIt() {
         let filmer = InstantFilmer()
         let (scrims, _) = Self.plane(stack: [], filmer: filmer)
@@ -1190,8 +1091,6 @@ import EmiraCore
     static let left = Rect(x: 0, y: 0, width: 400, height: 700)
     static let right = Rect(x: 500, y: 0, width: 400, height: 700)
 
-    /// **The plane keeps no memory of what it drew.** Whether a repaint is a veil moving or the mask
-    /// catching up with the window server is what the core knows, and it says so with every set.
     @Test func theChangeThePlanePaintsIsTheOneTheCoreNamed() {
         let stack = Stack([Self.pane(1, Self.left), Self.pane(2, Self.right)])
         let (scrims, surface) = Self.plane(stack: stack)
@@ -1215,11 +1114,8 @@ import EmiraCore
     }
 }
 
-// The frost itself: the Gaussian baked into the photograph, and the edge it must not eat.
-
 @Suite struct ScrimFrostTests {
 
-    /// White, with a black square in the middle — a hard edge to soften and a flat border to check.
     static func square(_ size: Int) -> CGImage {
         let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
                             bytesPerRow: size * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -1232,8 +1128,7 @@ import EmiraCore
         return ctx.makeImage()!
     }
 
-    /// Luminance and alpha at one pixel, 0–255. Redrawn into a known layout for the reason
-    /// `ScrimMaskTests.alpha` is: the channel order of an image Core Image made is not ours to assume.
+    /// Redrawn into a known layout: the channel order of an image Core Image made is not ours to assume.
     static func sample(_ image: CGImage, x: Int, y: Int) -> (light: Int, alpha: Int)? {
         let w = image.width, h = image.height
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
@@ -1247,18 +1142,17 @@ import EmiraCore
         return (light: Int(pixel[1]), alpha: Int(pixel[0]))
     }
 
-    /// The whole point: a busy backdrop comes out uniform, so what is overlaid on it stops competing.
     @Test func aHardEdgeComesOutSoft() throws {
         let image = try #require(frosted(Self.square(64), sigma: 6))
-        #expect(image.width == 64 && image.height == 64)              // the extent it was given
+        #expect(image.width == 64 && image.height == 64)
         let inside = try #require(Self.sample(image, x: 32, y: 32))   // was black
         let outside = try #require(Self.sample(image, x: 46, y: 32))  // was white, 2 pt clear
         #expect(inside.light > 20)
         #expect(outside.light < 250)
     }
 
-    /// Clamped to its own extent, or the blur reads transparency in from beyond the screen and leaves a
-    /// band down every side of the display where the backdrop is see-through and the window shows raw.
+    /// Unclamped, the blur reads transparency in from beyond the screen and leaves a see-through band
+    /// down every side of the display.
     @Test func theDisplaysOwnEdgesStayOpaque() throws {
         let image = try #require(frosted(Self.square(64), sigma: 6))
         for (x, y) in [(0, 0), (63, 0), (0, 63), (63, 63), (32, 0), (0, 32)] {
@@ -1266,7 +1160,6 @@ import EmiraCore
         }
     }
 
-    /// Off is off: no context, no render, and the photograph the scrim draws is the one that was filmed.
     @Test func aRadiusOfZeroIsNotAskedFor() throws {
         let raw = Self.square(64)
         #expect(frosted(raw, sigma: 0) === raw)
@@ -1274,11 +1167,8 @@ import EmiraCore
 
 }
 
-// The shade: how the photograph is prepared so a veil darkens a window by the desktop's lightness.
-
 @Suite struct ScrimShadeTests {
 
-    /// A flat grey, opaque.
     static func grey(_ level: Int) -> CGImage {
         let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
                             space: CGColorSpaceCreateDeviceRGB(),
@@ -1289,8 +1179,7 @@ import EmiraCore
         return ctx.makeImage()!
     }
 
-    /// What a window of lightness `window` shows under the shaded photograph of `desktop` at veil `v`,
-    /// as the window server composites it: source-over, premultiplied, in encoded values.
+    /// As the window server composites it: source-over, premultiplied, in encoded values.
     static func composite(window: Double, desktop: Int, veil v: Double) throws -> Double {
         let image = try #require(shaded(grey(desktop)))
         let pixel = try #require(ScrimFrostTests.sample(image, x: 1, y: 1))
@@ -1298,7 +1187,7 @@ import EmiraCore
         return window * (1 - v * alpha) + v * colour
     }
 
-    /// A white window keeps the veil a plain mix would give it, so the number means what it says there.
+    /// On white the setting's number means what it says.
     @Test func aWhiteWindowIsVeiledAsAMixWouldVeilIt() throws {
         for desktop in [0, 64, 128, 200, 255] {
             let mixed = 0.5 + 0.5 * Double(desktop) / 255
@@ -1306,13 +1195,11 @@ import EmiraCore
         }
     }
 
-    /// Over black, only the mixing share is left: the desktop shows at `1 − veilShade` of the mix.
     @Test func aBlackWindowShowsOnlyTheMixingShare() throws {
         let shown = try Self.composite(window: 0, desktop: 200, veil: 0.5)
         #expect(abs(shown - 0.5 * (1 - veilShade) * 200 / 255) < 1.5 / 255)
     }
 
-    /// The photograph stays premultiplied-valid: no channel exceeds its alpha, even on white.
     @Test func noChannelExceedsItsAlpha() throws {
         for desktop in [0, 128, 255] {
             let image = try #require(shaded(Self.grey(desktop)))

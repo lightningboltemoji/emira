@@ -1,18 +1,7 @@
 import Foundation
 
-// What `emira watch presentation` streams: every window a cover is drawing, and where — which during a
-// transition is not where the window server has it, since the reals have already teleported behind it.
-//
-// **Spelled in the window server's own terms**, so a reader needs to know nothing about emira: a window
-// is its `kCGWindowNumber`, its bounds are `kCGWindowBounds` (global points from the top left of the
-// main display, `CGRect(dictionaryRepresentation:)` reads them back), and how much of it shows is
-// `kCGWindowAlpha`'s sense of alpha. A window this lists stands where it says; one it does not is where
-// the window server says. An empty list is the window server being right again.
-//
-// **One line per frame while a cover is up**, each a whole snapshot, so a reader that falls behind can
-// drop every line but the newest — which is what the socket does for it. Silent at rest.
+// One whole snapshot per frame while a cover is up. An empty list is the window server being right again.
 
-/// One snapshot of the presentation plane, as `watch presentation` publishes it.
 public struct PresentationStatus: Sendable, Equatable, Codable {
 
     /// Bumped when a field changes meaning or goes away; a field added is not a bump.
@@ -37,7 +26,6 @@ public struct PresentationStatus: Sendable, Equatable, Codable {
         }
     }
 
-    /// One window as a cover draws it this frame.
     public struct Window: Sendable, Equatable, Codable {
         /// The window server's number for it.
         public var number: UInt32
@@ -70,7 +58,6 @@ public struct PresentationStatus: Sendable, Equatable, Codable {
         self.windows = windows
     }
 
-    /// The snapshot as one compact line of JSON, keys sorted — what `watch presentation` prints.
     public func json() throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

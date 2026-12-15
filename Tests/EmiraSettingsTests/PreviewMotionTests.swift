@@ -3,13 +3,10 @@ import EmiraCore
 import EmiraMotion
 @testable import EmiraSettings
 
-// The springs under the mock desktop. Two properties matter and neither needs a window: a change landing
-// mid-flight must not cost the layer its speed, and everything must eventually stop.
-
 @Suite struct PreviewMotionTests {
 
-    /// Most of this suite is about the spring machinery rather than about which spring drives what, so
-    /// it runs one spring everywhere and `theRightSpringDrivesEachQuantity` covers the split.
+    /// One spring everywhere, for the tests about the machinery rather than about which spring drives
+    /// what.
     static func uniform(_ spring: SpringParams) -> PreviewSprings {
         PreviewSprings(scroll: spring, resize: spring, movement: spring, glide: spring)
     }
@@ -24,9 +21,8 @@ import EmiraMotion
         return PreviewModel.state(of: scene, config: config, workingArea: workingArea)
     }
 
-    /// Fixed column widths, for the tests about *which spring drives what*: a proportion is a share of
-    /// the gap as well as the extent, so under one a gap change is a resize too and there is no such
-    /// thing as a rearrangement that moved without resizing.
+    /// For the tests about which spring drives what: a proportion is a share of the gap as well as the
+    /// extent, so under one a gap change is a resize too.
     static let pinned = PresetCycle([.fixed(500)])
 
     static let third = Scenes.threeColumns.columns[2].windows[0].id
@@ -66,8 +62,6 @@ import EmiraMotion
         motion.retarget(to: Self.state(columnGap: 28), springs: Self.uniform(.smooth))
         let after = try #require(motion.windows[Self.third]).x.velocity
 
-        // A `nudge`, not a fresh animator: the second change must lose neither the ground already
-        // covered nor the speed.
         #expect(after == travelling)
     }
 
@@ -96,7 +90,6 @@ import EmiraMotion
         for _ in 0..<600 { motion.advance(by: 1.0 / 120.0) }
 
         #expect(motion.isSettled())
-        // And a settled preview draws exactly the layout, with nothing left over.
         let target = Self.state(columnGap: 40)
         let drawn = motion.frames(of: target)
         for (id, frame) in target.frames {
@@ -131,7 +124,6 @@ import EmiraMotion
     }
 
     @Test func theSpringComesFromTheDraft() throws {
-        // The springs section previews itself: a stiffer spring covers more ground in the same time.
         func travelled(stiffness: Double) throws -> Double {
             var motion = PreviewMotion()
             motion.snap(to: Self.state(columnGap: 8))
@@ -163,7 +155,6 @@ import EmiraMotion
     }
 
     @Test func aWidthChangingTravelsUnderTheResizeSpring() throws {
-        // `cycleWidth` is what the resize spring's own help sentence names: a column's width.
         let take = Take(scene: Scenes.threeColumns, beats: [(1, .cycleWidth)], period: 10)
         let motion = Self.played(take, from: 0, to: 2)
 
@@ -187,8 +178,7 @@ import EmiraMotion
 
     @Test func aRearrangementThatDidNotScrollTravelsUnderTheMovementSpring() throws {
         // A gap change slides the later columns along without resizing any of them and without moving
-        // the viewport — which leaves exactly "a window the strip rearranged". Fixed widths, or the gap
-        // would be resizing them too and this would be a test about two springs at once.
+        // the viewport.
         var motion = PreviewMotion()
         motion.snap(to: Self.state(columnGap: 8, widths: Self.pinned))
         let after = Self.state(columnGap: 18, widths: Self.pinned)
@@ -210,9 +200,6 @@ import EmiraMotion
                                   config: config, workingArea: workingArea)
     }
 
-    /// A focus change, scripted — **the only thing a warp answers**. A set at rest has no focus change
-    /// in it, and a cursor recentred on a set that is merely *sitting* focused somewhere is the setting
-    /// misread as "the pointer is always in the middle of the focused window".
     static func warping(_ follows: MouseFollowsFocus, at t: Double) -> PreviewState {
         var config = Config()
         config.mouseFollowsFocus = follows
@@ -226,24 +213,20 @@ import EmiraMotion
         let after = try #require(Self.warping(.force, at: 1.0).pointer)
         #expect(before.x != after.x)
 
-        // Off is the demonstration: focus moves and the pointer does not.
         #expect(try #require(Self.warping(.off, at: 0.2).pointer)
                     == #require(Self.warping(.off, at: 1.0).pointer))
     }
 
     @Test func aSetAtRestIsNotAFocusChange() throws {
-        // Two sets differing only in *where focus already is* owe the pointer nothing: nothing has
-        // moved, so nothing warps. Applied as an invariant instead, `follows-focus` pins the cursor to
-        // the focused window through every take that carries one — including a hand on a resize handle.
+        // Applied as an invariant instead, `follows-focus` would pin the cursor to the focused window
+        // through every take that carries one, including a hand on a resize handle.
         let left = Self.pointerState(follows: .force, focus: WindowId(21))
         let right = Self.pointerState(follows: .force, focus: WindowId(22))
         #expect(left.pointer == right.pointer)
     }
 
     @Test func aCursorNeverDrawnIsNotACursorBeingHidden() throws {
-        // `mouse.hide` takes the cursor away **on an event** and gives it back on the next movement, so
-        // the script asks and the draft decides. A set that simply never drew one would be showing the
-        // setting's *absence*; with nothing having asked, turning it on changes nothing at all.
+        // With nothing having asked, turning `mouse.hide` on changes nothing at all.
         let shown = Self.pointerState(follows: .force, focus: WindowId(22))
         let on = Self.pointerState(follows: .force, focus: WindowId(22), hides: true)
         #expect(shown.isPointerShown)
@@ -274,9 +257,7 @@ import EmiraMotion
     }
 
     @Test func aWarpIsAJumpAndTheSpringsKnowNothingAboutIt() throws {
-        // The real `follows-focus` is one `CGWarpMouseCursorPosition`, which is a *jump*. So the cursor
-        // is `PreviewModel`'s from end to end — a hand tracks its own path linearly and a warp arrives
-        // in a frame, and neither is a spring.
+        // The real `follows-focus` is one `CGWarpMouseCursorPosition`, which is a jump.
         var motion = PreviewMotion()
         motion.snap(to: Self.warping(.force, at: 0.2))
         let after = Self.warping(.force, at: 1.0)

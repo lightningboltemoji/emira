@@ -3,18 +3,12 @@ import Testing
 import EmiraMotion
 @testable import EmiraCore
 
-/// `Motion` — the animation half of `State`: the viewport-offset scroll animator, the per-window
-/// displacement animators, and the ephemeral transition session. Exercised in isolation (no reducer,
-/// no macOS), including the unknown-id / wrong-phase no-ops the whole core keeps.
 @Suite struct MotionTests {
     static let dt = 1.0 / 120.0
 
-    /// The one display these tests are about, unless they say otherwise.
     static let one = MonitorId(1)
 
-    /// Everything a test here animates. In the daemon this membership comes from `State.contents(of:)`
-    /// — `Motion` cannot answer it, its displacements and widths being keyed by ids that outlive both a
-    /// workspace and a display.
+    /// What `State.contents(of:)` supplies in the daemon.
     static let everything = MonitorContents(windows: Set((1...9).map { WindowId(UInt64($0)) }),
                                             columns: Set((1...9).map { ColumnId(UInt64($0)) }))
 
@@ -24,9 +18,7 @@ import EmiraMotion
 
     // Viewport scroll (the one scalar)
 
-    /// The launch viewport is the *detached* one — there is no display yet to hold a scroll — and the
-    /// first display to arrive takes it whole, which is what makes a lid close and its reopening one
-    /// continuous scroll rather than a jump home.
+    /// The launch viewport is the detached one, and the first display to arrive takes it whole.
     @Test func startsIdleAndSettled() {
         var m = Motion(viewportOffset: 300)
         #expect(m.offset(of: nil).current == 300)
@@ -76,8 +68,6 @@ import EmiraMotion
         #expect(m.displacement(of: WindowId(1)).minX > -200)  // and the lag is closing, independently
     }
 
-    /// A displacement's destination is zero on every component — not "the window's new frame", which
-    /// stays `Layout`'s. That is what makes dropping a settled animator a no-op rather than a decision.
     @Test func aDisplacementDecaysToZeroOnEveryComponent() {
         var m = Motion()
         m.displaceWindow(WindowId(1), by: Self.displacement, params: .snappy, on: Self.one)
@@ -100,9 +90,8 @@ import EmiraMotion
         #expect(m.isSettled)
     }
 
-    /// The double press. A second structural edit lands mid-flight and must *add* to the live
-    /// displacement rather than replace it, or the layer teleports back to where the first press started.
-    /// Velocity is the other half: rebuilding would restart from a dead stop.
+    /// Replacing the displacement rather than adding to it would teleport the layer back to where the
+    /// first press started.
     @Test func displacingAgainMidFlightAddsToThePositionAndKeepsTheVelocity() {
         var m = Motion()
         m.displaceWindow(WindowId(1), by: Rect(x: -600, y: 0, width: 0, height: 0), params: .snappy, on: Self.one)
@@ -126,9 +115,8 @@ import EmiraMotion
 
     // The retarget generation (what the shell's hold deadline keys on)
 
-    /// It counts decisions, not frames. Every re-aim of every animated quantity bumps it, which is what
-    /// lets `Runtime.syncHold` notice a redirect that never touches the viewport; `advance` never does,
-    /// or a live transition would re-arm its deadline every tick and could never time out.
+    /// `Runtime.syncHold` re-arms the hold deadline on it, so a bump on `advance` would mean a live
+    /// transition never times out.
     @Test func theRetargetGenerationMovesOnEveryReAimAndNotOnAdvance() {
         var m = Motion()
         let start = m.retargetGeneration(of: Self.one)
@@ -144,10 +132,7 @@ import EmiraMotion
         #expect(m.retargetGeneration(of: Self.one) == afterAiming)   // frames are not decisions
     }
 
-    /// The cover comes down when the motion *looks* finished, not when the arithmetic is finished. A
-    /// wall-clock feel guard: with a unit-agnostic `1e-3` tolerance a 900-point scroll is visually over
-    /// at ~350 ms but does not report `isSettled` until ~1.1 s, and every other test here would still
-    /// pass — they assert *that* a transition closes, not *when*.
+    /// The one test here that asserts when a transition closes, not only that it does.
     @Test func aScrollSettlesAssoonAsItLooksFinished() {
         // One column pitch on a laptop display — the everyday scroll distance.
         var m = Motion(viewportOffset: 0, params: .smooth)
@@ -187,9 +172,6 @@ import EmiraMotion
         #expect(abs((m.currentColumnWidths[ColumnId(1)] ?? 0) - 600) < Motion.settleEpsilon)
     }
 
-    /// The double-press. Cycling a width is a keybind, so the second press lands mid-flight — and it
-    /// must re-aim the animator rather than rebuild it, or the column snaps back to the width the first
-    /// press started from before setting off again. Same property the viewport interrupt has.
     @Test func cyclingAgainMidFlightRetargetsInsteadOfRestarting() {
         var m = Motion()
         m.animateColumnWidth(ColumnId(1), from: 300, to: 600, params: .snappy, on: Self.one)
@@ -208,9 +190,6 @@ import EmiraMotion
         #expect(abs((m.currentColumnWidths[ColumnId(1)] ?? 0) - 900) < Motion.settleEpsilon)
     }
 
-    /// Closing drops the overrides rather than snapping them: with none left the presentation plane
-    /// resolves widths from the column's stored preset, which is where the animator was heading anyway.
-    /// A kept animator would be a second authority on a number `Layout` owns.
     @Test func closingATransitionDropsTheWidthOverrides() {
         var m = Motion()
         m.openTransition(scope: [WindowId(1)], on: Self.one)
@@ -232,10 +211,7 @@ import EmiraMotion
         m.removeWindowAnimator(WindowId(1))       // repeat remove → no-op
     }
 
-    /// A *consume* can merge a column away mid-resize, leaving an animator keyed on an id nothing will
-    /// mention again. The geometry is never at risk (`Layout.strip` ignores an override for a column it
-    /// doesn't have), but `isSettled` gates the transition's close — so the subject is the entry's
-    /// absence and the gate it stops holding.
+    /// A consume can merge a column away mid-resize, and its leftover animator would hold `isSettled`.
     @Test func removingAColumnWidthAnimatorIsTotalAndUngatesTheSettle() {
         var m = Motion()
         m.animateColumnWidth(ColumnId(1), from: 300, to: 600, on: Self.one)
@@ -305,8 +281,6 @@ import EmiraMotion
         #expect(m.layerIds(for: WindowId(42)).first == nil)   // not scoped
     }
 
-    /// macOS draws a different shadow around the focused window, and the still does not carry it — so
-    /// exactly one binding says which one it is, and a focus outside the scope marks none of them.
     @Test func exactlyTheFocusedWindowsBindingSaysSo() {
         var m = Motion()
         m.openTransition(scope: Self.scope, on: Self.one)
@@ -323,8 +297,6 @@ import EmiraMotion
         #expect(stranger.transition(of: Self.one)?.bindings.allSatisfy { !$0.isFocused } == true)
     }
 
-    /// A window a retarget sweeps in joins a cover that has already chosen its focus, and reads it from
-    /// the session rather than from wherever focus has since gone. One cover, one answer.
     @Test func aWindowAddedAfterTheRaiseAgreesWithItAboutFocus() {
         var m = Motion()
         m.openTransition(scope: Self.scope, on: Self.one)
@@ -339,8 +311,6 @@ import EmiraMotion
         #expect(m.transition(of: Self.one)?.bindings.filter(\.isFocused).map(\.window) == [WindowId(4)])
     }
 
-    /// The raise is two steps, and only the second one lets a real window move. Between them the layers
-    /// exist — the cover is real, just not composed yet — which is what `hasLayers` separates out.
     @Test func theCoverOwnsTheRealsOnlyOnceItIsOnScreen() {
         var m = Motion()
         m.openTransition(scope: Self.scope, on: Self.one)
@@ -412,10 +382,8 @@ import EmiraMotion
         #expect(m.layerIds(for: WindowId(4)).first == LayerId(4))
     }
 
-    /// A still binds as soon as it lands, whatever else is outstanding. A session-wide gate starves under
-    /// a stream of extensions — something is always pending, so it never reopens and the cover stops
-    /// growing for the rest of the transition. Here w4's still is in while w5's is not, and w4 must not
-    /// be made to wait for it.
+    /// A session-wide gate would starve under a stream of extensions: something is always pending, so
+    /// the cover stops growing.
     @Test func aPendingCaptureDoesNotHoldBackALayerWhoseStillHasLanded() {
         var m = Motion()
         m.openTransition(scope: Self.scope, on: Self.one)
@@ -462,8 +430,8 @@ import EmiraMotion
         #expect(m.offset(of: Self.one).current == 900)  // snapped to the destination the spring was aiming at
     }
 
-    /// A raised cover can only be taken down by the cross-fade — dropping the session under it would
-    /// leave a full-screen overlay up with nothing driving its layers.
+    /// Dropping the session under a raised cover would leave an overlay up with nothing driving its
+    /// layers.
     @Test func abortTransitionRefusesOnceTheCoverIsUp() {
         var m = Motion()
         m.openTransition(scope: Self.scope, on: Self.one)
@@ -558,8 +526,7 @@ extension MotionTests {
 
     static let pin = WindowId(9)
 
-    /// **The ask names what the pin must be above**, accumulated across the session — a window that
-    /// has already landed in the band is exactly one the pin has to stay over.
+    /// Accumulated, because a window that has already landed in the band is one the pin has to stay over.
     @Test func anAskCarriesEveryWindowThePinMustBeAbove() {
         var m = Motion(viewportOffset: 0)
         m.openTransition(scope: Self.scope, on: Self.one)
@@ -574,8 +541,6 @@ extension MotionTests {
         #expect(m.nextPinToConfirm(on: Self.one)?.over == [WindowId(1), WindowId(2)])
     }
 
-    /// A retarget that sweeps in a window the ask on the wire never named has the pin asked again once
-    /// that answer lands — its reading says nothing about a window it was not asked about.
     @Test func aWindowSweptInMidAskHasThePinAskedAgain() {
         var m = Motion(viewportOffset: 0)
         m.openTransition(scope: Self.scope, on: Self.one)
@@ -590,7 +555,6 @@ extension MotionTests {
         #expect(m.nextPinToConfirm(on: Self.one)?.over == [WindowId(1), WindowId(2)])
     }
 
-    /// …and a retarget naming nothing new is no reason to ask again.
     @Test func aRetargetNamingNothingNewDoesNotReAsk() {
         var m = Motion(viewportOffset: 0)
         m.openTransition(scope: Self.scope, on: Self.one)

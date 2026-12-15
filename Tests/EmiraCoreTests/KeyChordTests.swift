@@ -2,15 +2,9 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// The chord grammar — `"cmd-alt-h"` ⇄ `KeyChord`. Two properties, as in `CommandSyntaxTests`: every
-// key round-trips through its spelling, so what the daemon reports back is what the config file
-// accepts; and nothing is silently ignored, because a binding that quietly never fires is the failure
-// this vocabulary exists to prevent.
-
 @Suite struct KeyChordTests {
 
-    /// The one test that can't rot: `Key` is `CaseIterable`, so a key added without a spelling that
-    /// survives the round-trip fails here rather than at somebody's keyboard.
+    /// `Key` is `CaseIterable`, so a key added without a spelling that round-trips fails here.
     @Test func everyKeyRoundTripsThroughItsSpelling() throws {
         for key in Key.allCases {
             let chord = KeyChord([], key)
@@ -31,8 +25,8 @@ import Testing
         }
     }
 
-    /// Modifiers are re-emitted in macOS's own ⌃⌥⇧⌘ order whatever order they were written in — which
-    /// is what lets a duplicate-chord diagnostic name one spelling and have it mean both lines.
+    /// One spelling whatever the order written, so a duplicate-chord diagnostic can name one spelling
+    /// and mean both lines.
     @Test func modifiersAreSpelledInTheMenuBarsOrder() throws {
         let chord = KeyChord([.command, .shift, .option, .control], .h)
         #expect(chord.description == "ctrl-alt-shift-cmd-h")
@@ -51,9 +45,7 @@ import Testing
         #expect(try KeyChord.parse("globe-h") == KeyChord([.function], .h))
     }
 
-    /// The keys macOS already marks with the fn flag when they are pressed alone. Binding `fn` to one
-    /// would match the bare key — the failure that motivated the whole refusal, and the one that has
-    /// to stay caught at the config file rather than at somebody's keyboard.
+    /// The keys macOS marks with the fn flag when they're pressed alone.
     @Test func functionCannotQualifyAKeyThatCarriesItsFlagAlready() throws {
         for spelling in ["fn-left", "fn-right", "fn-up", "fn-down",
                          "fn-home", "fn-end", "fn-pageup", "fn-pagedown",
@@ -64,13 +56,10 @@ import Testing
         #expect(throws: KeyChordSyntaxError.functionCannotQualify("left")) {
             try KeyChord.parse("fn-left")
         }
-        // Those keys are perfectly bindable without fn, and stay so.
         #expect(try KeyChord.parse("left") == KeyChord([], .left))
         #expect(try KeyChord.parse("alt-f1") == KeyChord([.option], .f1))
     }
 
-    /// Letters, digits and punctuation are the fn layer that is actually free — nothing else claims
-    /// the flag on them, so the tap can tell `fn-h` from `h`.
     @Test func functionQualifiesAnOrdinaryKey() throws {
         #expect(try KeyChord.parse("fn-h") == KeyChord([.function], .h))
         #expect(KeyChord([.function], .h).description == "fn-h")
@@ -80,20 +69,18 @@ import Testing
         #expect(try KeyChord.parse("fn-shift-h") == KeyChord([.function, .shift], .h))
     }
 
-    /// An unmodified chord is legal. `f13`–`f20` exist precisely to be bound bare, and refusing them
-    /// would be the vocabulary having an opinion the system doesn't.
+    /// `f13`–`f20` exist to be bound bare.
     @Test func aChordNeedsNoModifiers() throws {
         #expect(try KeyChord.parse("f13") == KeyChord([], .f13))
     }
 
-    /// Punctuation is named rather than typed, which is what keeps `-` unambiguous as the separator.
+    /// Named, which keeps `-` unambiguous as the separator.
     @Test func punctuationIsNamed() throws {
         #expect(try KeyChord.parse("alt-minus") == KeyChord([.option], .minus))
         #expect(try KeyChord.parse("cmd-period") == KeyChord([.command], .period))
         #expect(try KeyChord.parse("ctrl-backtick") == KeyChord([.control], .backtick))
     }
 
-    /// Digits are keys, not numbers — `cmd-1` is the chord a workspace switch is bound to.
     @Test func digitsAreKeys() throws {
         #expect(try KeyChord.parse("cmd-1") == KeyChord([.command], .digit1))
         #expect(KeyChord([.command], .digit0).description == "cmd-0")
@@ -101,7 +88,6 @@ import Testing
 
     // Every way of writing it wrong
 
-    /// The error `text` produces, or `nil` if it parsed.
     static func diagnostic(_ text: String) -> KeyChordSyntaxError? {
         do {
             _ = try KeyChord.parse(text)
@@ -124,8 +110,7 @@ import Testing
         #expect(Self.diagnostic("Cmd-H") == .unknownWord("Cmd"))
     }
 
-    /// `cmd-alt-.` is the guess a user makes, and "unknown key or modifier '.'" leaves them to infer the
-    /// naming rule from source. The hint turns a dead end into an instruction.
+    /// `cmd-alt-.` is the guess a user makes.
     @Test func punctuationTypedAsItselfSaysHowToSpellIt() {
         #expect(Self.diagnostic("cmd-alt-.") == .punctuationNeedsItsName(character: ".", name: "period"))
         #expect(Self.diagnostic("alt-/") == .punctuationNeedsItsName(character: "/", name: "slash"))
@@ -133,8 +118,6 @@ import Testing
                 == "the '.' key is spelled 'period'")
     }
 
-    /// The hint is a *diagnostic*, not a second spelling — every punctuation key still has exactly one
-    /// way to be written, which is the rule that keeps `-` unambiguous.
     @Test func theHintIsNotAnAlternativeSpelling() {
         for key in Key.allCases {
             guard let character = Self.character(of: key) else { continue }
@@ -143,8 +126,8 @@ import Testing
         }
     }
 
-    /// The inverse of `Key.name(forCharacter:)`, spelled out here so the test can't be written by
-    /// asking the code under test what it thinks.
+    /// The inverse of `Key.name(forCharacter:)`, spelled out so the test doesn't ask the code under
+    /// test.
     static func character(of key: Key) -> String? {
         switch key {
         case .equal: return "="
@@ -172,12 +155,9 @@ import Testing
 
     @Test func aRepeatedModifierIsATypo() {
         #expect(Self.diagnostic("cmd-cmd-h") == .repeatedModifier("cmd"))
-        // The aliases are the same modifier, so this is the same typo wearing a hat.
         #expect(Self.diagnostic("cmd-command-h") == .repeatedModifier("command"))
     }
 
-    /// Somebody spelling the minus key literally. The message says what to write instead, because
-    /// "unknown key ''" would leave them staring at a line that looks fine.
     @Test func aLiteralMinusSaysHowToSpellIt() {
         #expect(Self.diagnostic("alt--") == .emptyWord)
         #expect(Self.diagnostic("-h") == .emptyWord)
@@ -185,7 +165,6 @@ import Testing
                 == "a '-' with nothing beside it — the minus key is spelled 'minus'")
     }
 
-    /// The diagnostics are the product here as much as anywhere else in the config file.
     @Test func theDiagnosticsReadAsSentences() {
         #expect(KeyChordSyntaxError.unknownWord("zz").description == "unknown key or modifier 'zz'")
         #expect(KeyChordSyntaxError.noKey("cmd-alt").description
@@ -194,8 +173,7 @@ import Testing
                 == "two keys, 'h' and 'j' — a binding takes one")
     }
 
-    /// A chord encodes as the string it was written as, so `emira debug` prints bindings a human can
-    /// check against their own config file — and so there is one spelling, not two.
+    /// So `emira debug` prints bindings a human can check against their config file.
     @Test func aChordEncodesAsItsSpelling() throws {
         let chord = KeyChord([.command, .option], .h)
         let json = String(decoding: try JSONEncoder().encode(chord), as: UTF8.self)
@@ -209,16 +187,13 @@ import Testing
         #expect(try JSONDecoder().decode(KeyBinding.self, from: data) == binding)
     }
 
-    /// A chord that isn't a chord is a decode failure, not a silently empty one — the same rule the
-    /// parse follows, reached through the other door.
     @Test func decodingRefusesAnUnreadableSpelling() {
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode(KeyChord.self, from: Data("\"cmd-zz\"".utf8))
         }
     }
 
-    /// A chord is the key's *set* of modifiers plus its key, so two spellings of one binding hash the
-    /// same — which is what makes the schema's duplicate check possible at all.
+    /// What makes the schema's duplicate check possible.
     @Test func chordsAreHashedByWhatTheyAreNotHowTheyAreWritten() throws {
         var seen: Set<KeyChord> = []
         #expect(seen.insert(try KeyChord.parse("cmd-alt-h")).inserted)

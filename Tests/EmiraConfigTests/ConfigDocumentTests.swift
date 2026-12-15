@@ -3,12 +3,9 @@ import Testing
 import EmiraCore
 @testable import EmiraConfig
 
-// `Config` ⇄ text, the direction `ConfigSyntaxTests` doesn't cover. Two properties carry this file and
-// everything else is a corollary of them: a document read and written back is the same bytes, and a
-// document read twice — once for its values, once for its spans — is the same reading.
-//
-// The corpus is chosen for the ways a config file can be *shaped* rather than for the settings it sets.
-// A writer that reformats is a writer that eats somebody's comments.
+// Two properties carry this file: a document read and written back is the same bytes, and a document
+// read for its values and for its spans is the same reading. The corpus is chosen for the ways a file
+// can be shaped rather than for the settings it sets.
 
 @Suite struct ConfigDocumentTests {
 
@@ -19,8 +16,8 @@ import EmiraCore
         var description: String { name }
     }
 
-    /// Tanner's own `~/.config/emira/config.toml`, verbatim: a base gap with one per-side override, a
-    /// `[keys]` table with blank lines grouping it, and an `exec` line whose quoting is its own hazard.
+    /// A real config file, verbatim: a base gap with one per-side override, a `[keys]` table with
+    /// blank lines grouping it, and an `exec` line whose quoting is its own hazard.
     static let real = #"""
     [layout]
     column-gap = 20
@@ -139,8 +136,6 @@ import EmiraCore
         File(name: "nothing but a comment", text: "# not a setting in sight\n"),
     ]
 
-    /// The lines that differ, by position — the shape of a diff, which is what "disturbs nothing else"
-    /// has to be measured against.
     static func changedLines(_ before: String, _ after: String) -> [String] {
         let old = before.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         let new = after.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -155,7 +150,6 @@ import EmiraCore
         #expect(try ConfigDocument(file.text).rendered == file.text)
     }
 
-    /// The two readings can never diverge, because they are the same code over the same table.
     @Test(arguments: corpus)
     func aDocumentReadsWhatConfigParseReads(_ file: File) throws {
         #expect(try ConfigDocument(file.text).config == Config.parse(file.text))
@@ -176,8 +170,6 @@ import EmiraCore
         #expect(document.config.columnGap == 12)
     }
 
-    /// A base gap and a per-side override are two real keys that both mean something, so an edit to one
-    /// is not allowed to be clever about the other.
     @Test func aBaseGapAndItsPerSideOverrideAreEditedIndependently() throws {
         var document = try ConfigDocument(Self.real)
         try document.set("layout.outer-gap", to: .number(30))
@@ -195,8 +187,6 @@ import EmiraCore
         #expect(document.config.centerFocusedColumn)
     }
 
-    /// The run ends at the last *key*, not at the blank line or the comment after it, so a new key
-    /// joins its table instead of the gap between two.
     @Test func aNewKeyGoesBeforeTheCommentThatIntroducesTheNextTable() throws {
         var document = try ConfigDocument("""
         [layout]
@@ -244,7 +234,6 @@ import EmiraCore
         #expect(document.rendered == "[layout]\ncolumn-gap = 8\n")
     }
 
-    /// Per file, not per line: the terminator an inserted line ends with is the one the file uses.
     @Test func aCRLFFileKeepsItsLineEndingsThroughAnEdit() throws {
         var document = try ConfigDocument(Self.crlf)
         try document.set("layout.column-gap", to: .number(12))
@@ -255,8 +244,6 @@ import EmiraCore
         #expect(!document.rendered.contains("\n\n"))
     }
 
-    /// Deterministic, so a GUI that writes the same change twice writes the same file — and a change
-    /// re-applied to its own output is a no-op rather than a second line.
     @Test func theSameChangeWrittenTwiceWritesTheSameFile() throws {
         var once = try ConfigDocument(Self.real)
         try once.set("layout.center-focused-column", to: .bool(true))
@@ -277,8 +264,6 @@ import EmiraCore
         #expect(document.config.windowRules.count == 2)
     }
 
-    /// A display block spells `column-gap` exactly as `[layout]` does, and an edit to `[layout]`'s is
-    /// an edit to that line alone.
     @Test func aLayoutKeyIsEditedWhereLayoutWritesItNotWhereADisplayDoes() throws {
         var document = try ConfigDocument(Self.displays)
         try document.set("layout.column-gap", to: .number(12))
@@ -287,8 +272,6 @@ import EmiraCore
         #expect(document.config.displays.first?.columnGap == 8)
     }
 
-    /// A GUI gets the file's own diagnostic instead of a second validator to keep in step with the
-    /// first — and gets its document back untouched, so a refused edit costs nothing.
     @Test func anEditTheSchemaRefusesDoesNotLand() throws {
         var document = try ConfigDocument(Self.real)
 
@@ -341,7 +324,6 @@ import EmiraCore
         #expect(document.rendered == "[layout]\ncolumn-gap = 8")
     }
 
-    /// The writer's half of the grammar, pinned exactly: these are the bytes that land in a file.
     @Test func valuesAreSpelledTheWayTheFileWritesThem() {
         #expect(TOMLValue.bool(false).spelled == "false")
         #expect(TOMLValue.number(8).spelled == "8")            // never `8.0`
@@ -361,8 +343,6 @@ import EmiraCore
         #expect(TOMLValue.literalString("two\nlines").spelled == #""two\nlines""#)
     }
 
-    /// Spelling and reading are inverses: whatever the writer writes, the reader reads back as the
-    /// value that was written — which is the property that lets a GUI's edit survive its own save.
     @Test func everySpellingReadsBackAsTheValueItSpelled() throws {
         let values: [TOMLValue] = [
             .bool(true), .bool(false),
@@ -379,9 +359,8 @@ import EmiraCore
         }
     }
 
-    /// A key is spelled bare where the charset allows and quoted where it doesn't — the same rule the
-    /// reader applies. Every chord `KeyChord` accepts is bare, so this is the grammar covering itself
-    /// rather than a case `[keys]` can reach.
+    /// Every chord `KeyChord` accepts is bare, so this is the grammar covering itself rather than a
+    /// case `[keys]` can reach.
     @Test func aKeyIsSpelledBareOrQuotedAsTheCharsetDemands() {
         #expect(TOMLTable.spell(key: "column-gap") == "column-gap")
         #expect(TOMLTable.spell(key: "alt_1") == "alt_1")
@@ -390,8 +369,6 @@ import EmiraCore
         #expect(TOMLTable.spell(key: "") == "\"\"")
     }
 
-    /// `[keys]` is the open table — its names are the user's own, and a new one joins the run like any
-    /// other key, with the command it names read by the same parser a hand-written line gets.
     @Test func aNewBindingJoinsTheKeysTable() throws {
         var document = try ConfigDocument(Self.real)
         let bound = try Config.parse(Self.real).keys.count
@@ -400,13 +377,9 @@ import EmiraCore
         #expect(document.config.keys.count == bound + 1)
     }
 
-    // Renaming
-    //
-    // The edit a chord editor makes constantly, and the one `remove` + `set` gets wrong twice over: a
-    // refused second half deletes the binding, and the insert moves the line to the end of the table.
+    // Renaming, which `remove` + `set` gets wrong twice over: a refused second half deletes the binding,
+    // and the insert moves the line to the end of the table.
 
-    /// **The line does not move.** A binding retyped in the middle of a twelve-line table stays in the
-    /// middle of it — which is what makes an editor over somebody's hand-written file bearable.
     @Test func aRenameHoldsItsPlaceInTheTable() throws {
         var document = try ConfigDocument(Self.real)
         let before = document.rendered.split(separator: "\n", omittingEmptySubsequences: false)
@@ -417,14 +390,11 @@ import EmiraCore
         let after = document.rendered.split(separator: "\n", omittingEmptySubsequences: false)
         #expect(after.count == before.count, "a rename changed the file's line count")
         #expect(after[line] == "cmd-alt-3 = \"focus-workspace 3\"")
-        // Every other line is byte-for-byte what it was.
         for (index, pair) in zip(before, after).enumerated() where index != line {
             #expect(pair.0 == pair.1, "line \(index + 1) moved")
         }
     }
 
-    /// Only the name is spliced: the value, the spacing around the `=` and the trailing comment are
-    /// all the author's and none of them is re-rendered.
     @Test func aRenameKeepsTheValueSpacingAndTrailingComment() throws {
         var document = try ConfigDocument("""
         [keys]
@@ -440,8 +410,6 @@ import EmiraCore
         #expect(document.config.keys.first?.chord.description == "ctrl-alt-h")
     }
 
-    /// A chord the file already carries is refused — by the grammar's own duplicate-key complaint,
-    /// since the renamed text is read back before it is taken — **and nothing changes**.
     @Test func aRenameOntoAnExistingKeyIsRefusedAndChangesNothing() throws {
         var document = try ConfigDocument("""
         [keys]
@@ -454,8 +422,6 @@ import EmiraCore
         #expect(document.config.keys.count == 2)
     }
 
-    /// A name the *chord* grammar refuses is refused too, and by the same route — the renamed line is
-    /// re-read, so `[keys]`' own reader is what complains.
     @Test func aRenameToAnIllegalChordIsRefused() throws {
         var document = try ConfigDocument("[keys]\nalt-h = \"focus left\"\n")
         let before = document.rendered
@@ -463,8 +429,8 @@ import EmiraCore
         #expect(document.rendered == before)
     }
 
-    /// Renaming into another table is not a rename — the segments before the last one say where the
-    /// line *is*, and moving it is a different edit with a different answer about the comment above it.
+    /// Moving a line to another table is a different edit, with a different answer about the comment
+    /// above it.
     @Test func aRenameIntoAnotherTableIsRefused() throws {
         var document = try ConfigDocument("[keys]\nalt-h = \"focus left\"\n")
         let before = document.rendered
@@ -475,7 +441,6 @@ import EmiraCore
         #expect(document.rendered == before)
     }
 
-    /// A key the file doesn't set is left alone, exactly as `remove` leaves one alone.
     @Test func renamingAKeyTheFileDoesNotSetIsANoOp() throws {
         var document = try ConfigDocument(Self.real)
         let before = document.rendered
@@ -483,7 +448,6 @@ import EmiraCore
         #expect(document.rendered == before)
     }
 
-    /// Round-trip identity survives it: rename and rename back is the file it started as.
     @Test func aRenameAndItsInverseIsTheFileItStartedAs() throws {
         for file in Self.corpus {
             var document = try ConfigDocument(file.text)
@@ -496,8 +460,7 @@ import EmiraCore
         }
     }
 
-    /// A quoted key is renamed as a quoted key — the splice covers the quoting, so a name the bare
-    /// charset refuses does not come back out bare and unreadable.
+    /// The splice covers the quoting, so the new name is spelled as the charset demands.
     @Test func aQuotedKeyIsRenamedWithItsQuoting() throws {
         var document = try ConfigDocument("[keys]\n\"alt-h\" = \"focus left\"\n")
         try document.rename("keys.alt-h", to: "keys.alt-j")

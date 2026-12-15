@@ -4,16 +4,12 @@ import EmiraCore
 import EmiraProtocol
 @testable import EmiraShell
 
-// The read that turns a `State` into what `watch` publishes: which facts a snapshot carries about a
-// desktop, and which it leaves out so they cannot cost a watcher a line. The text itself is pinned in
-// `EmiraProtocolTests/DesktopStatusTests`.
-
 @Suite struct DesktopSubjectTests {
 
     static let working = Rect(x: 0, y: 0, width: 1000, height: 800)
     static let display = MonitorId(1)
 
-    /// A bundle id's last word, capitalised — distinct from the id, so a test sees the name was asked.
+    /// Distinct from the bundle id, so a test sees the name was asked.
     static func name(_ bundle: String) -> String { bundle.split(separator: ".").last!.capitalized }
 
     static func status(_ state: State) -> DesktopStatus {
@@ -29,7 +25,7 @@ import EmiraProtocol
                        frame: Rect(x: 0, y: 0, width: 10, height: 10))
     }
 
-    /// Window 1 is `alpha`, window 2 `beta` and focused, one column each, on the main display.
+    /// Window 2 is focused.
     static func world(titles: (String, String) = ("w", "w"), guide: GuideSettings = GuideSettings())
         -> State {
         var state = State(config: Config(widthPresets: PresetCycle([.proportion(0.5)]),
@@ -68,8 +64,7 @@ import EmiraProtocol
                                              app: "Beta", bundle: "com.test.beta"))
     }
 
-    /// Only an address with something on it, or on a screen, is listed — thirty-six rows of nothing
-    /// would say nothing.
+    /// Thirty-six rows of nothing would say nothing.
     @Test func workspacesAreTheOccupiedAndTheShown() {
         var state = Self.world()
         #expect(Self.status(state).workspaces
@@ -100,8 +95,6 @@ import EmiraProtocol
         #expect(display.columns.flatMap(\.windows).map(\.id) == [WindowId(1), WindowId(2)])
     }
 
-    /// A pinned window is on no workspace, so it is the display's rather than a column's, and focus on
-    /// it names no workspace at all.
     @Test func aPinIsTheDisplaysNotAColumns() throws {
         let state = Self.reduce(Self.world(), .command(.pin(.left)))
         let status = Self.status(state)
@@ -116,14 +109,12 @@ import EmiraProtocol
         #expect(focus.display == "1")
     }
 
-    /// Two windows in one column are one name, and the window that earns it is the one taking most of
-    /// the column — the names guide's own rule.
+    /// The names guide uses the same rule.
     @Test func aStackedColumnIsNamedByItsLargestWindow() throws {
         var state = Self.settled(Self.reduce(Self.world(), .command(.consumeOrExpel(.left))))
         let column = try #require(Self.status(state).displays.first?.columns.first)
         #expect(column.windows.map(\.id).sorted() == [WindowId(1), WindowId(2)])
 
-        // Grow the focused window until it is the taller of the two, then ask again.
         func height(_ id: WindowId, in s: State) throws -> Double {
             let metrics = try #require(s.metrics(of: Self.display))
             return try #require(s.workspaces[.first].naturalFrames(scrollOffset: 0, metrics: metrics)[id])
@@ -138,14 +129,11 @@ import EmiraProtocol
         #expect(try #require(Self.status(state).displays.first?.columns.first).app == "Beta")
     }
 
-    /// A title changes whenever a terminal changes directory. It is not a fact a watcher is sent, so it
-    /// cannot cost one a line.
     @Test func aTitleIsNotPublished() {
         #expect(Self.status(Self.world(titles: ("~", "~")))
                 == Self.status(Self.world(titles: ("~/code", "vim notes.md"))))
     }
 
-    /// A second display is listed with what it shows, and only one of them is the one verbs act on.
     @Test func everyDisplayIsListedAndOneIsFocused() throws {
         var state = Self.world()
         state.setMonitors([
@@ -163,8 +151,6 @@ import EmiraProtocol
                                                                    shown: true, windows: 0)))
     }
 
-    /// `moving` is the core's own "something is in flight": a focus change sets the ring travelling,
-    /// and it reads false again once the ring has arrived.
     @Test func movingIsTheCoresOwn() {
         let settled = Self.settled(Self.world())
         #expect(!Self.status(settled).moving)

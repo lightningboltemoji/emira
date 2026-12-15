@@ -1,32 +1,21 @@
 import AppKit
 import Foundation
 
-// The onboarding window itself: the wordmark, the blurb, one row per grant, and a heartbeat that notices
-// the switch being flipped.
-//
-// `gate` **holds boot** in a modal session, which is what keeps the daemon's boot straight-line —
-// everything below the permissions check assumes the grants are in, and a modal loop is the one way to
-// wait before `NSApplication.run()` has started. It ends by asking for a restart rather than carrying on,
-// because a grant given to a running emira is only half a grant: this process cannot read the Screen
-// Recording answer it was just handed, its capture client is stale the same way, and its menu bar item
-// does not appear.
+// `gate` holds boot in a modal session: before `NSApplication.run()` a modal loop is the one way to
+// wait, and it keeps the daemon's boot straight-line.
 
 @MainActor
 public final class OnboardingWindow: NSObject, NSWindowDelegate {
 
-    /// Why the window came down.
     public enum Outcome: Equatable, Sendable {
-        /// Nothing was missing — the window never opened and boot continues in this process.
+        /// The window never opened, and boot continues in this process.
         case granted
-        /// The window was shown, so emira has to be launched again. `missing` is what was still
-        /// outstanding when it closed: empty when everything was granted, otherwise what the user gave up
-        /// on. Either way the daemon's move is to exit.
+        /// The window was shown, so emira must be launched again. `missing` is what was still
+        /// outstanding when it closed.
         case restart(missing: [String])
     }
 
-    /// Ask for every missing grant, then hold boot until the user quits. Returns `.granted` immediately
-    /// when there was nothing to ask for. `screens.first`, not `NSScreen.main`, for the reason the
-    /// compositor picks the same display: it is the one the strip and the menu bar item are on.
+    /// `screens.first`, not `NSScreen.main`: the first is the display with the menu bar.
     @discardableResult
     public static func gate(_ model: OnboardingModel,
                             screen: NSScreen? = NSScreen.screens.first) -> Outcome {
@@ -37,11 +26,8 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
         return gate.run()
     }
 
-    /// The text column's width. The window is not resizable, so this is also what the labels wrap at.
     private static let columnWidth: CGFloat = 420
 
-    /// Clear space above and below the wordmark. Its canvas is cropped close to its windows, so the room
-    /// around it is the window's to give.
     private static let wordmarkPadding: CGFloat = 24
 
     private let window: NSWindow
@@ -55,17 +41,12 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
     /// At most one subprocess probe in flight; the answer is the only thing that starts the next.
     private var isProbing = false
 
-    /// Which grants have had their system prompt shown, so no row is ever asked about twice.
     private var prompted: Set<GrantRow.Service> = []
 
-    /// One per row, rebuilt never: the set of rows is fixed for the window's life, so a poll only changes
-    /// what these say.
     private var indicators: [NSTextField] = []
     private var buttons: [NSButton] = []
     private let statusLabel = NSTextField(labelWithString: "")
 
-    /// Hidden until every grant is in. It is the only way out that leaves emira ready to be launched, so
-    /// it appears exactly when it becomes the thing to do — and looks like it (`PulseButton`).
     private lazy var quitButton = PulseButton(title: "Quit emira", target: self, action: #selector(quit))
 
     private init(model: OnboardingModel, screen: NSScreen?) {
@@ -87,21 +68,18 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
         // `runModal(for:)` centres a window it has to show itself, silently discarding the frame above.
         window.orderFrontRegardless()
 
-        // The system's own prompt, once ours is up: the first drain is the earliest moment the user can
-        // already see what the prompt is for.
+        // The system's prompt waits for the first drain, when ours is already up to explain it.
         delay.schedule(after: 0) { [weak self] in self?.ask() }
         heartbeat.start(every: OnboardingModel.pollInterval) { [weak self] in self?.poll() }
         NSApp.activate()
         NSApp.runModal(for: window)
         heartbeat.stop()
         window.orderOut(nil)
-        // Whatever ended the session, the daemon's move is the same and what is outstanding is all it
-        // needs to know.
         return .restart(missing: model.missing)
     }
 
-    /// Size the window to its content and put it back in the corner. Called again when the quit button
-    /// appears: `setContentSize` alone grows the window upward, out of its inset and under the menu bar.
+    /// Called again when the quit button appears: `setContentSize` alone grows the window upward, out of
+    /// its inset and under the menu bar.
     private func place(animated: Bool = false) {
         window.setContentSize(window.contentView?.fittingSize ?? .zero)
         guard let visible = screen?.visibleFrame else { return window.center() }
@@ -110,24 +88,20 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
         window.setFrame(frame, display: true, animate: animated)
     }
 
-    /// Show the standard system prompt for the **first** outstanding grant, and only that one: both fired
-    /// together produce one prompt, macOS putting up the Accessibility sheet and dropping the other. The
-    /// row being asked about is always the top ❌, and a grant landing earns the next one its prompt.
+    /// Only the first outstanding grant: fired together, macOS shows the Accessibility prompt and drops
+    /// the other.
     private func ask() {
         guard let row = model.rows.first(where: { !$0.grant.isGranted }),
               prompted.insert(row.service).inserted else { return }
         row.request()
     }
 
-    /// Re-read the grants, and ask a fresh process about the one this one can't read.
     private func poll() {
         probe()
         update(model.refreshed())
     }
 
-    /// Ask a subprocess whether Screen Recording has landed — but only once it is the row being asked
-    /// about, since a spawn every 300 ms through an Accessibility wait is a process per tick for nothing.
-    /// A probe outlives its tick, so only its answer starts the next one.
+    /// Only once Screen Recording is the row being asked about: until then a probe per tick buys nothing.
     private func probe() {
         guard !isProbing,
               let index = model.rows.firstIndex(where: { !$0.grant.isGranted }),
@@ -143,21 +117,15 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Take a new model: render what changed, and stop watching once nothing is outstanding. The one tail
-    /// both the heartbeat and the probe come back through.
     private func update(_ next: OnboardingModel) {
         guard next != model else { return }
         model = next
         render()
         guard model.isSatisfied else { return ask() }
-        // The window stays up, now asking for the restart that makes the grants real — `render` has put
-        // the button there, and the window has to grow to fit it.
         heartbeat.stop()
         place(animated: true)
     }
 
-    /// The close box, which from here says the same thing as the button: emira has to be launched again,
-    /// and this process is in the way.
     public func windowWillClose(_ notification: Notification) {
         stop()
     }
@@ -166,8 +134,8 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
         stop()
     }
 
-    /// The one way out of the modal session, and it must happen exactly once: a `stopModal` arriving after
-    /// the session has ended is remembered and closes the *next* one.
+    /// Exactly once: a `stopModal` arriving after the session has ended is remembered, and closes the
+    /// next one.
     private func stop() {
         guard !hasStopped else { return }
         hasStopped = true
@@ -176,13 +144,11 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     private func build() {
         window.title = "emira"
-        // The wordmark is the window's heading, so the title bar carries nothing but the close button.
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        // Above System Settings: the point of a live table is watching the row turn ✅ from the pane the
-        // user is standing in.
+        // Above System Settings, so the row can be watched turning ✅ from the pane.
         window.level = .floating
         window.delegate = self
 
@@ -206,14 +172,11 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
         content.addArrangedSubview(grants)
         content.setCustomSpacing(16, after: grants)
 
-        // The default button, because by the time it appears it is the only thing left to do.
         quitButton.keyEquivalent = "\r"
         quitButton.isHidden = true
         content.addArrangedSubview(quitButton)
         content.setCustomSpacing(14, after: quitButton)
 
-        // Directly under the button and at the size of the paragraphs above, because it is the same kind
-        // of sentence: the reason for the button, not a status.
         statusLabel.font = .preferredFont(forTextStyle: .body)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.alignment = .center
@@ -226,7 +189,6 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
         window.contentView = content
     }
 
-    /// The grants, one row each: status, name and purpose, and the button that opens its pane.
     private func table() -> NSView {
         var cells: [[NSView]] = []
         for (index, row) in model.rows.enumerated() {
@@ -306,8 +268,6 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
         NSWorkspace.shared.open(url)
     }
 
-    /// A wrapping label. `NSTextField` rather than `NSTextView`: nothing here scrolls or is edited, and a
-    /// label sizes itself from the width it is given.
     private static func label(_ markup: String) -> NSTextField {
         let field = NSTextField(labelWithAttributedString: attributed(markup))
         field.isSelectable = true
@@ -323,9 +283,8 @@ public final class OnboardingWindow: NSObject, NSWindowDelegate {
         view.widthAnchor.constraint(equalToConstant: columnWidth).isActive = true
     }
 
-    /// The blurb's inline markdown, as fonts. Foundation does the parsing; the fonts have to be ours,
-    /// because `NSAttributedString(AttributedString)` carries the presentation intents across and no
-    /// `.font` attribute at all — which an `NSTextField` draws as plain text.
+    /// `NSAttributedString(AttributedString)` carries presentation intents and no `.font`, which an
+    /// `NSTextField` draws as plain text, so the fonts are ours.
     private static func attributed(_ markup: String) -> NSAttributedString {
         let body = NSFont.preferredFont(forTextStyle: .body)
         let plain: [NSAttributedString.Key: Any] = [.font: body, .foregroundColor: NSColor.labelColor]

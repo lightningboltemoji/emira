@@ -1,20 +1,12 @@
 import AppKit
 import EmiraCore
 
-// How a key is drawn, as opposed to how it is spelled.
-//
-// `KeyChord.description` is the file's spelling and the only one the config reads back; this is the
-// keyboard's, which is what a control has to show — nobody hunting for the key labelled ⌫ is looking
-// for the word `backspace`. The same job `CueLayer` does for `Cue.keys`, one surface over.
-//
-// **Grouping is presentation too.** Ninety keys in one popup is a list nobody can find anything in, and
-// which six groups they fall into is a fact about keyboards rather than about the vocabulary — so it is
-// here and not on `Key`.
+// How a key is drawn, as opposed to `KeyChord.description`, the file's spelling and the only one read
+// back.
 
 @MainActor
 enum Keycap {
 
-    /// The six rungs a key popup is divided into.
     enum Group: String, CaseIterable {
         case letters = "Letters"
         case digits = "Digits"
@@ -24,8 +16,8 @@ enum Keycap {
         case punctuation = "Punctuation"
     }
 
-    /// Which group a key belongs in. Exhaustive with no `default`, so a key added to the vocabulary is
-    /// a compile error here rather than a name that quietly falls off the end of the list.
+    /// Exhaustive with no `default`, so a new key is a compile error here rather than missing from the
+    /// list.
     static func group(of key: Key) -> Group {
         switch key {
         case .a, .b, .c, .d, .e, .f, .g, .h, .i, .j, .k, .l, .m,
@@ -47,15 +39,11 @@ enum Keycap {
         }
     }
 
-    /// Every key, in its group, in the order `Key.allCases` gives them — which is the order they sit on
-    /// a keyboard, near enough, and is the vocabulary's own rather than a second one.
     static let groups: [(group: Group, keys: [Key])] = Group.allCases.map { name in
         (name, Key.allCases.filter { Keycap.group(of: $0) == name })
     }
 
-    /// What a key is labelled on the keyboard. The named punctuation keys get their character back —
-    /// `period` is how the *file* spells it and `.` is what is on the key — and the ones with a glyph
-    /// get the glyph with its name beside it, since ⌦ and ⌫ are told apart by nobody at a glance.
+    /// What the key wears. A glyph gets its name beside it, since nobody tells ⌦ from ⌫ at a glance.
     static func label(for key: Key) -> String {
         switch key {
         case .enter:     return "⏎  Return"
@@ -86,27 +74,16 @@ enum Keycap {
         case .backtick:     return "`"
 
         default:
-            // Letters, digits and the F-keys are labelled what they are spelled, in the case a keycap
-            // wears.
             return key.rawValue.uppercased()
         }
     }
 
-    /// The short form, for a chip or a badge — no name beside the glyph.
     static func glyph(for key: Key) -> String {
         String(label(for: key).prefix(while: { !$0.isWhitespace }))
     }
 
-    /// A modifier's own keycap. The order these are laid out in is `KeyModifiers.canonical`'s, which is
-    /// macOS's own; this only says what each one looks like.
-    ///
-    /// **fn is spelled, not drawn.** Every other modifier has a monochrome character that inherits the
-    /// colour it is given; the fn key's is 🌐, a colour emoji, which does not — so a row of five would be
-    /// four glyphs that answer the theme and one that ignores it. Drawing it as an SF Symbol instead
-    /// trades that for two rendering paths whose colours are set two different ways, and the first
-    /// version of this proved they drift: `contentTintColor` reaches an image and never a title, so the
-    /// globe stayed at full strength while the four beside it went dim. `fn` is one path, it is legible
-    /// at chip size, and it is the word the config file itself spells.
+    /// fn is spelled, not drawn: its 🌐 is a colour emoji that ignores the tint the other four take, and
+    /// an SF Symbol would need `contentTintColor`, which reaches an image but never a title.
     static func glyph(for modifier: KeyModifiers) -> String {
         switch modifier {
         case .function: return "fn"

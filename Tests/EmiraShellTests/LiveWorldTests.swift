@@ -4,12 +4,6 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// `WorldWatcher`'s tests — the policy that turns a live desktop into `Event`s. The window server, the
-// TCC grant and other people's processes all sit behind `ObservationSource` and `WindowSource`, both
-// stubbed here, so what is exercised is the part with decisions in it: adoption, the two "asked too
-// early" retries, move coalescing, and teardown ordering. The event stream is asserted against the
-// `EventSink` the daemon really wires up, so these say what the core would be told.
-
 private func rect(_ x: Double, _ y: Double = 0, w: Double = 600, h: Double = 400) -> Rect {
     Rect(x: x, y: y, width: w, height: h)
 }
@@ -28,30 +22,19 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         element: element(seed))
 }
 
-/// A `WindowSource` answering from arrays, scoped to whatever app set it is asked about.
 @MainActor private final class StubWindowSource: WindowSource {
     var targets: [ScanTarget] = []
-    /// Apps that exist and answer AX perfectly well, but that `applications()` declines to offer — the
-    /// stand-in for an `.accessory` menu-bar agent, which the real sweep leaves out on footprint
-    /// grounds. Reachable only by pid, which is exactly the asymmetry `target(for:)` exists for.
+    /// Accessory apps: reachable by pid, never offered by the sweep.
     var unswept: [ScanTarget] = []
     var windowsByPid: [pid_t: [ScannedWindow]] = [:]
     var entries: [WindowListEntry] = []
 
-    /// How many times each app has been asked for its windows — the instrument for the scan
-    /// coalescer, which exists to keep this number off the app's serial AX lane.
     private(set) var scanCounts: [pid_t: Int] = [:]
-    /// Whether each scan, in order, was asked to wait out a slow app.
     private(set) var patience: [Bool] = []
 
-    /// When true, `windows(of:then:)` parks its completion instead of answering, so a test can hold a
-    /// scan open and drive a second request into it — the only way to reach two overlapping scans of
-    /// one app.
     var holdsAnswers = false
     var pending: [(pid_t, @MainActor (ScanAnswer) -> Void)] = []
 
-    /// How many times the bare window list has been read — reconciliation's only cost when nothing is
-    /// wrong, and the instrument for proving it stays off the AX lanes.
     private(set) var windowListCalls = 0
 
     func applications() -> [ScanTarget] { targets }
@@ -78,7 +61,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     var screens: [Rect] = []
     func screenAreas() -> [Rect] { screens }
 
-    /// Answer the oldest parked scan.
     func answerScan() {
         guard !pending.isEmpty else { return }
         let (pid, completion) = pending.removeFirst()
@@ -86,7 +68,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 }
 
-/// An `ObservationSource` that records what it was asked to watch and answers frame reads on command.
 @MainActor private final class StubObservationSource: ObservationSource {
     private(set) var started = false
     private(set) var watchedApps: [pid_t] = []
@@ -95,18 +76,14 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     private(set) var unwatchedWindows: [WindowId] = []
     private(set) var frameReads: [WindowId] = []
 
-    /// What `watch(app:then:)` answers. `false` is an app that isn't ready to be observed yet.
+    /// `false` is an app that isn't ready to be observed yet.
     var watchSucceeds = true
-    /// When true, frame reads park in `pendingReads` instead of answering.
     var holdsFrameReads = false
     var pendingReads: [(WindowId, @MainActor (FrameRead) -> Void)] = []
-    /// What a frame read answers when it isn't held.
     var frames: [WindowId: Rect] = [:]
-    /// How many frame reads go unanswered before the app answers again.
     var unansweredReads = 0
-    /// The windows a full-screen read answers `true` for.
     var fullScreen: Set<WindowId> = []
-    /// Answer `true` for every window — one adopted already in full screen has an id nobody knows yet.
+    /// A window adopted already in full screen has an id nobody knows yet.
     var everythingFullScreen = false
 
     func isFullScreen(_ window: WindowId, then: @escaping @MainActor (Bool?) -> Void) {
@@ -141,7 +118,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         pendingReads.append((window, then))
     }
 
-    /// Answer the oldest parked read.
     func answerRead(_ frame: Rect?) {
         answerRead(frame.map(FrameRead.frame) ?? .gone)
     }
@@ -153,12 +129,9 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     private(set) var aliveProbes: [WindowId] = []
-    /// When true, aliveness probes park in `pendingProbes` instead of answering.
     var holdsProbes = false
     var pendingProbes: [(WindowId, @MainActor (Bool?) -> Void)] = []
-    /// Windows this source considers dead. Anything not listed is alive.
     var dead: Set<WindowId> = []
-    /// How many probes go unanswered before the app answers again.
     var unansweredProbes = 0
 
     func isAlive(_ window: WindowId, then: @escaping @MainActor (Bool?) -> Void) {
@@ -174,19 +147,15 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         pendingProbes.append((window, then))
     }
 
-    /// Answer the oldest parked probe.
     func answerProbe(_ alive: Bool?) {
         guard !pendingProbes.isEmpty else { return }
         let (_, completion) = pendingProbes.removeFirst()
         completion(alive)
     }
 
-    /// Which apps have been asked for their focused window — the read an activation costs.
     private(set) var focusReads: [pid_t] = []
-    /// When true, focus reads park in `pendingFocusReads` instead of answering.
     var holdsFocusReads = false
     var pendingFocusReads: [(pid_t, @MainActor (FocusedWindowRead) -> Void)] = []
-    /// What each app answers when asked. An app not listed does not answer at all.
     var focused: [pid_t: FocusedWindowRead] = [:]
 
     func focusedWindow(of app: pid_t, then: @escaping @MainActor (FocusedWindowRead) -> Void) {
@@ -198,7 +167,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         pendingFocusReads.append((app, then))
     }
 
-    /// Answer the oldest parked focus read.
     func answerFocusRead(_ read: FocusedWindowRead) {
         guard !pendingFocusReads.isEmpty else { return }
         let (_, completion) = pendingFocusReads.removeFirst()
@@ -206,7 +174,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 }
 
-/// A scheduler that never runs anything until the test says so — the retry chain with no wall clock.
 @MainActor private final class ManualScheduler: DelayScheduler {
     private(set) var delays: [TimeInterval] = []
     private var work: [(delay: TimeInterval, run: @MainActor () -> Void)] = []
@@ -218,8 +185,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
 
     var pending: Int { work.count }
 
-    /// Run everything scheduled so far. Anything scheduled *by* that work stays pending, so a retry
-    /// chain advances one link per call and its length is observable.
+    /// Work scheduled by this work stays pending, so a retry chain advances one link per call.
     @discardableResult
     func fire() -> Int {
         let due = work
@@ -228,9 +194,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         return due.count
     }
 
-    /// Run only the work scheduled at one delay. With no clock, `fire()` cannot say which of two
-    /// deadlines came first — and a settle holds two at once, a short wait for quiet and a long
-    /// backstop, whose *difference* is the behaviour under test.
+    /// With no clock, `fire()` can't tell two deadlines apart, and a settle holds two at once: a short
+    /// wait for quiet and a long backstop.
     @discardableResult
     func fire(after seconds: TimeInterval) -> Int {
         let due = work.filter { $0.delay == seconds }
@@ -240,9 +205,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 }
 
-/// A heartbeat that ticks only when a test says so. Deliberately *not* a `ManualScheduler`: a repeating
-/// tick drained by `fire()` would never let a retry chain terminate, which is the whole reason the two
-/// are separate seams.
+/// Not a `ManualScheduler`: a repeating tick drained by `fire()` would never let a retry chain end.
 @MainActor private final class ManualHeartbeat: Heartbeat {
     private(set) var interval: TimeInterval?
     private(set) var stopped = false
@@ -260,7 +223,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
 
     var isRunning: Bool { tick != nil }
 
-    /// One reconciliation pass.
     func beat() { tick?() }
 }
 
@@ -269,7 +231,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     var watchedAtFirstCreate: Int?
 }
 
-/// The same, for the fan-out that counts rather than orders.
 @MainActor private final class StackCounter {
     var changes = 0
 }
@@ -284,8 +245,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     let scheduler: ManualScheduler
     let recorder: Recorder
     let intent: FocusIntent
-    /// The intent's own clock, so a test can expire a focus request without also firing the watcher's
-    /// scan retries — two unrelated deadlines that would otherwise share a `fire()`.
+    /// Apart from `scheduler`, so a test can expire a focus request without firing scan retries.
     let intentClock: ManualScheduler
     let heartbeat: ManualHeartbeat
     /// The executor's half of the echo record, which a test marks by hand.
@@ -313,8 +273,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
                   scanned(pid: 200, seed: 3, bundle: "com.apple.TextEdit", title: "two",
                           frame: rect(1400))],
         ]
-        // **Front to back**, as `CGWindowListCopyWindowInfo` answers — so "term" is the window in
-        // front, and a scan announces it *last* (`AXEnumerator.Report.snapshots`).
+        // Front to back, as `CGWindowListCopyWindowInfo` answers, so "term" is in front and a scan
+        // announces it last.
         windows.entries = [WindowListEntry(number: 1, pid: 100, frame: rect(0)),
                            WindowListEntry(number: 2, pid: 200, frame: rect(700)),
                            WindowListEntry(number: 3, pid: 200, frame: rect(1400))]
@@ -338,12 +298,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 }
 
-//
-// Four rapid ⌘N presses produce four `windowAppeared` notifications for one app. Answering each with
-// its own full re-scan floods that app's single serial AX lane, so each answer is joined against a
-// window list read later than the frames it contains — and that skew costs a window its identity.
-// Hence: ask once, and ask again afterwards.
-
 @Suite @MainActor struct WorldWatcherBurstTests {
 
     @Test func aSecondNotificationDuringAScanIsCoalescedIntoOneRepeatScan() {
@@ -352,12 +306,10 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         world.windows.holdsAnswers = true
         let before = world.windows.scanCounts[100] ?? 0
 
-        // Four ⌘N presses land while the first scan is still out on the lane.
         for _ in 0..<4 { world.watcher.handle(.windowAppeared(100)) }
         #expect(world.windows.scanCounts[100] == before + 1, "only one scan is in flight")
         #expect(world.windows.pending.count == 1)
 
-        // When it returns, the coalesced request is honoured exactly once — not three more times.
         world.windows.answerScan()
         #expect(world.windows.scanCounts[100] == before + 2)
         #expect(world.windows.pending.count == 1)
@@ -372,15 +324,14 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         world.watcher.start()
         world.scheduler.fire()   // drain anything the boot scan scheduled
 
-        // A new Ghostty window exists as far as the window server is concerned, but the app has not
-        // described it over AX yet. It leaves no `unbound` entry, so only `unclaimed` can notice it.
+        // The window server has it and AX doesn't yet, so there's no `unbound` entry and only
+        // `unclaimed` can notice it.
         world.windows.entries.append(
             WindowListEntry(number: 9, pid: 100, frame: rect(2100), isOnScreen: true))
         world.watcher.handle(.windowAppeared(100))
         #expect(world.created.map(\.title) == ["two", "one", "term"], "nothing invented")
         #expect(world.scheduler.pending == 1, "a retry is scheduled")
 
-        // By the retry, AX describes it — and it is adopted, once.
         world.windows.windowsByPid[100]?.append(
             scanned(pid: 100, seed: 9, bundle: "com.mitchellh.ghostty", title: "new", frame: rect(2100)))
         world.scheduler.fire()
@@ -390,9 +341,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aKnownWindowIsReOfferedForWatchingSoAFailedRegistrationGetsAnotherChance() {
-        // `watch(windows:of:)` is idempotent, so re-offering is free when the first attempt worked and
-        // the only second chance when it didn't: a silently failed registration means no destroy
-        // notification, i.e. a column that outlives its window.
+        // `watch(windows:of:)` is idempotent, and a silently failed registration means no destroy
+        // notification: a column that outlives its window.
         let world = LiveWorld()
         world.watcher.start()
         let term = world.id(titled: "term")
@@ -438,9 +388,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aWindowIsWatchedBeforeItIsAnnounced() {
-        // Announcing pumps the reducer synchronously and its placement effects move the window just
-        // adopted, so registering second would leave that window unwatched through its own placement
-        // and miss the drag after it.
+        // Announcing pumps the reducer synchronously and moves the window, so registering second would
+        // leave it unwatched through its own placement.
         let world = LiveWorld()
         let probe = OrderProbe()
         let source = world.source
@@ -461,9 +410,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aWindowAppearingInAKnownAppAnnouncesOnlyTheNewOne() {
-        // The focus-theft guard: `AXWindowCreated` names the app, so the response is a re-scan, and
-        // announcing all three of TextEdit's windows would leave focus on whichever sorted last
-        // rather than on the one that just opened.
+        // `AXWindowCreated` names only the app, and announcing all of TextEdit's windows would leave
+        // focus on whichever sorted last.
         let world = LiveWorld()
         world.watcher.start()
         let beforeCount = world.recorder.events.count
@@ -482,8 +430,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func theBootScanSaysItsWindowsWereAlreadyOpenAndALaterScanDoesNot() {
-        // The core keeps an adopted window's existing width instead of snapping it onto the narrowest
-        // preset, so "the desktop I found" versus "a window that just opened" has to survive the trip.
         let world = LiveWorld()
         world.watcher.start()
         #expect(world.created.map(\.wasAlreadyOpen) == [true, true, true])
@@ -495,7 +441,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         world.watcher.handle(.windowAppeared(200))
 
         #expect(world.created.last?.title == "three")
-        #expect(world.created.last?.wasAlreadyOpen == false)   // born under a running daemon
+        #expect(world.created.last?.wasAlreadyOpen == false)
     }
 
     @Test func aWindowAppearingInAnAppWeDoNotTrackIsSilence() {
@@ -531,8 +477,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
 @Suite @MainActor struct WorldWatcherRetryTests {
 
     @Test func aWindowTheWindowListDoesNotKnowYetIsRetriedRatherThanLost() {
-        // AX announces a window before `CGWindowListCopyWindowInfo` lists it, so the join answers
-        // `.noCandidate`. Without a retry that window is never managed.
+        // AX announces a window before `CGWindowListCopyWindowInfo` lists it.
         let world = LiveWorld()
         world.windows.entries.removeAll { $0.number == 3 }   // "two" is not listed yet
 
@@ -545,12 +490,10 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         world.scheduler.fire()
 
         #expect(world.created.map(\.title) == ["one", "term", "two"])
-        #expect(world.scheduler.pending == 0)               // bound, so nothing more is scheduled
+        #expect(world.scheduler.pending == 0)
     }
 
     @Test func aBootWindowThatNeededTheRetryIsStillAWindowWeFoundAlreadyOpen() {
-        // The `wasAlreadyOpen` flag has to ride the retry chain; losing it there would tile that one
-        // window differently from the rest of the desktop. Listed at boot, so it was open before emira.
         let world = LiveWorld()
         let two = world.windows.windowsByPid[200]!.removeLast()   // AX does not describe "two" yet
 
@@ -563,8 +506,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func theRetryIsBoundedRatherThanARepeatingScanOfTheUsersDesktop() {
-        // The other reading of a permanent `.noCandidate` is "this is not a window we can manage",
-        // and retrying that forever is a busy loop against every app on the machine.
         let world = LiveWorld()
         world.windows.entries.removeAll { $0.number == 3 }
 
@@ -630,8 +571,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aRetryOnlyRevisitsTheAppsTheScanCovered() {
-        // Re-asking `source.applications()` would turn a one-app retry into a full re-scan of every
-        // app on the machine, on a path that fires whenever anything fails to bind.
+        // Re-asking `source.applications()` would make a one-app retry a scan of every app.
         let world = LiveWorld()
         world.watcher.start()
         world.windows.windowsByPid[200]?.append(
@@ -653,8 +593,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anAppThatIsNotReadyToBeObservedIsRetriedRatherThanGoingDeaf() {
-        // A just-launched app answers AX with `.cannotComplete`. Shrugging at that means never hearing
-        // about any window it opens, so it shares the retry budget with a failed bind.
+        // A just-launched app answers AX with `.cannotComplete`.
         let world = LiveWorld()
         world.source.watchSucceeds = false
 
@@ -686,9 +625,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
 @Suite @MainActor struct WorldWatcherFrameTests {
 
     @Test func aMoveStormCollapsesToOneReadInFlightAndOneMoreAfterIt() {
-        // A drag emits `AXWindowMoved` at the refresh rate and AX never says where, so answering each
-        // one queues a round trip on the same serial lane the drag-end re-tile needs. One read in
-        // flight plus one dirty bit yields the frame at the end of the burst, the only one that matters.
         let world = LiveWorld()
         world.watcher.start()
         let id = try! #require(world.id(titled: "term"))
@@ -709,8 +645,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aReadThatComesBackEmptyIsNotReportedAsAFrameChange() {
-        // The window closed mid-drag. Inventing a frame would put a lie in `World` that only the next
-        // scan could correct; `windowVanished` is what reports this.
+        // The window closed mid-drag; `windowVanished` is what reports that.
         let world = LiveWorld()
         world.watcher.start()
         let id = try! #require(world.id(titled: "term"))
@@ -722,9 +657,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.count == before)
     }
 
-    /// A move reported while our own write to that window is out on its lane is the write's echo: the
-    /// executor reads back where it landed, so nothing is asked and no stillness wait is armed. Once the
-    /// write is back, a report is the app moving itself and is read as ever.
     @Test func aMoveReportedWhileOurWriteIsOutCostsNoRead() {
         let world = LiveWorld()
         world.watcher.start()
@@ -751,11 +683,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 }
 
-//
-// A released drag is not a finished one: the app is still draining its resize when the button comes up,
-// so a `dragEnded` sent at mouse-up hands the core a frame from the middle of the drag and the strip is
-// tiled for a column the window has since outgrown. These say the release waits for the window instead.
-
 @Suite @MainActor struct WorldWatcherSettleTests {
 
     @Test func aReleaseIsNotReportedUntilTheFramesStopArriving() throws {
@@ -776,8 +703,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         world.source.answerRead(rect(0, 0, w: 620, h: 800))
         world.scheduler.fire(after: WorldWatcher.dragSettleQuiet)
 
-        // The frame the drag actually left behind reaches the core *before* the release it belongs to,
-        // which is the whole of the fix: `adoptDraggedSize` reads `World`, and `World` is now settled.
+        // The frame reaches the core before the release, since `adoptDraggedSize` reads `World`.
         #expect(Array(world.recorder.events.dropFirst(before)) == [
             .dragBegan,
             .dragReleased,
@@ -786,10 +712,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         ])
     }
 
-    /// The case no amount of waiting on outstanding work would have caught: at mouse-up the app has not
-    /// reported anything at all yet, so there is nothing in flight and no dirty bit — and the only frame
-    /// report of the entire drag arrives afterwards. Measured on a live desktop at 8.7 ms past the
-    /// release.
+    /// A drag's only frame report can arrive after the release, with nothing in flight or dirty at
+    /// mouse-up.
     @Test func aReleaseWaitsEvenWhenNothingHasBeenReportedYet() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -812,8 +736,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.last == .dragEnded)
     }
 
-    /// Every answer restarts the wait, so a window still being resized keeps pushing the release out
-    /// ahead of it rather than being cut off at a fixed distance from the button.
     @Test func aWindowStillMovingKeepsPushingTheReleaseBack() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -827,8 +749,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         // Three more reports, each landing after the wait it restarted would have expired.
         for step in 1...3 {
             world.watcher.handle(.windowMoved(id))
-            // The wait expires with the read still out on the lane, and stands down rather than
-            // closing on a frame it is about to be told about.
+            // The wait expires with the read still out, and stands down.
             world.scheduler.fire(after: WorldWatcher.dragSettleQuiet)
             #expect(world.recorder.events.last != .dragEnded, "still moving at step \(step)")
             world.source.answerRead(rect(0, 0, w: Double(600 + step * 20), h: 800))
@@ -842,8 +763,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(frames.suffix(3) == [620, 640, 660])
     }
 
-    /// The backstop. A window that never stops reporting — one animating its own size — would otherwise
-    /// hold the bracket open forever, and with it the core's drag latch.
+    /// A window animating its own size never stops reporting, and would hold the core's drag latch
+    /// open for good.
     @Test func theWaitIsCappedSoAWindowThatNeverSettlesStillReleases() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -856,7 +777,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.scheduler.delays.suffix(2) == [WorldWatcher.dragSettleLimit,
                                                      WorldWatcher.dragSettleQuiet])
 
-        // The limit comes due with a read still out on the lane, and closes the settle regardless.
         world.watcher.handle(.windowMoved(id))
         world.scheduler.fire(after: WorldWatcher.dragSettleLimit)
 
@@ -885,8 +805,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
             == [.dragBegan, .dragReleased, .dragEnded, .dragBegan])
     }
 
-    /// A read that comes back empty is a window that closed mid-drag. It reports no frame, but it must
-    /// still stop holding the release — otherwise only the cap ends the drag.
+    /// An empty read reports no frame, but must still stop holding the release, or only the cap ends
+    /// the drag.
     @Test func aReadThatAnswersEmptyStillLetsTheReleaseThrough() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -904,11 +824,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 }
 
-//
-// The other thing a frame report can be: an app placing a window itself. Nothing brackets that one, so
-// the wait is per window and its end is the only news — a strip re-placed under every frame of an app's
-// own animation would fight it for the length of it.
-
 @Suite @MainActor struct WorldWatcherStillnessTests {
 
     @Test func aWindowThatStopsMovingWithNoHandOnItIsAnnounced() throws {
@@ -925,8 +840,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.last == .windowSelfPlaced(id))
     }
 
-    /// **A move no write answers for is told at once**, ahead of the read of it: an app can stop answering
-    /// the moment it has moved, and the mask is cut from the window server rather than from that read.
+    /// Told ahead of the read: an app can stop answering the moment it has moved, and the mask is cut
+    /// from the window server, not from that read.
     @Test func aMoveNoWriteAnswersForIsTold() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -947,8 +862,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(told == 2, "a move after the landing is the app's, a write given up on included")
     }
 
-    /// **A move its app has not answered for is still owed a frame**, and it was the only report coming.
-    /// An app that moves a window and stalls leaves the strip believing it never moved.
     @Test func aReadTheAppDidNotAnswerIsAskedAgain() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -965,8 +878,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.last == .windowSelfPlaced(id))
     }
 
-    /// No answer is evidence of nothing, so it opens no wait: a window announced as having stopped
-    /// would be answered from the frame `World` already holds, which writes nothing.
+    /// A window announced as stopped would be answered from the frame `World` already holds.
     @Test func noAnswerIsNotStillness() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -981,8 +893,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(!world.recorder.events.contains(.windowSelfPlaced(id)))
     }
 
-    /// The asking in a row is bounded and the heartbeat is not: an app can stall for longer than any
-    /// budget, and a window it moved first would otherwise stay wherever it went.
+    /// An app can stall for longer than any budget of asks in a row.
     @Test func theHeartbeatAsksUntilTheAppAnswers() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1005,8 +916,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.source.frameReads.count == answered, "and it stops when it is answered")
     }
 
-    /// A write's read-back reports where the window stands, and a read landing inside it would put a
-    /// frame in the middle of a write. The question waits, and a beat still finds it afterwards.
+    /// A write's read-back reports where the window stands, and a read landing inside the write would
+    /// report a frame from the middle of it.
     @Test func aWriteGoingOutTakesTheQuestion() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1044,7 +955,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.source.frameReads.count == reads)
     }
 
-    /// A window that goes is owed nothing, so a hung app's dead window is not asked about for good.
     @Test func aWindowThatGoesIsNoLongerAskedAbout() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1061,7 +971,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.source.frameReads.count == reads)
     }
 
-    /// An app that answers `gone` has answered: there is no asking again, and the wait still opens.
     @Test func aWindowWithNoFrameIsNotAskedAgain() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1074,15 +983,12 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.source.frameReads == [id])
     }
 
-    /// An app animating its own size reports at the refresh rate. Each report pushes the answer out
-    /// ahead of it, so the strip is told once — about where the window came to rest.
     @Test func everyFrameOfASelfAnimatedResizePushesTheAnswerBack() throws {
         let world = LiveWorld()
         world.watcher.start()
         let id = try #require(world.id(titled: "term"))
         world.scheduler.fire()
 
-        // Three reports inside one wait, each restarting it — the shape of an app animating its size.
         for step in 1...3 {
             world.source.frames[id] = rect(0, 0, w: Double(600 - step * 20), h: 400)
             world.watcher.handle(.windowMoved(id))
@@ -1095,8 +1001,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.last == .windowSelfPlaced(id))
     }
 
-    /// A press landing inside the wait makes the window the drag's to answer, and `dragEnded` is what
-    /// answers it. Two answers for one movement would re-place a window the user is still holding.
+    /// `dragEnded` answers it, and two answers for one movement would re-place a window the user is
+    /// still holding.
     @Test func aPressInsideTheWaitTakesTheWindowBack() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1111,8 +1017,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(!world.recorder.events.contains(.windowSelfPlaced(id)))
     }
 
-    /// Nothing opens a wait while a button is down: every frame under a press is the drag's, and the
-    /// release has its own settle.
     @Test func aWindowMovingUnderAPressOpensNoWait() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1127,8 +1031,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(!world.recorder.events.contains(.windowSelfPlaced(id)))
     }
 
-    /// Nor during the settle the release opens — those frames are the subject still draining, and
-    /// `dragEnded` reads them.
     @Test func aWindowDrainingIntoASettleOpensNoWait() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1145,8 +1047,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(!world.recorder.events.contains(.windowSelfPlaced(id)))
     }
 
-    /// A window that closed while the wait was open says nothing — the same rule every deferral here
-    /// keeps, since its id is on its way off the strip.
     @Test func aWindowThatDiedInsideTheWaitSaysNothing() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1161,8 +1061,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(!world.recorder.events.contains(.windowSelfPlaced(id)))
     }
 
-    /// A read still out on the lane is the question already asked. The wait stands down rather than
-    /// answering on a frame it is about to be told about, and the answer restarts it.
     @Test func aWaitThatExpiresWithAReadOutStandsDown() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1212,8 +1110,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         let id = try! #require(world.id(titled: "one"))
         let two = try! #require(world.id(titled: "two"))
 
-        // The close, as the rest of the desktop sees it: the app stops describing the window and the
-        // window server stops listing it. The scan `vanish` asks is what turns that into the retirement.
+        // The scan `vanish` asks for is what turns a close into the retirement.
         world.windows.windowsByPid[200] = [world.windows.windowsByPid[200]![1]]
         world.windows.entries = world.windows.entries.filter { $0.number != 2 }
         world.watcher.handle(.windowVanished(id))
@@ -1228,9 +1125,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aClosedWindowsNumberIsDepartedUntilReconciliationSeesItGone() {
-        // The app stops describing the window at once; the window server keeps listing it for the length
-        // of its fade. The number is held as departed across that gap — the capture plane cuts it from
-        // any base taken meanwhile — and released by the first reconciliation that finds it unlisted.
+        // The window server keeps listing a closed window for the length of its fade.
         let world = LiveWorld()
         world.watcher.start()
         let id = try! #require(world.id(titled: "one"))
@@ -1248,17 +1143,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     // The destroy that waits for one answer
-    //
-    // A destroyed element is not always a window leaving the strip: ⌘W on a native tab group destroys
-    // the selected tab and the group carries on under the next one. Only a scan can see the successor,
-    // and it answers later than the notification — so the id waits for it. See `WorldWatcher.vanish`.
-    //
-    // The wait is not unconditional: something has to say a successor is possible — `backgroundTab`, a tab
-    // last shown on the window's rectangle, or a scan of the app already out. With neither the id retires
-    // at once, which is the ordinary close, asserted on its own below.
 
-    /// A native tab group's other tab: a second entry of the same app on the window's own rectangle,
-    /// listed by the window server and off screen, exactly as a background tab is.
+    /// A native tab group's other tab: listed, off screen, on the window's own rectangle.
     private static func backgroundTab(_ world: LiveWorld, of pid: pid_t, on frame: Rect,
                                       number: CGWindowID = 99) {
         world.windows.entries.append(
@@ -1318,9 +1204,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aScanThatStillListsTheWindowSettlesNothingAndTheDeadlineRetiresIt() {
-        // The scan was taken before the element died, so it describes a window that no longer exists.
-        // Believing it would leave a dead window on the strip forever; the grace deadline is the
-        // backstop that makes the wait terminate whatever the scan says.
+        // The scan was taken before the element died, so it still describes the window.
         let world = LiveWorld()
         world.watcher.start()
         let id = try! #require(world.id(titled: "one"))
@@ -1339,8 +1223,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aSuccessorFoundByTheScanKeepsTheIdAndTheDeadlinePassesHarmlessly() {
-        // ⌘W on a tab group's selected tab: the element is destroyed, and the tab that becomes selected
-        // is standing on the group's rectangle. The column must survive its own destroy notification.
+        // ⌘W on a tab group's selected tab: the next tab stands on the group's rectangle.
         let world = LiveWorld()
         world.watcher.start()
         let id = try! #require(world.id(titled: "term"))
@@ -1364,9 +1247,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anIncompleteScanSettlesNothingAndTheRetryIsWhatFindsTheSuccessor() {
-        // The successor is described by AX but the window server has not listed it yet — the same
-        // "asked too early" race the scan already retries for. Retiring the id on that answer would
-        // throw the column away a frame before the evidence that saves it arrives.
+        // The successor is described by AX but not yet listed by the window server.
         let world = LiveWorld()
         world.watcher.start()
         let id = try! #require(world.id(titled: "term"))
@@ -1375,9 +1256,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
                                                    bundle: "com.mitchellh.ghostty",
                                                    title: "next tab", frame: rect(0))]
         world.windows.entries = world.windows.entries.filter { $0.pid != 100 }
-        // Making the tab announces it (`AXWindowCreated`), and the scan that answers cannot place it —
-        // which is what leaves the app with an arrival outstanding when the destroy lands a moment
-        // later. Without that step the window server is the only witness, and it has nothing to say.
+        // The announcement's scan can't place it, which leaves an arrival outstanding when the destroy
+        // lands.
         world.watcher.handle(.windowAppeared(100))
         world.watcher.handle(.windowVanished(id))
 
@@ -1408,10 +1288,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.filter { $0 == .windowDestroyed(id) }.count == 1)
     }
 
-    /// The ordinary close, and the reason the wait is a question rather than a rule: with nothing
-    /// standing on the window's rectangle there is no successor to be had, so waiting for one costs a
-    /// quarter second of empty column and buys nothing. The app is never asked — which matters most
-    /// exactly here, since an app tearing a window down is the one least able to answer.
+    /// The ordinary close. Waiting would cost a quarter second of empty column, and an app tearing a
+    /// window down is the one least able to answer a scan.
     @Test func aWindowNothingCouldSucceedRetiresWithoutAskingAtAll() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1428,10 +1306,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.source.unwatchedWindows == [id])
     }
 
-    /// The window server is not the only witness, and this is the case that proves it must not be.
-    /// A tab AX has described but the window server has not listed yet stands on nothing, so the
-    /// rectangle says "no successor possible" while a real successor is a moment away. What earns the
-    /// wait is the arrival the last scan could not place.
+    /// A tab the window server hasn't listed yet stands on no rectangle, so only the arrival the last
+    /// scan couldn't place says a successor is coming.
     @Test func anArrivalTheWindowServerHasNotListedStillEarnsTheWait() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1474,7 +1350,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(!world.recorder.events.contains(.windowDestroyed(id)), "the scan out may name a successor")
         #expect(world.registry.record(id) != nil)
 
-        // The scan answers with the next tab on the group's rectangle and the closed one gone.
         world.windows.windowsByPid[100] = [scanned(pid: 100, seed: 11, bundle: "com.mitchellh.ghostty",
                                                    title: "next tab", frame: rect(0))]
         world.windows.entries = world.windows.entries.filter { $0.pid != 100 }
@@ -1534,12 +1409,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         ])
     }
 
-    /// The bracket is delivered whole and unfiltered, both ends of it. A press that moves nothing costs
-    /// the core one state assignment, which is why the watcher does not try to guess which presses
-    /// matter — only a window *moving* can answer that, and the reducer is what sees it.
-    ///
-    /// Three presses in a row settle on each other: a fresh `mouseDown` closes the settle its
-    /// predecessor left open, which is what keeps the brackets sequential rather than nested.
+    /// The watcher doesn't guess which presses matter: only a window moving can answer that, and the
+    /// reducer is what sees it.
     @Test func aPressThatMovesNothingIsStillBothHalvesOfABracket() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1557,9 +1428,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
                 .dragBegan, .dragReleased, .dragEnded])
     }
 
-    /// Straight through, with no threshold and no filtering of its own: unlike `pointerMoved`, an
-    /// activation is already the edge, and the reducer is where "is a hide still owed" is answered.
-    /// Repeated ones stay repeated, because each one has discarded a hide.
+    /// Each activation has discarded a hide.
     @Test func everyActivationReachesTheCoreSeparately() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1572,8 +1441,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func focusLandingOnAnUnmanagedWindowIsPassedThroughRatherThanSwallowed() {
-        // `nil` is a real answer: the user clicked into a window we declined to bind. Swallowing it
-        // leaves `World.focusedWindow` naming a window the user is no longer typing into.
+        // `nil` is a real answer: the user clicked into a window emira declined to bind.
         let world = LiveWorld()
         world.watcher.start()
         world.source.focused[200] = .window(nil)
@@ -1586,8 +1454,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func focusLandingOnASheetStaysOnTheWindowItIsAttachedTo() {
-        // A sheet is not a window emira manages, and AppKit posts no focus change when one is dismissed.
-        // Reported as `nil`, focus would never come back to the window, which stays veiled as unfocused.
+        // AppKit posts no focus change when a sheet is dismissed, so `nil` here would never be
+        // corrected.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -1600,9 +1468,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(Array(world.recorder.events.dropFirst(before)) == [.focusChanged(one, origin: .system)])
     }
 
-    /// The report for a window that takes focus as it opens arrives before the window is bound, and reads
-    /// as focus on nothing emira manages. Nothing follows to correct it, so the binding asks again — or a
-    /// window floated as it arrived would hold the keyboard while the core believes nothing does.
     @Test func aWindowThatTookFocusAsItOpenedIsAskedAboutOnceItIsBound() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1624,9 +1489,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.last == .focusChanged(three, origin: .system))
     }
 
-    /// A window that takes focus as it opens is reported before any scan has bound it, and the read that
-    /// asks again can time out against a JVM. The report named the element, so the window it binds to is
-    /// the answer, read or no read.
+    /// The read that asks again can time out against a JVM, and the report named the element.
     @Test func focusOnAnElementNotYetBoundLandsOnTheWindowItBindsTo() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1646,8 +1509,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.last == .focusChanged(id, origin: .system))
     }
 
-    /// An arrival announced while a reconciliation scan is out is folded into it, and bound as the
-    /// arrival it is — the window was opened since boot. It took focus, so it is asked about too.
     @Test func anArrivalBoundByAScanAlreadyOutIsAskedAboutToo() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1673,8 +1534,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.last == .focusChanged(three, origin: .system))
     }
 
-    /// Focus standing on a managed window is an answer already, and an arrival that did not take it is
-    /// not a question — so nothing is asked.
     @Test func anArrivalWhileFocusIsOnAManagedWindowAsksNothing() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -1693,9 +1552,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anUnmanagedFocusTheAppCannotAnswerForIsNotAnAnswer() {
-        // The element such a report names is as likely a window arriving that nothing has bound yet as
-        // one emira will never manage, and only the app tells the two apart. Read as `nil`, a timeout
-        // puts the core on no window at all — which draws every window on the strip see-through.
+        // The element may be a window arriving that nothing has bound yet, so a timeout read as `nil`
+        // would put the core on no window at all.
         let world = LiveWorld()
         world.watcher.start()
         world.source.focused[200] = .unanswered
@@ -1707,8 +1565,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.count == before, "and nothing invented in its place")
     }
 
-    /// An app that answers and names nothing has said all it is going to, so it is not polled: that is
-    /// every activation of an app with no windows open.
+    /// Every activation of an app with no windows open answers this way.
     @Test func aFocusReadThatNamesNoWindowIsLeftToStand() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1721,8 +1578,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.source.focusReads.count == WorldWatcher.maxFocusReadAttempts, "nor asked on a beat")
     }
 
-    /// The report is the only one coming: an app that stalls for longer than any budget has still taken
-    /// the keyboard, and nothing else would tell the core so.
     @Test func theHeartbeatAsksWhichWindowHasFocusUntilTheAppSays() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1744,8 +1599,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.source.focusReads.count == answered, "and it stops when it is answered")
     }
 
-    /// An answer is current however late it comes, so the one thing that makes it wrong is the keyboard
-    /// having left: believed, it would put focus back on an app the user has gone from.
     @Test func aFocusReadAnsweredAfterItsAppLostTheKeyboardIsDropped() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1759,7 +1612,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(!world.recorder.events.contains(.focusChanged(one, origin: .system)))
     }
 
-    /// One left asking on the heartbeat ends with the same answer, and is not asked again.
     @Test func aFocusReadOvertakenOnTheHeartbeatIsNotAskedAgain() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1789,8 +1641,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aFocusReadThatTimesOutIsAskedAgainBeforeItIsBelieved() {
-        // The app that just put a sheet up is the one still animating it in, and a single read times
-        // out on it every time. Believed, the timeout would report the sheet's own window as unfocused.
+        // The app that just put a sheet up is still animating it in, and a single read times out on it
+        // every time.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -1823,11 +1675,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     // Focus reports that are our own, arriving late
-    //
-    // `Effect.focus` provokes the same notification a Cmd-Tab does, and it comes back across per-app AX
-    // lanes with no order between them. Spam `focus` across a slow app and a fast one and an echo lands
-    // naming a window two presses back — which the core, mid-scroll, reads as the user asking to go
-    // there and retargets the live transition to reveal. See `FocusIntent`.
 
     @Test func aStaleEchoOfOurOwnFocusNeverReachesTheCore() {
         let world = LiveWorld()
@@ -1845,9 +1692,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func theEchoOfTheLatestFocusIsPassedThroughWithoutAProbe() {
-        // Harmless by design — the reducer wrote this focus optimistically when it emitted the effect,
-        // so the reveal is a no-op. It cannot be macOS covering for a dead window either: we named the
-        // replacement ourselves, which is exactly the question the probe exists to ask.
+        // No probe: emira named the replacement itself, which is the question the probe exists to ask.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -1858,8 +1703,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
 
         world.watcher.handle(.focusMoved(two))
 
-        // `.ours`, which is also the fact `[focus] system-events` needs: a policy that could refuse this
-        // would refuse every focus command emira issues.
         #expect(Array(world.recorder.events.dropFirst(before)) == [.focusChanged(two, origin: .ours)])
         #expect(world.source.aliveProbes.isEmpty)
     }
@@ -1880,8 +1723,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(Array(world.recorder.events.dropFirst(before)) == [.focusChanged(term, origin: .system)])
     }
 
-    /// The liveness question is a focus read: an app that goes quiet for a moment is asked once more,
-    /// since the sheet that silenced it is over by the time the next attempt reaches it.
+    /// The sheet that silenced the app is usually over by the next attempt.
     @Test func aLivenessQuestionTheAppDidNotAnswerIsAskedAgain() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1897,8 +1739,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(Array(world.recorder.events.dropFirst(before)) == [.focusChanged(one, origin: .system)])
     }
 
-    /// Silence reports nothing, since the opposite mistake moves focus off a window about to be gone.
-    /// It is never taken for "dead" either: that would leave the keyboard's window veiled for good.
     @Test func theHeartbeatAsksALivenessQuestionUntilTheAppSays() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1925,8 +1765,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.source.aliveProbes.count == answered, "and it stops when it is answered")
     }
 
-    /// An answer can take seconds, and it is about a report the user may have moved past: believed, it
-    /// would pull focus back to a window they left.
     @Test func aLivenessAnswerOvertakenByANewerReportReportsNothing() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1944,7 +1782,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.count == before)
     }
 
-    /// A window that turns out to be gone is the report macOS fills a hole with, on the heartbeat too.
     @Test func aLivenessQuestionAnsweredDeadOnTheHeartbeatReportsNothing() {
         let world = LiveWorld()
         world.watcher.start()
@@ -1961,8 +1798,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aSwallowedEchoIsNotWhatTheNextReportIsReadAgainst() {
-        // `focus` names the window a *new* report displaces. A window we stopped considering focused two
-        // presses ago is not that, so a stale echo must not advance it — otherwise the next real report
+        // A swallowed echo must not advance the window a new report displaces, or the next real report
         // asks its liveness question about the wrong window.
         let world = LiveWorld()
         world.watcher.start()
@@ -1980,8 +1816,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func focusIsNeverSuppressedForGood() {
-        // The record is bounded, because a window manager that has gone permanently deaf to focus on
-        // every window it ever focused is the failure nobody can debug.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -1998,12 +1832,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     // Focus reports that are reads, answering late
-    //
-    // `NSWorkspace` names an activated app and not its window, so that is a read on the app's lane —
-    // and a lane can hold it behind a placement batch for longer than the next keypress takes. A read
-    // queued before a focus command and answered after it describes the desktop the command changed,
-    // and the core, told it, would move focus back and re-aim the scroll at where it started. So a
-    // queued read is judged against the request order it left under, not the window it names.
 
     @Test func anActivationAsksWhichWindowHasFocusAndReportsIt() {
         let world = LiveWorld()
@@ -2037,8 +1865,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anActivationReadNothingOvertookStillReachesHoweverLateItAnswers() {
-        // The marker is request order, not the clock: a lane that is merely slow is not a reason to
-        // doubt its answer, and the grace expiring does not move the marker either.
+        // The marker is request order, not the clock, and the grace expiring doesn't move it.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -2066,8 +1893,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anActivationOfAnAppWithNothingManagedIsNotAskedAboutItsWindows() {
-        // The cursor half still reaches — an accessory app coming forward discards a hide too — but
-        // the read is spent only on an app that could name a managed window.
+        // `.appActivated` still reaches: an accessory app coming forward discards a hide too.
         let world = LiveWorld()
         world.watcher.start()
         let before = world.recorder.events.count
@@ -2079,9 +1905,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aLivenessProbeOvertakenByAFocusRequestDropsTheReportItWasFor() {
-        // The other queued read on this path: a report that displaces a window asks whether that window
-        // is still alive before it is believed, and the answer can land after a keypress just as an
-        // activation's can.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -2100,9 +1923,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
 
     // Focus reports macOS made up
     //
-    // An app that loses its key window picks a replacement and announces it, byte-identical to what a
-    // Cmd-Tab produces. Told apart by the only fact that separates them: whether the window the report
-    // displaced still exists. See `WorldWatcher.resolveFocus`.
+    // An app that loses its key window announces a replacement exactly as a Cmd-Tab would. Only whether
+    // the displaced window still exists tells them apart.
 
     @Test func theFirstFocusReportIsPassedStraightThroughWithNothingToAsk() {
         let world = LiveWorld()
@@ -2131,9 +1953,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aFocusReportBackfillingADeadWindowIsDropped() {
-        // ⌘W on the focused window, and the app hands focus to one of its own choosing before the
-        // destroy notification arrives. The core has its own rule for where focus goes when a window
-        // leaves, so it must never see this.
+        // ⌘W on the focused window: the app hands focus on before the destroy notification arrives.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -2166,8 +1986,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aDestroyLandingWhileTheProbeIsOutRetiresTheReport() {
-        // The probe answers "alive" because it was asked before the element died, and the destroy
-        // arrives while it is out. The re-check on the way back is what catches it.
+        // The probe was asked before the element died; the re-check on the way back catches it.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -2184,8 +2003,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func onlyTheOneBackfilledReportIsLostAndFocusTracksNormallyAfterIt() {
-        // The cost is bounded at exactly one report, because the dropped one still updates what the
-        // next report is read against — focus must not go deaf after every close.
+        // The dropped report still updates what the next one is read against.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -2204,14 +2022,11 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
 
     // The two edges of that question: the app that lost the window, while it is the active one
     //
-    // Pin Safari, open four Ghostty windows, ⌃D three of them fast and click Safari. Each close lands
-    // when Ghostty gets to it, so the last one can land either side of the click. Misread, either order
-    // leaves the core on Ghostty with Safari frontmost — the veil drawn on the window being typed into.
+    // A close lands when its app gets to it, so it can land either side of a click on another app.
 
     @Test func aBackgroundAppPickingItsNextKeyWindowIsNotFocus() {
-        // The click reached Safari first; Ghostty then closes the window and announces the replacement
-        // it will show when it next comes forward. Passed on, it would move focus onto a window of an app
-        // nobody activated, and nothing would ever say otherwise.
+        // The click reached TextEdit first; Ghostty then closes the window and announces the replacement
+        // it will show when it next comes forward.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -2244,9 +2059,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aClickAwayFromAClosingWindowIsNotABackfill() {
-        // The other order: the click lands while the close is still in flight, so what it displaces is
-        // the window on its way out. Only Ghostty can fill a hole Ghostty left; TextEdit coming forward
-        // is the user. Dropped, the core's own successor would pull Ghostty back over the click.
+        // The other order: the click displaces the window on its way out. Only Ghostty can fill a hole
+        // Ghostty left.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -2300,9 +2114,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
 
     // Focus reported only as a main window
     //
-    // Ghostty posts `AXMainWindowChanged` and no `AXFocusedWindowChanged` when a click moves focus between
-    // two of its windows, so the main window is all there is to hear. Read as a question for the app,
-    // since a panel can hold the keyboard while main stays put.
+    // A question for the app, since a panel can hold the keyboard while main stays put.
 
     @Test func aMainWindowMovingWithNoFocusReportIsAskedAbout() {
         let world = LiveWorld()
@@ -2373,8 +2185,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aMainWindowBackfillingADeadWindowIsDropped() {
-        // ⌘W, and the app makes its next window main before the destroy lands. Still the app filling a
-        // hole, so the core's own successor stands.
+        // ⌘W, and the app makes its next window main before the destroy lands.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -2392,10 +2203,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     // What the record swallowed, asked again as it clears
-    //
-    // The pin fence activates the pin's app, which puts the pin on the record, and a burst of closes
-    // keeps the record standing. A click on the pin inside it names a window the record holds, so it is
-    // read as our own late echo, and nothing repeats it once the record is gone.
 
     @Test func aClickTheRecordTookForAnEchoIsReportedWhenItClears() {
         let world = LiveWorld()
@@ -2446,9 +2253,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func theFocusWeLastWroteStillStandingIsNoNews() {
-        // Switch to a workspace, then on to an empty one before the record clears: the empty one asks
-        // for nothing, so the window the first switch focused is still key when the clearing reads it.
-        // The core has already left it, and hearing it as `.system` would take the user back.
+        // Switch to a workspace, then on to an empty one before the record clears: the window the first
+        // switch focused is still key when the clearing reads it, and the core has already left it.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -2464,9 +2270,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aPinTheFenceBroughtForwardIsNotAFocusWeWrote() {
-        // The fence's request is the newest on the record and its owed focus never followed (that window
-        // closed): the pin holds the keyboard, and the core — which ignored the fence's echo — has to
-        // hear it from the clearing.
+        // The fence's request is the newest on the record and its owed focus never followed, so the core
+        // must hear of the pin from the clearing.
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
@@ -2496,14 +2301,10 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
 @Suite @MainActor struct WorldWatcherReconcileTests {
 
     @Test func aWindowNoNotificationEverMentionedIsFoundAndAdopted() {
-        // Every other discovery path is edge-triggered: a notification, once, at the moment something
-        // happened. An app whose observer was not registered in time never sends one, and nothing asks
-        // again — the window is unmanaged for the life of the daemon.
         let world = LiveWorld()
         world.watcher.start()
         #expect(world.created.count == 3)
 
-        // A fourth window exists, and emira was never told.
         world.windows.windowsByPid[200]?.append(
             scanned(pid: 200, seed: 4, bundle: "com.apple.TextEdit", title: "three", frame: rect(2100)))
         world.windows.entries.append(WindowListEntry(number: 4, pid: 200, frame: rect(2100)))
@@ -2514,8 +2315,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aWindowFoundByReconciliationIsOneWeMetAlreadyOpen() {
-        // A window open before emira, off the glass at boot — another Space — and adopted when it comes
-        // back. It is the boot case by definition, so the core keeps its existing width.
+        // Open before emira but off the glass at boot (another Space), and adopted when it comes back.
         let world = LiveWorld()
         world.windows.entries.append(
             WindowListEntry(number: 4, pid: 200, frame: rect(2100), isOnScreen: false))
@@ -2532,9 +2332,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aWindowOpenedSinceBootIsAnArrivalWhicheverScanFindsItFirst() {
-        // An app slow to list a new window loses the race to the heartbeat's stray scan. The window
-        // server issued its number after boot, so it was opened now — and keeps the rules an arrival
-        // gets, a prompt that should float included.
         let world = LiveWorld()
         world.watcher.start()
         world.windows.windowsByPid[200]?.append(
@@ -2565,8 +2362,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anAppWithAWindowInFullScreenKeepsTheWindowsItsScanCannotSee() throws {
-        // AX describes only the windows on the Space in front, so while one of an app's windows has a
-        // Space of its own, the rest are missing from its answer without having gone anywhere.
         let world = LiveWorld()
         world.watcher.start()
         let one = try #require(world.id(titled: "one"))
@@ -2585,9 +2380,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(!world.recorder.events.contains(.windowDestroyed(one)))
     }
 
-    /// A window that goes into full screen under one of our writes: every move it reports is that write's
-    /// echo, and one made at the display's size has nothing else to report anyway. The landing is the
-    /// frame that shows it.
+    /// Every move a window reports under our write is that write's echo, so the landing is the frame that
+    /// shows full screen.
     @Test func aWriteThatLandsInFullScreenIsAskedWhetherItIs() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -2605,9 +2399,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.contains(.windowFullScreen(two, true)))
     }
 
-    /// WebKit's video player is a window of its own, made at the display's size and in full screen by the
-    /// time a scan describes it. It never moves, so its adoption is the one frame that can say so — and
-    /// unsaid, the window the video came from reads as departed once AX describes only the player's Space.
+    /// WebKit's video player is a window made in full screen at the display's size that never moves, so
+    /// its adoption is the one frame that can say so.
     @Test func aWindowAdoptedInFullScreenKeepsItsAppsOtherWindows() throws {
         let world = LiveWorld()
         world.watcher.start()
@@ -2643,8 +2436,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aWindowThatStoodUnmanagedForARoundIsMetAlreadyOpen() {
-        // Opened since boot, but standing on the glass unmanaged for a whole round before anything
-        // could describe it: somebody may be using it, and it is not snapped or sent anywhere.
         let world = LiveWorld()
         world.watcher.start()
         world.windows.entries.append(WindowListEntry(number: 4, pid: 200, frame: rect(2100)))
@@ -2658,8 +2449,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anAppMissingFromTheBootScanIsStillReachable() {
-        // The silent hole: an app running before the daemon sends no `appLaunched`, and `windowAppeared`
-        // is gated on already knowing it. Re-asking the app list is the only way back.
+        // An app running before the daemon sends no `appLaunched`, and `windowAppeared` is gated on
+        // already knowing it.
         let world = LiveWorld()
         world.watcher.start()
 
@@ -2676,9 +2467,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anAppTheSweepNeverOffersIsStillAdoptedOnceItsWindowIsSeen() {
-        // A menu-bar agent that also puts up an ordinary window. The sweep cannot go looking for it —
-        // forty-odd accessory processes to the one that has a window, several of them a browser's
-        // renderers — so the window server naming its pid is the only thing that gets it managed.
         let world = LiveWorld()
         // Open since before emira, so the window is one it meets rather than one it watched open.
         world.windows.unswept.append(ScanTarget(pid: 400, bundleId: "zip.tanner.ping"))
@@ -2697,9 +2485,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anOffScreenStrayNeverReachesTheSweepsExemption() {
-        // The other half of what keeps the exemption cheap: it is spent on *evidence*, and an off-screen
-        // layer-0 entry is not any. Ordinary apps carry several apiece, and an accessory process that
-        // never shows a window is never asked about at all.
+        // An off-screen layer-0 entry is no evidence: ordinary apps carry several apiece.
         let world = LiveWorld()
         world.watcher.start()
 
@@ -2716,9 +2502,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anAccountedForDesktopCostsOneWindowListReadAndNoAXAtAll() {
-        // The price of the backstop when nothing is wrong. `CGWindowListCopyWindowInfo` is a window
-        // server query, not IPC into anybody's app, so no app can slow it down — which is not the same
-        // as it being cheap; see `reconciliationDoesNotReadTheWindowListWhileAFrameIsBeingPainted`.
+        // `CGWindowListCopyWindowInfo` asks the window server, not any app, so no app can slow it down.
         let world = LiveWorld()
         world.watcher.start()
         let scansAfterBoot = world.windows.scanCounts
@@ -2733,14 +2517,9 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.source.watchedApps.count == watchesAfterBoot, "an observed app is not re-asked")
     }
 
-    /// **The backstop yields to the frame loop.** `CGWindowListCopyWindowInfo` blocks until the window
-    /// server has taken emira's *own* pending Core Animation commit, so a cover makes it hundreds of
-    /// times its idle cost and a poll landing mid-transition takes the animation with it.
-    ///
-    /// The notification half still runs — registering an app is AX work on its lane, and free here.
     @Test func reconciliationDoesNotReadTheWindowListWhileAFrameIsBeingPainted() {
-        // An app left unobserved, so the notification half has something to do on every round: it is
-        // AX work on that app's own lane and yields to nothing.
+        // An app left unobserved, so the notification half, AX work on that app's own lane, has
+        // something to do on every round.
         let world = LiveWorld()
         world.source.watchSucceeds = false
         world.watcher.start()
@@ -2761,20 +2540,12 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     // Removal — the half of the standing check the notification stream cannot be trusted for.
-    //
-    // A destroy notification is the only thing that ever took a window off the strip, and it comes from
-    // the app. An app that is wedged, or that we never managed to observe, sends nothing — and an
-    // edge-triggered discovery never reissues, so the column stays on the strip for the life of the
-    // daemon. The window server is the authority that cannot be starved this way: it owns the window
-    // rather than the app does.
 
     @Test func aWindowThatClosedUnheardIsTakenOffTheStrip() {
         let world = LiveWorld()
         world.watcher.start()
         let id = try! #require(world.id(titled: "two"))
 
-        // It closed, and no `AXUIElementDestroyed` ever arrived — the app is wedged, or was never
-        // observed. Both authorities have stopped mentioning it.
         world.windows.entries.removeAll { $0.number == 3 }
         world.windows.windowsByPid[200]?.removeAll { $0.observed.title == "two" }
 
@@ -2785,9 +2556,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aWindowClosedUnheardStillGetsTheSuccessionItsNotificationWouldHaveBought() {
-        // Through `vanish`, not straight to `retire`: closing a tab group's selected tab is exactly the
-        // case where the number leaves the list and the column must not. The wedged app is why we are
-        // here at all, so the succession may only be *offered* — never waited on indefinitely.
+        // Through `vanish`, not straight to `retire`: closing a tab group's selected tab takes its
+        // number off the list but must not take the column.
         let world = LiveWorld()
         world.watcher.start()
         let id = try! #require(world.id(titled: "term"))
@@ -2807,11 +2577,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func anEmptyWindowListIsAFailedReadRatherThanAnEmptyDesktop() {
-        // `WindowListEntry.current()` answers `[]` when `CGWindowListCopyWindowInfo` fails, which is
-        // indistinguishable from a desktop with nothing on it — and the two cost very different things.
-        // The apps are healthy and still describe every window — only the window server's answer is
-        // missing. The grace deadline is fired alongside each tick because that is what would do the
-        // damage: a scan that still lists the window settles nothing, so the wait ends on the deadline.
+        // The grace deadline fires with each beat: a scan that still lists the window settles nothing,
+        // so a wait would end on the deadline.
         let world = LiveWorld()
         world.watcher.start()
         world.windows.entries = []
@@ -2823,9 +2590,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aWindowThatIsMerelyOffScreenIsStillAWindow() {
-        // The distinction the removal half turns on. A background tab, a window on another Space and a
-        // minimized one are all off screen and all alive — an ordinary desktop has more of them than it
-        // has visible windows. Only absence from the list *entirely* is a death.
         let world = LiveWorld()
         world.watcher.start()
         let id = try! #require(world.id(titled: "two"))
@@ -2843,9 +2607,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     // Observer repair — a registration that failed is a state, not a race.
 
     @Test func anAppThatOutlastedItsWatchBudgetIsAskedAgainForever() {
-        // The retry budget is a hurry, not a repair: an app too busy to be observed when it launched
-        // would otherwise be deaf to us for the life of the daemon — no window creation, no destroy, no
-        // move — while a fully bound desktop leaves the standing check with nothing to complain about.
         let world = LiveWorld()
         world.source.watchSucceeds = false
         world.watcher.start()
@@ -2865,9 +2626,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aRefusalDuringTheStandingCheckDoesNotSpendAScan() {
-        // `reconcile` asks for the registration alone. Routing it through the retry chain would answer a
-        // permanently unobservable app with three full scans of it every interval, forever — the cost
-        // `maxReconcileRounds` exists to keep off the lanes in the first place.
+        // Through the retry chain, a permanently unobservable app would cost three full scans of it
+        // every interval.
         let world = LiveWorld()
         world.source.watchSucceeds = false
         world.watcher.start()
@@ -2880,14 +2640,11 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.scheduler.pending == 0, "and schedules nothing that would")
     }
 
-    // `alreadyOpen` — the flag that says whether emira watched a window open, and the one thing a scan
-    // provoked by reconciliation carries that a scan provoked by a notification does not.
+    // `alreadyOpen`, which a scan reconciliation provoked carries and one a notification provoked does not
 
     @Test func aWindowFoundBesideAnUnheardCloseIsAskedTheSameQuestionByBothHalves() {
-        // The deaf app's whole profile: it missed a destroy *and* a creation, so the same tick has a
-        // window to remove and a window to find. Which half adopts the newcomer depends on whether the
-        // removal's scan has answered, so both ask the same question — and the answer is the window's
-        // own: opened since boot and found on its first round, it is the arrival it is.
+        // Which half adopts the newcomer depends on whether the removal's scan has answered, so both
+        // must ask the same question.
         let world = LiveWorld()
         world.watcher.start()
 
@@ -2905,9 +2662,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aCoalescedStandingCheckIsReplayedAsTheRequestItWas() {
-        // The second way the flag is dropped. Reconciliation's request arrives while a scan of that app
-        // is already out, so it is coalesced — and the replay must ask the question reconciliation
-        // asked, not the one the scan in flight was answering.
+        // Reconciliation's request is coalesced into a scan already out, and the replay must ask
+        // reconciliation's question, not the one the scan in flight was answering.
         let world = LiveWorld()
         world.windows.entries.append(
             WindowListEntry(number: 4, pid: 200, frame: rect(2100), isOnScreen: false))
@@ -2932,9 +2688,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aReplayInheritsTheQuestionTheScanItCoalescedIntoWasAsking() {
-        // The same drop from the other side: reconciliation asks first and parks, a `windowAppeared`
-        // coalesces behind it. The replay is the notification's request, but what it is left to
-        // announce is whatever reconciliation's scan missed — which is the stray it went looking for.
+        // The other way round: what the notification's replay is left to announce is whatever
+        // reconciliation's scan missed, which is the stray it went looking for.
         let world = LiveWorld()
         world.windows.entries.append(
             WindowListEntry(number: 4, pid: 200, frame: rect(2100), isOnScreen: false))
@@ -2959,11 +2714,9 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aWindowThatWillNeverBindIsAskedAboutABoundedNumberOfTimes() {
-        // An on-screen layer-0 entry AX will never describe is a real thing, and the alternative is a
-        // scan of somebody's app every interval for the life of the daemon.
+        // An on-screen layer-0 entry AX will never describe is a real thing.
         let world = LiveWorld()
         world.watcher.start()
-        // Listed, but no app will ever describe it.
         world.windows.entries.append(WindowListEntry(number: 9, pid: 200, frame: rect(2100)))
         let before = world.windows.scanCounts[200] ?? 0
 
@@ -2973,8 +2726,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aWindowThatGoesAwayForfeitsItsHistory() {
-        // The budget is per window number and must not leak: a number the window server stops listing
-        // is gone, and the window server does reuse numbers.
+        // The window server does reuse numbers.
         let world = LiveWorld()
         world.watcher.start()
         world.windows.entries.append(WindowListEntry(number: 9, pid: 200, frame: rect(2100)))
@@ -2989,10 +2741,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect((world.windows.scanCounts[200] ?? 0) == exhausted + 1)
     }
 
-    // A window can go away without anything saying so. `AXUIElementDestroyed` is the app's to post and
-    // the per-window registration it rides on is a round trip a busy app refuses; a window ordered out
-    // keeps its window-list entry for as long as its process lives. So the list says "still there" and
-    // the app says nothing, and the window stays on the strip — hoisted, veiled, holding a column.
+    // A window ordered out posts nothing, and keeps its window-list entry for as long as its process
+    // lives.
 
     @Test func aManagedWindowTheServerHasStoppedShowingIsAskedAbout() {
         let world = LiveWorld()
@@ -3013,9 +2763,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aWindowOffTheGlassThatAXStillListsIsKeptAndStopsBeingAskedAbout() {
-        // Off screen is not death: the Dock, another Space and a background tab are all off screen and
-        // alive. So the question has an arbiter — AX, which still lists every one of them — and a
-        // budget, or a window on another Space costs a scan of its app every interval forever.
+        // AX arbitrates, since a window in the Dock, on another Space or in a background tab is off
+        // screen and alive.
         let world = LiveWorld()
         world.watcher.start()
         let id = try! #require(world.id(titled: "two"))
@@ -3053,9 +2802,8 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect((world.windows.scanCounts[200] ?? 0) == exhausted + 1)
     }
 
-    // An app that keeps a window emira will never manage makes every scan of it look like a successor
-    // still to be placed, and that holds every departure of the app — so a window that closed unheard
-    // would stay on the strip for as long as the app lives. Written off on reconciliation's budget.
+    // A window an app keeps that emira will never manage is written off on reconciliation's budget, or
+    // it would hold every departure of that app.
 
     @Test func aWindowThatClosedUnheardLeavesBesideAWindowItsAppNeverDescribes() {
         let world = LiveWorld()
@@ -3099,9 +2847,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.contains(.windowDestroyed(id)))
     }
 
-    // An app can stop drawing a window and keep it — ordered out, or faded to nothing — and nothing is
-    // posted either way. The window server is the only witness, so the watcher reads it and says so.
-
     @Test func aWindowTheServerStopsDrawingIsReportedOnceAndBackAgain() {
         let world = LiveWorld()
         world.watcher.start()
@@ -3144,7 +2889,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func theFadeCheckWaitsOutAFrameLoopRatherThanReadingThroughIt() {
-        // The list read waits on our own pending frame, so it is taken between transitions, never in one.
         let world = LiveWorld()
         let painting = Shared(true)
         world.watcher.isPainting = { painting.value }
@@ -3165,9 +2909,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func everyManagedWindowsObserverIsOfferedAgainEveryRound() {
-        // `AXObserverAddNotification` is a round trip a busy app answers `.cannotComplete`, and the
-        // rollback that lets it be retried is only reached by a scan. Offered here instead, where the
-        // app-level registration already is: idempotent by id, so a healthy desktop pays a lookup.
+        // `AXObserverAddNotification` is a round trip a busy app answers `.cannotComplete`.
         let world = LiveWorld()
         world.watcher.start()
         let term = try! #require(world.id(titled: "term"))
@@ -3183,8 +2925,7 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func aForeignWindowLeavingTheGlassIsFannedOutRatherThanLeftToBeNoticed() {
-        // A mask cut against the window server has no event of its own for a window emira never
-        // managed closing, and the reading it was cut against does not correct itself (`Scrims.recut`).
+        // Nothing else tells a mask cut against the window server that an unmanaged window closed.
         let world = LiveWorld()
         world.watcher.start()
         let counter = StackCounter()
@@ -3202,8 +2943,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
     }
 
     @Test func teardownStopsTheTickRatherThanLettingItLandMidCascade() {
-        // Shutdown places every managed window into the quit cascade; a tick landing in the middle of it
-        // would scan apps and re-adopt windows on their way off the strip.
         let world = LiveWorld()
         world.watcher.start()
         #expect(world.heartbeat.isRunning)
@@ -3215,11 +2954,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(!world.heartbeat.isRunning)
     }
 }
-
-//
-// Pointer samples, which this type owns the monitor for and nothing else about. What a sample *means*
-// is the pointer plane's — see `PointerWakeTests` and `PointerFocusTests` — so all that is asserted
-// here is that every sample is handed on, and that a stopped watcher hands on nothing.
 
 @Suite @MainActor struct WorldWatcherPointerForwardingTests {
 
@@ -3236,8 +2970,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(seen.first == Point(x: 0, y: 400))
     }
 
-    /// A raw sample is not news and never becomes an `Event` here: 120 of them a second through the
-    /// pump would fill the inbound log, which *is* the replay log.
     @Test func aSampleIsNeverAnEventOfItsOwn() {
         let world = LiveWorld()
         world.watcher.start()
@@ -3249,8 +2981,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.count == before)
     }
 
-    /// A stopped watcher speaks to nobody at all, forwarding included: teardown places every managed
-    /// window into the quit cascade, and nothing the mouse does may reach the core after that.
     @Test func aStoppedWatcherForwardsNothing() {
         let world = LiveWorld()
         world.watcher.start()
@@ -3262,12 +2992,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(seen == 0)
     }
 }
-
-//
-// The two departures LaunchServices reports and nothing else does (`WorldObservation.appDeparting`,
-// `.appHidden`/`.appUnhidden`). What is asserted here is the *shape* of each answer, since the facts
-// themselves belong to a live desktop and none of them is AX's to give: a departure retires its
-// windows, a hide only borrows them.
 
 @Suite @MainActor struct WorldWatcherDepartureTests {
 
@@ -3288,14 +3012,10 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.registry.ids == [term])
         #expect(world.source.unwatchedWindows.sorted() == [one, two].sorted())
 
-        // No succession scan, which is the one thing that separates this from a destroy notification:
-        // what a scan settles is whether something took the window's place, and an app on its way out
-        // has nothing to offer.
+        // No succession scan: an app on its way out has nothing to take a window's place.
         #expect(world.windows.scanCounts[200] ?? 0 == scans)
 
-        // The *app* survives it. `.prohibited` is the strongest early evidence of a quit and still not
-        // a death certificate, so the observer, the lane and the scan target all stay — and an app that
-        // turns out to be alive is re-adopted rather than silently unmanaged.
+        // The app survives it: `.prohibited` is early evidence of a quit, not a death certificate.
         #expect(world.source.unwatchedApps.isEmpty)
         world.watcher.handle(.windowAppeared(200))
         #expect(world.windows.scanCounts[200] ?? 0 == scans + 1)
@@ -3313,16 +3033,15 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.count == before + 2)
     }
 
-    /// ⌘H is not a close. The windows come back where they were, so they leave on the *minimize* pair
-    /// — a destroy would return them as fresh columns having forgotten their width and their place.
+    /// ⌘H isn't a close: a destroy would return the windows as fresh columns that had forgotten their
+    /// width and place.
     @Test func aHiddenAppBorrowsItsWindowsAndReturnsExactlyWhatItTook() {
         let world = LiveWorld()
         world.watcher.start()
         let one = try! #require(world.id(titled: "one"))
         let two = try! #require(world.id(titled: "two"))
 
-        // `two` is in the Dock before the hide. Unhiding the app does not bring a minimized window
-        // back, so claiming it here would promise a restore that never arrives.
+        // `two` is in the Dock, and unhiding an app doesn't bring a minimized window back.
         world.watcher.handle(.windowMinimized(two))
         let before = world.recorder.events.count
 
@@ -3332,7 +3051,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(Array(world.recorder.events.dropFirst(before)) == [
             .windowHidden(one), .windowUnhidden(one),
         ])
-        // Managed throughout: the id never went anywhere, which is what lets the column come back.
         #expect(world.registry.record(one) != nil)
     }
 
@@ -3348,8 +3066,6 @@ private func scanned(pid: pid_t, seed: pid_t, bundle: String, title: String,
         #expect(world.recorder.events.count == before)
     }
 
-    /// A hidden app that then quits: the windows are already off the strip, and the destroy that
-    /// retires them must not leave the hide holding ids nothing can return.
     @Test func aHiddenAppThatQuitsLeavesNothingBehindToRestore() {
         let world = LiveWorld()
         world.watcher.start()

@@ -1,16 +1,12 @@
 import AppKit
 import QuartzCore
 
-// The one button emira ever asks anyone to press. Onboarding ends on a restart the *user* has to perform,
-// so this control has a job no other part of the app has: to be obviously the next thing to do. A window
-// that says "quit, then open it again" over a plain grey button reads as an error rather than an
-// instruction.
+// Onboarding ends on a restart the user performs, so this has to read as the next thing to do: under
+// "quit, then open it again", a plain grey button reads as an error.
 //
-// The drawing is deliberately not `NSButton`'s: a layer-backed button draws its cell into the layer's own
-// contents, which any sublayer of ours would cover, so the title is a subview label and everything beneath
-// it is layers. Clicks, target/action, the key equivalent and first responder stay `NSButton`'s.
+// A layer-backed `NSButton` draws its cell into the layer's own contents, which any sublayer would cover,
+// so the title is a subview label and everything beneath it is layers.
 
-/// A green, glowing, gently pulsing button.
 @MainActor
 final class PulseButton: NSButton {
 
@@ -89,17 +85,15 @@ final class PulseButton: NSButton {
                                    cornerHeight: Self.cornerRadius, transform: nil)
     }
 
-    /// A press has to feel like one, and nothing else here draws a highlight. `super.mouseDown` returns
-    /// when the mouse comes up, which is exactly the span to dim for.
+    /// `super.mouseDown` returns when the mouse comes up, which is exactly the span to dim for.
     override func mouseDown(with event: NSEvent) {
         layer?.opacity = 0.82
         super.mouseDown(with: event)
         layer?.opacity = 1
     }
 
-    /// Started on reaching a window, not at init: a layer with no window has nothing to commit its
-    /// transaction to. They run inside the onboarding window's modal session because Core Animation is
-    /// driven by the render server rather than by this process's run loop.
+    /// Started on reaching a window: a layer with none has nothing to commit its transaction to. They run
+    /// through the modal session because the render server drives them, not this run loop.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil else { return }

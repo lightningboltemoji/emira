@@ -1,75 +1,41 @@
 import Foundation
 
-// The config file's format — text in, keyed values out, and one value at a time spelled back. TOML
-// 1.0.0, read by a scanner over Unicode *scalars*, which is the unit the spec's own ABNF is written
-// in. Every value carries both the line it was read on and the stretch of text it was read from —
-// which is what lets `ConfigDocument` change one value and disturb no other byte.
-//
-// **Scalars, not lines, and not `Character`s.** `ws` is space and tab; `newline` is LF or CRLF. Swift's
-// `isWhitespace` also admits NBSP and `isNewline` also admits U+0085, U+2028 and U+2029 — scalars
-// `basic-unescaped` explicitly permits *inside* a string, so a reader that splits on them reports an
-// unterminated string in a file that is correct. And `"\r\n"` is one `Character` but two scalars, so
-// only the scalar view can tell a bare CR from a line ending.
-//
-// **A tree, because a name means one of three things.** A table holds values, subtables and arrays of
-// tables, and each table remembers how it came to exist — declared, implied by a deeper header, made by
-// a dotted key, or written inline. That is what the redefinition rules are stated in terms of, what
-// files `[a.b]` after `[[a]]` against the array's last element, and what keeps an element's index out of
-// the same namespace as an all-digit key. The schema still addresses the document by dotted path: that
-// is an interface, and this is the storage.
-//
-// A date-time is kept as the text it was written as, validated to the calendar and no further. Nothing
-// emira has is one, so the components are never asked for.
-//
-// Regexes are written in `'literal strings'`: a `"…"` string has to double every backslash it
-// contains — `"^com\\.apple\\."` — and `"\d"` is a reserved escape rather than a character class.
-
-/// Where a value was written. The indices belong to the text that was parsed and mean nothing against
-/// any other string; `ConfigDocument` is what holds the two together.
+/// Indices into the text that was parsed, meaningless against any other string.
 struct TOMLSpan: Equatable {
-    /// The value's own text — its trailing comment and the whitespace around it excluded. What an
-    /// edit splices over.
+    /// Its trailing comment and the whitespace around it excluded.
     let value: Range<String.Index>
-    /// The key's own name as it was written: the **last segment** of the key expression, quoting and
-    /// all. What a rename splices over — the segments before it name the table the line sits in, and
-    /// changing those would be moving the line rather than renaming it.
+    /// The last segment of the key expression, quoting and all: the earlier segments name the table,
+    /// and changing those would move the line rather than rename it.
     let key: Range<String.Index>
-    /// The whole `key = value` carrying it — its trailing comment included, its terminator not. What
-    /// an unset takes out. Not a line: a multi-line string or array is one statement over several.
+    /// Its trailing comment included, its terminator not. A multi-line string or array is one statement
+    /// over several lines.
     let statement: Range<String.Index>
 }
 
-/// One value read out of the config text — or built to be written into it — plus where it came from.
 public struct TOMLValue: Equatable {
-    /// TOML's value kinds. Integer and float are two types rather than one `Double`, because the spec
-    /// says so and because a `Double` cannot hold every `Int64`.
+    /// Integer and float apart, as the spec has them: a `Double` can't hold every `Int64`.
     enum Payload: Equatable {
         case bool(Bool)
         case integer(Int64)
         case float(Double)
         case string(String)
-        /// A date or a time, kept as the text it was written as. Nothing emira has is one, so the
-        /// components are never asked for — only that the file said something a date-time may be.
         case dateTime(String)
         case array([TOMLValue])
-        /// An inline table `{ … }` standing where a value goes — inside an array, or inside another
-        /// inline table. A `TOMLTable` rather than a bare dictionary so that one reading of the
-        /// redefinition rules covers both: `{ a = { }, a.b = 1 }` is the same mistake as `[a]` twice.
+        /// A `TOMLTable`, so one reading of the redefinition rules covers `{ a = { }, a.b = 1 }` and
+        /// `[a]` twice alike.
         indirect case table(TOMLTable)
     }
 
-    /// Which of the two string notations spells this value. Inert on anything that isn't a string.
+    /// Inert on anything but a string.
     enum Quoting: Equatable {
-        /// `"…"`, with `\"` `\\` `\n` `\t` `\r` escaped.
         case basic
-        /// `'…'`, no escapes at all — how a regex is written, and why (see `ConfigSyntax.swift`).
         case literal
     }
 
     let payload: Payload
     let quoting: Quoting
     let line: Int
-    /// Absent on a value built to be written: it has not been written down anywhere yet.
+    /// `nil` on a value built to be written.
     let span: TOMLSpan?
 
     init(payload: Payload, quoting: Quoting = .basic, line: Int, span: TOMLSpan? = nil) {
@@ -79,7 +45,6 @@ public struct TOMLValue: Equatable {
         self.span = span
     }
 
-    /// How this value's kind is named in a diagnostic ("expected a number, found a string").
     var kindName: String {
         switch payload {
         case .bool:     return "a boolean"
@@ -92,8 +57,6 @@ public struct TOMLValue: Equatable {
         }
     }
 
-    /// Either numeric kind as the `Double` every setting is read as. `nil` on anything that is not a
-    /// number — the one place the schema does not care which of the two the file wrote.
     var asDouble: Double? {
         switch payload {
         case .integer(let value): return Double(value)
@@ -103,28 +66,22 @@ public struct TOMLValue: Equatable {
     }
 }
 
-/// A parsed document: a table of values, subtables and arrays of tables, addressed from outside by the
-/// dotted paths the schema is written in.
 struct TOMLTable: Equatable {
 
-    /// What brought a table into being. The redefinition rules are written in terms of it: a table the
-    /// file *declared* may not be declared twice, while one that only exists because a deeper header
-    /// needed it may still be declared later.
+    /// The redefinition rules turn on it: a declared table can't be declared again, but one that exists
+    /// only because a deeper header needed it can.
     enum Origin: Equatable {
         /// The document, or one `[[array]]` element read as a table of its own.
         case root
-        /// `[a]` — written down.
         case header
-        /// Brought into being by `[a.b]`, which says nothing about `a` except that it exists.
+        /// Made by `[a.b]`, which says only that `a` exists.
         case implicit
-        /// Brought into being by `a.b = 1`, which closes `a` to any later header.
+        /// Made by `a.b = 1`, which closes `a` to any later header.
         case dotted
-        /// Written whole as `a = { … }`. Closed to everything: an inline table states its contents in
-        /// one breath, and nothing later may add to it.
+        /// Closed to everything: nothing later may add to it.
         case inline
     }
 
-    /// One name in a table.
     enum Entry: Equatable {
         case value(TOMLValue)
         case table(TOMLTable)
@@ -133,8 +90,8 @@ struct TOMLTable: Equatable {
 
     private(set) var origin: Origin = .root
     private(set) var line = 0
-    /// The stretch of file this table governs: its header and every key line under it, which is where a
-    /// key the file doesn't have yet is inserted. Only a table the file declared has one.
+    /// Its header and every key line under it, where a new key is inserted. Only a table the file
+    /// declared has one.
     private(set) var extent: Range<String.Index>?
     /// Whether the schema has said it knows this header. Marked rather than removed, because a table the
     /// schema knows may still hold a key it doesn't.
@@ -164,11 +121,9 @@ struct TOMLTable: Equatable {
 
     // Walking
     //
-    // Every reader and every writer below goes through one of these two, so there is one answer to what
-    // a dotted path means — including that a path through an array of tables means its *last* element,
-    // which is the rule `[a.b]` after `[[a]]` turns on.
+    // Every reader and writer goes through these two, so a path through an array of tables always
+    // means its last element, the rule `[a.b]` after `[[a]]` turns on.
 
-    /// The table at `path`, or `nil` if the path doesn't lead to one.
     private func table(at path: ArraySlice<String>) -> TOMLTable? {
         guard let name = path.first else { return self }
         switch entries[name] {
@@ -178,8 +133,7 @@ struct TOMLTable: Equatable {
         }
     }
 
-    /// Run `body` against the table at `path`, writing back whatever it changed. `nil` when the path
-    /// doesn't lead to a table, in which case `body` never runs.
+    /// `nil`, without running `body`, when the path doesn't lead to a table.
     @discardableResult
     private mutating func withTable<T>(at path: ArraySlice<String>,
                                        _ body: (inout TOMLTable) throws -> T) rethrows -> T? {
@@ -202,12 +156,7 @@ struct TOMLTable: Equatable {
     }
 
     // Reading
-    //
-    // Taking the keys it knows and then asking what is left means "unknown key" needs no second list
-    // of valid names to drift out of step with the reader.
 
-    /// The value at a dotted path, or `nil` if the file didn't set it. Non-destructive: `ConfigDocument`
-    /// reads spans off a table the schema has already eaten.
     func value(at path: String) -> TOMLValue? {
         var names = Self.segments(path)
         guard let last = names.popLast(), let parent = table(at: names[...]),
@@ -215,7 +164,6 @@ struct TOMLTable: Equatable {
         return value
     }
 
-    /// Remove and return the value at a dotted path, or `nil` if the file didn't set it.
     mutating func take(_ path: String) -> TOMLValue? {
         var names = Self.segments(path)
         guard let last = names.popLast() else { return nil }
@@ -226,18 +174,13 @@ struct TOMLTable: Equatable {
         } ?? nil
     }
 
-    /// Mark a `[table]` header as understood, so it isn't reported as unknown. Taking a key does *not*
-    /// imply this: a header may legitimately be declared with nothing under it.
+    /// Taking a key doesn't accept its table: a header may be declared with nothing under it.
     mutating func acceptTable(_ path: String) {
         withTable(at: Self.segments(path)[...]) { $0.accepted = true }
     }
 
-    /// Remove and return every key under a table, keyed by the part *after* the prefix, earliest line
-    /// first. For `[keys]`, the one open table, whose key names the user invents and so cannot be
-    /// `take`n one by one.
-    ///
-    /// A subtable's keys come back dotted, and the subtable itself stays — a `[keys.sub]` header is not
-    /// a binding, and it is still a header the schema never asked for.
+    /// Earliest line first. A subtable's keys come back dotted and the subtable stays, since a
+    /// `[keys.sub]` header is still one the schema never asked for.
     mutating func takeAll(under prefix: String) -> [(key: String, value: TOMLValue)] {
         let taken = withTable(at: Self.segments(prefix)[...]) { $0.drainValues(under: "") } ?? []
         return taken.sorted { ($0.value.line, $0.key) < ($1.value.line, $1.key) }
@@ -261,10 +204,6 @@ struct TOMLTable: Equatable {
         return taken
     }
 
-    /// Remove and return the elements of an array of tables (`[[window-rules]]`), in file order — each
-    /// as a table of its own keys, so the schema reads one element with the very same typed readers it
-    /// uses at the top level, and an element's unread keys are that element's leftovers. `nil` when the
-    /// document declares none.
     mutating func takeArray(of prefix: String) -> [(line: Int, table: TOMLTable)]? {
         var names = Self.segments(prefix)
         guard let last = names.popLast() else { return nil }
@@ -275,8 +214,7 @@ struct TOMLTable: Equatable {
         } ?? nil
     }
 
-    /// Everything the schema never took, earliest line first — keys, and headers it never accepted.
-    /// Sorted by line so the diagnostic points at the *first* mistake.
+    /// Keys and headers the schema never took, earliest first, so a diagnostic names the first mistake.
     var leftovers: [(key: String, line: Int)] {
         var found: [(key: String, line: Int)] = []
         collectLeftovers(under: "", into: &found)
@@ -304,22 +242,16 @@ struct TOMLTable: Equatable {
     }
 
     // Where things were written
-    //
-    // What an edit needs and the schema never asks for. Read off the pristine table — `take` is
-    // destructive, so a document keeps its own uneaten copy.
 
-    /// Where the value at a dotted path was written, or `nil` if the file doesn't set it.
     func span(of path: String) -> TOMLSpan? {
         value(at: path)?.span
     }
 
-    /// Which line a dotted path was written on — what a diagnostic about it points at.
     func line(of path: String) -> Int? {
         value(at: path)?.line
     }
 
-    /// The keys written directly under `path`, as they were spelled, earliest line first. A deeper key
-    /// is not one of them: `keys.alt-h` is a name under `keys`, and `layout.spring.stiffness` is not.
+    /// As spelled, earliest line first, and only those directly under `path`.
     func names(under path: String) -> [String] {
         guard let table = table(at: Self.segments(path)[...]) else { return [] }
         let found: [(name: String, line: Int)] = table.entries.compactMap { name, entry in
@@ -329,13 +261,10 @@ struct TOMLTable: Equatable {
         return found.sorted { ($0.line, $0.name) < ($1.line, $1.name) }.map(\.name)
     }
 
-    /// The stretch of file a new key under `path` goes at the end of, or `nil` when the file declares
-    /// no such table and so has no run to join.
     func extent(of path: [String]) -> Range<String.Index>? {
         table(at: path[...])?.extent
     }
 
-    /// Where the first `[table]` header of the file begins — the ceiling a top-level key sits under.
     var firstHeaderStart: String.Index? {
         var earliest: String.Index?
         collectExtents { start in
@@ -356,12 +285,7 @@ struct TOMLTable: Equatable {
     }
 
     // Building
-    //
-    // The three ways a document names something, and the rules about naming it twice. TOML's own words:
-    // "defining a key multiple times is invalid" — and a table declared, a table implied, and a table a
-    // dotted key made are three different things to have already defined.
 
-    /// Open `[path]`, which subsequent keys are written under.
     mutating func openTable(_ path: [String], line: Int, extent: Range<String.Index>) throws {
         var names = path
         let last = names.removeLast()
@@ -386,7 +310,6 @@ struct TOMLTable: Equatable {
         guard opened != nil else { throw ConfigSyntaxError.duplicateKey(line: line, key: key) }
     }
 
-    /// Open one more element of `[[path]]`.
     mutating func openElement(_ path: [String], line: Int, extent: Range<String.Index>) throws {
         var names = path
         let last = names.removeLast()
@@ -408,9 +331,8 @@ struct TOMLTable: Equatable {
         guard opened != nil else { throw ConfigSyntaxError.duplicateKey(line: line, key: key) }
     }
 
-    /// Write `names = value` inside the table `current` names. The two halves are separate because only
-    /// `names` is a *dotted key*: `current` is the header already open, and walking into it is not the
-    /// thing TOML forbids a dotted key from doing. `key` is the whole name a diagnostic should say.
+    /// Only `names` is a dotted key: `current` is the header already open, and walking into it isn't
+    /// what TOML forbids a dotted key to do.
     mutating func set(_ names: [String], under current: [String], to value: TOMLValue,
                       line: Int, reporting key: String) throws {
         var path = names
@@ -438,8 +360,7 @@ struct TOMLTable: Equatable {
         guard written != nil else { throw ConfigSyntaxError.duplicateKey(line: line, key: key) }
     }
 
-    /// Bring every table on `path` into being, refusing one that is already something else. `origin` is
-    /// what a table created here is: a header implies its parents, a dotted key defines them.
+    /// A header implies the tables on its path, and a dotted key defines them.
     private mutating func makePath(_ path: ArraySlice<String>, line: Int, origin: Origin,
                                    reporting key: String) throws {
         guard let name = path.first else { return }
@@ -465,8 +386,6 @@ struct TOMLTable: Equatable {
         }
     }
 
-    /// Grow the run of key lines a new key would be appended to. A key written before the first header
-    /// belongs to no header and extends nothing.
     mutating func extend(_ path: [String], over statement: Range<String.Index>) {
         withTable(at: path[...]) { table in
             guard let extent = table.extent else { return }
@@ -476,12 +395,9 @@ struct TOMLTable: Equatable {
 }
 extension TOMLTable {
 
-    /// Read a whole config file. Throws on the first thing it cannot read, naming the line.
     static func parse(_ text: String) throws -> TOMLTable {
         var table = TOMLTable()
         var scanner = TOMLScanner(text)
-        // The path keys are written under. A header sets it; through an array of tables it names the
-        // last element, which is what the walk resolves rather than anything counted here.
         var current: [String] = []
 
         while true {
@@ -526,15 +442,8 @@ extension TOMLTable {
     }
 }
 
-//
-// The inverse of `value(_:)`, and all of the grammar the writer needs: `ConfigDocument` decides *where*
-// a line goes, this decides how it reads. Only the value being written is ever spelled — a line the
-// edit doesn't touch keeps whatever the author typed, down to the spaces around its `=`.
-
 extension TOMLTable {
-    /// A key segment as the file carries it: bare where the charset allows, quoted where it doesn't.
-    /// A quoted key is spelled exactly like a basic string, which is the grammar's own rule. The same
-    /// predicate the reader uses, so emira cannot write a key it would refuse to read back.
+    /// The reader's own predicate, so emira can't write a key it would refuse to read back.
     static func spell(key segment: String) -> String {
         segment.isEmpty || !segment.unicodeScalars.allSatisfy(TOMLScanner.isBareKey)
             ? TOMLValue.spell(segment, quoting: .basic)
@@ -543,8 +452,7 @@ extension TOMLTable {
 }
 
 extension TOMLValue {
-    /// This value as a line would carry it — also how it is shown outside the file, since the file's
-    /// spelling is the one a user can type back.
+    /// Also how a value is shown outside the file: it's the spelling a user can type back.
     public var spelled: String {
         switch payload {
         case .bool(let flag):      return flag ? "true" : "false"
@@ -555,23 +463,19 @@ extension TOMLValue {
         case .string(let text):    return Self.spell(text, quoting: quoting)
         case .dateTime(let text):  return text
         case .array(let elements): return "[" + elements.map(\.spelled).joined(separator: ", ") + "]"
-        // By name, so the same table spells the same way twice — a table has no order to keep.
         case .table(let contents): return contents.spelled
         }
     }
 
-    /// `8` rather than `8.0` — also how a diagnostic spells an integral bound. Beyond the range where
-    /// a `Double` still counts by ones there is no integral spelling to reach for.
+    /// `8`, not `8.0`, as far as a `Double` still counts by ones.
     static func spell(_ number: Double) -> String {
         guard number == number.rounded(), abs(number) < 1e15 else { return String(number) }
         return String(Int64(number))
     }
 
-    /// A string in the notation it asked for, falling back to `"…"` where a literal cannot carry the
-    /// text: `'…'` has no escape for its own quote, nor for a newline.
+    /// Falls back to `"…"` where a literal can't carry the text: `'…'` has no escape for its own quote,
+    /// nor for a newline or any other control character.
     static func spell(_ text: String, quoting: Quoting) -> String {
-        // A literal string has no escape for any of these, so text carrying one is spelled `"…"`
-        // whatever it asked for.
         let unspellable = text.unicodeScalars.contains { $0 == "'" || isControl($0) }
         if quoting == .literal, !unspellable { return "'" + text + "'" }
 
@@ -597,8 +501,7 @@ extension TOMLValue {
         return "\"" + escaped + "\""
     }
 
-    /// What a string may not carry raw. The reader's rule, restated on the writing side because the two
-    /// halves have to agree about it: tab is content, every other C0 control and delete is not.
+    /// Must agree with the reader's: tab is content, and every other C0 control and delete is not.
     private static func isControl(_ s: Unicode.Scalar) -> Bool {
         s != "\t" && (s.value <= 0x1F || s.value == 0x7F)
     }
@@ -606,22 +509,17 @@ extension TOMLValue {
 
 // Values to be written
 //
-// A value handed to `ConfigDocument.set` has no line and no span: it hasn't been written down yet.
-// These are the only way to make one from outside the package, which keeps `Payload` — the grammar's
-// own value model, and no business of a settings window — out of the API.
+// The only way to make one from outside the package, which keeps `Payload` out of the API.
 
 extension TOMLValue {
-    /// Line 0 is the nowhere a value that has never been written comes from. Nothing reads it: a
-    /// diagnostic can only ever name a value that was parsed.
+    /// Line 0, which nothing reads: a diagnostic only names a value that was parsed.
     private init(writing payload: Payload, quoting: Quoting = .basic) {
         self.init(payload: payload, quoting: quoting, line: 0)
     }
 
-    /// `true` or `false`.
     public static func bool(_ flag: Bool) -> TOMLValue { TOMLValue(writing: .bool(flag)) }
 
-    /// A number. An integral one is written as a TOML *integer* — `column-gap = 8`, not `8.0` — which
-    /// is both the shorter spelling and the truer type for a count. The schema reads either.
+    /// An integral one as a TOML integer: `8`, not `8.0`.
     public static func number(_ number: Double) -> TOMLValue {
         guard number == number.rounded(), let integer = Int64(exactly: number) else {
             return TOMLValue(writing: .float(number))
@@ -629,29 +527,22 @@ extension TOMLValue {
         return TOMLValue(writing: .integer(integer))
     }
 
-    /// A `"…"` string.
     public static func string(_ text: String) -> TOMLValue { TOMLValue(writing: .string(text)) }
 
-    /// A `'…'` string — no escapes, which is how a regex is written and read. Text carrying a `'` is
-    /// written as a `"…"` string instead, since a literal string cannot hold one at all.
+    /// Text carrying a `'` is written `"…"` instead, since a literal string can't hold one.
     public static func literalString(_ text: String) -> TOMLValue {
         TOMLValue(writing: .string(text), quoting: .literal)
     }
 
-    /// A single-line array.
     public static func array(_ elements: [TOMLValue]) -> TOMLValue {
         TOMLValue(writing: .array(elements))
     }
 }
 
+// The grammar: one method per production. The scanner counts its own lines, since a `"""` string or a
+// multi-line array carries line breaks that belong to the value.
 
-//
-// The grammar itself: a cursor over the text's Unicode scalars, and one method per production. It
-// counts its own lines, because nothing else can — a `"""` string and a multi-line array both carry
-// line breaks that belong to the value rather than ending the statement.
-
-/// A cursor over the config text. Its `index` is a `String.Index`, so every range it hands back is one
-/// `ConfigDocument` can splice against the original string.
+/// Indices are `String.Index`, so every range it hands back splices against the original string.
 private struct TOMLScanner {
     private let scalars: String.UnicodeScalarView
     private(set) var index: String.Index
@@ -668,7 +559,6 @@ private struct TOMLScanner {
     var isAtEnd: Bool { index >= scalars.endIndex }
     var peek: Unicode.Scalar? { isAtEnd ? nil : scalars[index] }
 
-    /// The scalar `offset` positions ahead, for the two-scalar lookaheads (`[[`, `"""`, `\` + newline).
     func peek(_ offset: Int) -> Unicode.Scalar? {
         guard let ahead = scalars.index(index, offsetBy: offset, limitedBy: scalars.endIndex),
               ahead < scalars.endIndex else { return nil }
@@ -680,7 +570,6 @@ private struct TOMLScanner {
         index = scalars.index(after: index)
     }
 
-    /// Consume `scalar` if it is next.
     @discardableResult
     mutating func take(_ scalar: Unicode.Scalar) -> Bool {
         guard peek == scalar else { return false }
@@ -688,7 +577,7 @@ private struct TOMLScanner {
         return true
     }
 
-    /// Consume a run of the same scalar — `"""`, `'''`, `[[`, `]]`. All or nothing.
+    /// All or nothing.
     @discardableResult
     mutating func take(_ scalar: Unicode.Scalar, count: Int) -> Bool {
         for offset in 0..<count where peek(offset) != scalar { return false }
@@ -701,15 +590,14 @@ private struct TOMLScanner {
     // `ws = %x20 / %x09` and `newline = %x0A / %x0D.0A`, to the letter. Everything else the standard
     // library would call whitespace is ordinary content.
 
-    /// Space and tab only.
     mutating func skipSpaces() {
         while peek == " " || peek == "\t" { advance() }
     }
 
     var atNewline: Bool { peek == "\n" || (peek == "\r" && peek(1) == "\n") }
 
-    /// Consume one LF or CRLF, counting the line. A bare CR is not a line ending and is left alone —
-    /// it is a control character, and whatever it sits in will refuse it by name.
+    /// A bare CR isn't a line ending: it's left for whatever it sits in to refuse as a control
+    /// character.
     mutating func takeNewline() -> Bool {
         guard atNewline else { return false }
         if peek == "\r" { advance() }
@@ -718,7 +606,6 @@ private struct TOMLScanner {
         return true
     }
 
-    /// Consume a `#` comment up to (not including) the line ending.
     mutating func skipComment() throws {
         guard take("#") else { return }
         while let scalar = peek, !atNewline {
@@ -730,7 +617,6 @@ private struct TOMLScanner {
         }
     }
 
-    /// Everything between one statement and the next: spaces, comments and line endings.
     mutating func skipBlanks() throws {
         while true {
             skipSpaces()
@@ -739,8 +625,6 @@ private struct TOMLScanner {
         }
     }
 
-    /// The tail of a statement — trailing spaces, an optional comment, then a line ending or the end of
-    /// the file. Returns the statement's extent, which stops at the comment and never at the newline.
     mutating func endOfStatement(from start: String.Index, line: Int,
                                  after what: String) throws -> Range<String.Index> {
         skipSpaces()
@@ -758,8 +642,6 @@ private struct TOMLScanner {
 
     // Keys
 
-    /// `[layout]` / `[animation.scroll]` / `[[window-rules]]` → the path it sets subsequent keys under,
-    /// and whether it opens one *element* of an array of tables rather than the table itself.
     mutating func header() throws -> (path: [String], isElement: Bool) {
         let line = self.line
         advance()                                   // the opening '['
@@ -774,9 +656,6 @@ private struct TOMLScanner {
         return (path, isElement)
     }
 
-    /// A dot-separated key expression — headers and key names are spelled the same way. Each segment is
-    /// bare (`column-gap`), `"quoted"`, or `'literal'`. `last` is where the final segment was written,
-    /// quoting included: the one part of the expression a rename replaces.
     mutating func keyPath() throws -> (segments: [String], last: Range<String.Index>) {
         var segments: [String] = []
         var last = index..<index
@@ -817,7 +696,6 @@ private struct TOMLScanner {
 
     // Values
 
-    /// The right-hand side of a `key = value`, or one element of an array.
     mutating func value() throws -> (TOMLValue.Payload, TOMLValue.Quoting) {
         switch peek {
         case "\"":
@@ -837,8 +715,6 @@ private struct TOMLScanner {
         }
     }
 
-    /// `true`, `false`, or a number — everything with no punctuation to recognise it by, read as the run
-    /// of scalars up to whatever ends a value and judged afterwards.
     private mutating func bareValue() throws -> TOMLValue.Payload {
         let line = self.line
         var word = ""
@@ -862,13 +738,10 @@ private struct TOMLScanner {
         return try TOMLScanner.number(word, line: line)
     }
 
-    /// `{ a = 1, b = 2 }`. The mirror image of an array: an inline table must open and close on one
-    /// line, and a trailing comma is a mistake rather than a tolerated habit.
+    /// Unlike an array, it opens and closes on one line, and a trailing comma is a mistake.
     private mutating func inlineTable() throws -> TOMLValue.Payload {
         let opened = line
         advance()                                   // the opening '{'
-        // Built as a table, so `{ a = { }, a.b = 1 }` is refused by the same rule that refuses `[a]`
-        // twice, rather than by a second reading of it written for this production.
         var contents = TOMLTable(origin: .inline, line: opened)
         skipSpaces()
         if take("}") { return .table(contents) }
@@ -903,8 +776,6 @@ private struct TOMLScanner {
         }
     }
 
-    /// An array. Line endings and comments are legal anywhere inside one, so this is the production
-    /// that a line-at-a-time reader cannot express at all.
     private mutating func array() throws -> TOMLValue.Payload {
         let opened = line
         advance()                                   // the opening '['
@@ -932,8 +803,6 @@ private struct TOMLScanner {
 
     // Strings
 
-    /// `"…"`. Escapes are TOML's eight plus the two Unicode forms; everything else is reserved, and a
-    /// reserved escape is a syntax error rather than the character it precedes.
     private mutating func basicString() throws -> String {
         let opened = line
         advance()                                   // the opening quote
@@ -956,8 +825,6 @@ private struct TOMLScanner {
         throw ConfigSyntaxError.syntax(line: opened, message: "unterminated string")
     }
 
-    /// `'…'` — **no escapes at all**, which is the entire point of the notation and what lets a regex be
-    /// written the way it is written everywhere else. It therefore cannot contain a `'`.
     private mutating func literalString() throws -> String {
         let opened = line
         advance()                                   // the opening quote
@@ -975,8 +842,6 @@ private struct TOMLScanner {
         throw ConfigSyntaxError.syntax(line: opened, message: "unterminated string")
     }
 
-    /// `"""…"""`. A line ending straight after the opening delimiter is dropped; a `\` that ends a line
-    /// eats that line ending and the indentation after it.
     private mutating func multilineBasicString() throws -> String {
         let opened = line
         take("\"", count: 3)
@@ -1007,7 +872,6 @@ private struct TOMLScanner {
         throw ConfigSyntaxError.syntax(line: opened, message: "unterminated string")
     }
 
-    /// `'''…'''`, with the same leading-newline rule and no escapes.
     private mutating func multilineLiteralString() throws -> String {
         let opened = line
         take("'", count: 3)
@@ -1032,9 +896,8 @@ private struct TOMLScanner {
         throw ConfigSyntaxError.syntax(line: opened, message: "unterminated string")
     }
 
-    /// A run of the delimiter's own quote inside a multi-line string. Fewer than three is content;
-    /// three closes, and the up-to-two before those belong to the body — `""""` is one quote and a
-    /// delimiter, which is why the run is measured rather than matched.
+    /// Up to two quotes before a closing three belong to the body (`""""` is a quote and a delimiter),
+    /// so the run is measured rather than matched.
     private mutating func quoteRun(_ quote: Unicode.Scalar) -> (closed: Bool, text: String) {
         var run = 0
         while peek(run) == quote { run += 1 }
@@ -1079,8 +942,7 @@ private struct TOMLScanner {
         }
     }
 
-    /// `\uXXXX` / `\UXXXXXXXX`. The value must be a Unicode scalar — a surrogate half is a number in
-    /// range that no character corresponds to, and `Unicode.Scalar(_:)` is what knows the difference.
+    /// A surrogate half is in range but no scalar, which `Unicode.Scalar(_:)` refuses.
     private mutating func unicodeEscape(digits: Int) throws -> Unicode.Scalar {
         var hex = ""
         for _ in 0..<digits {
@@ -1113,19 +975,15 @@ private struct TOMLScanner {
         ("0"..."9").contains(s) || ("a"..."f").contains(s) || ("A"..."F").contains(s)
     }
 
-    /// What a string or a comment refuses raw: the C0 controls other than tab, and delete. A line ending
-    /// is among them — a multi-line string admits one as a line break, never as content.
+    /// A line ending is among them: a multi-line string admits one as a break, never as content.
     private static func isControl(_ s: Unicode.Scalar) -> Bool {
         s.value <= 0x08 || (0x0A...0x1F).contains(s.value) || s.value == 0x7F
     }
 
-    /// What ends a bare value: array and inline-table punctuation, a comment, or whitespace.
     private static func endsValue(_ s: Unicode.Scalar) -> Bool {
         s == " " || s == "\t" || s == "," || s == "]" || s == "}" || s == "#" || s == "\r"
     }
 
-    /// What may stand where a key has just ended: the rest of a dotted path, the `=` or `]` it leads to,
-    /// or the whitespace and comment before either.
     private static func followsKey(_ s: Unicode.Scalar) -> Bool {
         s == " " || s == "\t" || s == "." || s == "=" || s == "]" || s == "#"
     }
@@ -1139,8 +997,6 @@ private struct TOMLScanner {
     // Validated before `Double(_:)` sees the text: the standard library reads `0x1p3`, `007`, `.5` and
     // `5.`, and TOML admits none of them.
 
-    /// A decimal integer or float. Hexadecimal, octal and binary are refused by name rather than read
-    /// into a `Double` that cannot hold every one of them.
     static func number(_ text: String, line: Int) throws -> TOMLValue.Payload {
         func refuse() -> ConfigSyntaxError {
             .syntax(line: line, message: "cannot read '\(text)' as a value")
@@ -1206,14 +1062,9 @@ private struct TOMLScanner {
     }
 
     // Dates and times
-    //
-    // Validated to the shape and the calendar, then kept as the text they were written as. Nothing emira
-    // has is a date, so no reader ever asks for the components — only that a file saying one is a file
-    // emira opens, and that a file saying `1979-02-30` is not.
 
-    /// Whether `text` opens with the *shape* `YYYY-MM-DD` — digits and hyphens in the right places, the
-    /// calendar not yet consulted. Shape is what decides that a value is a date at all, and so what
-    /// makes `1979-02-30` a bad date rather than an unreadable number.
+    /// Shape only, not the calendar: shape is what makes `1979-02-30` a bad date rather than an
+    /// unreadable number.
     static func isDate(_ text: String) -> Bool {
         let scalars = Array(text.unicodeScalars.prefix(10))
         guard scalars.count == 10 else { return false }
@@ -1222,8 +1073,7 @@ private struct TOMLScanner {
         }
     }
 
-    /// One of TOML's four date-time types, or `nil` when the text is not shaped like any of them and so
-    /// belongs to the number reader instead.
+    /// `nil` when it isn't shaped like one, for the number reader to try.
     static func dateTime(_ text: String, line: Int) throws -> TOMLValue.Payload? {
         func refuse() -> ConfigSyntaxError {
             .syntax(line: line, message: "'\(text)' is not a valid date or time")
@@ -1252,8 +1102,6 @@ private struct TOMLScanner {
         return .dateTime(text)
     }
 
-    /// A `YYYY-MM-DD` of the right shape, checked against the calendar — February has 28 days, or 29 in
-    /// a leap year.
     private static func date(_ text: String) -> Bool {
         let parts = text.split(separator: "-")
         guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]),
@@ -1279,7 +1127,6 @@ private struct TOMLScanner {
         return (0...23).contains(hour) && (0...59).contains(minute) && (0...60).contains(second)
     }
 
-    /// `±HH:MM`.
     private static func zone(_ text: String) -> Bool {
         guard text.count == 6, text.first == "+" || text.first == "-" else { return false }
         let parts = text.dropFirst().split(separator: ":", omittingEmptySubsequences: false)
@@ -1289,8 +1136,7 @@ private struct TOMLScanner {
         return (0...23).contains(hour) && (0...59).contains(minute)
     }
 
-    /// A run of digits with `_` allowed between them — never leading, never trailing, never doubled.
-    /// Returns them with the underscores taken out, which is what `Int64` and `Double` can read.
+    /// `_` may separate digits, but never lead, trail or double.
     private static func digits(_ rest: inout Substring, radix: Int = 10) -> String? {
         var out = ""
         var afterDigit = false

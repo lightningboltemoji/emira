@@ -3,9 +3,8 @@ import Testing
 import EmiraCore
 @testable import EmiraProtocol
 
-// The published shape, as a consumer outside emira reads it. What a snapshot *says* about a desktop is
-// `EmiraShellTests/DesktopSubjectTests`; what is pinned here is the text itself, since that is the
-// contract — a bar reads keys, not Swift.
+// The text is the contract (a bar reads keys, not Swift), so it's pinned here. What a snapshot says
+// about a desktop is `EmiraShellTests/DesktopSubjectTests`.
 
 @Suite struct DesktopStatusTests {
 
@@ -46,8 +45,6 @@ import EmiraCore
         #expect(focus.contains(#""display":null"#))
     }
 
-    /// The top level and every nested object carry exactly the keys the schema names, spelled as a
-    /// consumer's config spells them.
     @Test func theKeysAreTheSchemas() throws {
         let top = try Self.object(try Self.desktop.json())
         #expect(Set(top.keys) == ["version", "moving", "focus", "displays", "workspaces"])
@@ -75,7 +72,6 @@ import EmiraCore
         #expect(Set(workspace.keys) == ["name", "display", "shown", "windows"])
     }
 
-    /// One line per snapshot: compact, with nothing in it that a line reader would split on.
     @Test func aSnapshotIsOneLine() throws {
         let json = try Self.desktop.json()
         #expect(!json.contains("\n"))

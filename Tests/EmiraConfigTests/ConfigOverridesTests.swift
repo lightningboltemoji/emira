@@ -2,10 +2,6 @@ import Testing
 import EmiraCore
 @testable import EmiraConfig
 
-// The in-memory layer over the config file. What it has to get right is small and all of it is here:
-// it reads values exactly as `config set` does, a toggle is keyed on the value as well as the key, and
-// it lands on top of the file the way the same line written into the file would.
-
 @Suite struct ConfigOverridesTests {
 
     private static let opacity = "focus.unfocused-opacity"
@@ -18,12 +14,10 @@ import EmiraCore
         let file = try Self.file("[focus]\nunfocused-opacity = 0.5\nunfocused-blur = 8")
         let live = overrides.applied(to: file)
         #expect(live.unfocusedOpacity == 1)
-        #expect(live.unfocusedBlur == 8)             // a key nobody overrode is the file's
+        #expect(live.unfocusedBlur == 8)
         #expect(overrides.lines == ["focus.unfocused-opacity = 1"])
     }
 
-    /// The binding this exists for: one press lays it, the next lifts it, and the file's value is never
-    /// written anywhere but the file.
     @Test func aToggleLiftsTheOverrideItLaid() throws {
         var overrides = ConfigOverrides()
         let toggle = OverrideIntent.toggle(key: Self.opacity, value: "1")
@@ -66,7 +60,6 @@ import EmiraCore
         #expect(overrides.isEmpty)
     }
 
-    /// The same words `config set` refuses with, and nothing laid on the way to the refusal.
     @Test func whatTheSchemaRefusesIsRefusedInItsWords() throws {
         var overrides = ConfigOverrides()
         let unknown = try #require(throws: ConfigSyntaxError.self) {
@@ -86,8 +79,8 @@ import EmiraCore
         }
     }
 
-    /// **An override lands where the same line in the file would.** Every kind the schema has, including
-    /// a spring coordinate — the one setter that reads the config it writes into.
+    /// Every kind the schema has, and a spring coordinate: the one setter that reads the config it
+    /// writes into.
     @Test func anOverrideIsTheFileWithThatLineWritten() throws {
         let base = """
         [layout]

@@ -1,7 +1,7 @@
 {
   "name": "emira-studio",
   "private": true,
-  "description": "Cuts the director's takes into videos (see .agents/DEMO.md)",
+  "description": "Cuts the director's takes into videos",
   "type": "module",
   "scripts": {
     "studio": "remotion studio",

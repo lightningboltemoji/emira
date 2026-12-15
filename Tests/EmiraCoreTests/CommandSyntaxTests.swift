@@ -2,15 +2,9 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-/// The surface syntax of the vocabulary — the spelling shared by the CLI and the config file's
-/// keybindings. Two properties carry the file: every command round-trips through its canonical words,
-/// and the verb table covers every case (the one thing the compiler can't check here). The rest is
-/// diagnostics: each way of getting it wrong is a distinct, printable error rather than a shrug.
 @Suite struct CommandSyntaxTests {
 
-    /// One of every case, including each supporting-enum shape. Kept in the same spirit as
-    /// `CommandTests.everyCommandRoundTrips` — a new `Command` case is meant to be added here too,
-    /// and `verbTableCoversEveryCommand` fails if the table and this list disagree.
+    /// One of every case and argument shape: a new `Command` case goes here too.
     static let all: [Command] = [
         .focus(.left), .focus(.right), .focus(.up), .focus(.down),
         .moveWindow(.left), .moveWindow(.down),
@@ -53,9 +47,7 @@ import Testing
         }
     }
 
-    /// The `verbs` table can't be exhaustiveness-checked by the compiler, so check it against the one
-    /// thing that *is* exhaustive: the `words` switch. A new case with no table entry (unparseable) or
-    /// a table entry no command produces (dead verb) both fail here.
+    /// The compiler checks the `words` switch for exhaustiveness, but not the `verbs` table.
     @Test func verbTableCoversEveryCommand() {
         let spelled = Set(Self.all.compactMap(\.words.first))
         let tabled = Set(Vocabulary.verbs.map(\.name))
@@ -64,13 +56,7 @@ import Testing
     }
 
     // The table as something a control can be built from
-    //
-    // The vocabulary is offerable — a keybinding editor reads `Verb.argument` to decide whether to put a
-    // popup, a number field or a text field beside the verb. What makes that safe is that everything the
-    // table offers is something `parse` takes back, which is what these three check.
 
-    /// **Every word the table offers parses.** A popup rung that produced a syntax error would be the
-    /// editor teaching the user a spelling the file refuses.
     @Test func everyOfferedWordParsesBackToACommand() throws {
         for verb in Vocabulary.verbs {
             switch verb.argument {
@@ -84,7 +70,6 @@ import Testing
                         try Command.parse([verb.name, word])
                     }
                 }
-                // A default is a promise that the bare verb is a command.
                 if fallback != nil {
                     #expect(throws: Never.self, "\(verb.name) has a default and refused a bare verb") {
                         try Command.parse([verb.name])
@@ -110,7 +95,6 @@ import Testing
                     }
                 case .number(let floor):
                     #expect(throws: Never.self) { try Command.parse([verb.name, String(floor)]) }
-                    // …and the rung below the floor is the one the field must not offer.
                     #expect(throws: CommandSyntaxError.self) {
                         try Command.parse([verb.name, String(floor - 1)])
                     }
@@ -122,7 +106,6 @@ import Testing
                     }
                 }
             case .line(_, let placeholder, _):
-                // A placeholder is an example, so it has to be one the verb takes.
                 #expect(throws: Never.self, "\(verb.name)'s placeholder '\(placeholder)' is refused") {
                     try Command.parse(line: "\(verb.name) \(placeholder)")
                 }
@@ -130,8 +113,6 @@ import Testing
         }
     }
 
-    /// The other direction: a magnitude the editor composed comes back out spelled the same way, so a
-    /// number field and a unit toggle are a complete control for `grow`.
     @Test func everyMagnitudeUnitRoundTripsThroughItsWord() throws {
         let deltas: [String: SizeDelta] = ["px": .points(50), "%": .percent(50)]
         for verb in Vocabulary.verbs {
@@ -145,9 +126,7 @@ import Testing
         }
     }
 
-    /// **Pinned, because the usage output is `emira --help`.** The signatures are now derived from the
-    /// arguments rather than spelled beside them, and this is what says the derivation lands on the same
-    /// bytes it replaced.
+    /// Pinned, because the usage output is `emira --help`.
     @Test func everySignatureIsSpelledExactlyAsItWas() {
         let expected: [String: String] = [
             "focus": "focus <left|right|up|down>",
@@ -184,8 +163,6 @@ import Testing
         }
     }
 
-    /// Only `exec` and `config` take the rest of the line, and it is `.line` that says so — the flag
-    /// is not a third thing to remember to set.
     @Test func onlyTheOpenArgumentsTakeTheRestOfTheLine() {
         for verb in Vocabulary.verbs {
             let isOpen: Bool
@@ -195,9 +172,6 @@ import Testing
         }
     }
 
-    /// **`config` is a verb for `override` alone.** The CLI keeps the file's subcommands and sends only
-    /// `config override`, so the verb refuses every other one — a binding naming `config set` would
-    /// otherwise reach a daemon that has no file to write.
     @Test func theConfigVerbTakesOnlyOverride() throws {
         #expect(Command.override(.reset(key: nil)).words.prefix(2) == ["config", OverrideIntent.word])
         for subcommand in ["check", "explain", "get", "set"] {
@@ -235,21 +209,18 @@ import Testing
     @Test func aliasesParseToTheSameCommand() throws {
         #expect(try Command.parse(["focus-workspace", "prev"]) == .focusWorkspace(.previous))
         #expect(try Command.parse(["move-to-workspace", "prev"]) == .moveToWorkspace(.previous))
-        // `prev-non-empty` is the short spelling; `previous-non-empty` is what `words` emits.
         #expect(try Command.parse(["focus-workspace", "prev-non-empty"])
                 == .focusWorkspace(.previousOccupied))
         #expect(try Command.parse(["focus-workspace", "previous-non-empty"])
                 == .focusWorkspace(.previousOccupied))
     }
 
-    /// The spelling a keybind actually wants: bare `fullscreen` means "flip it".
     @Test func togglesDefaultToToggleWhenTheArgumentIsOmitted() throws {
         #expect(try Command.parse(["fullscreen"]) == .fullscreen(.toggle))
         #expect(try Command.parse(["float"]) == .float(.toggle))
         #expect(try Command.parse(["float", "off"]) == .float(.off))
     }
 
-    /// The form a config binding's right-hand side arrives in (`alt-h = "focus left"`).
     @Test func aWholeLineParsesLikeArgv() throws {
         #expect(try Command.parse(line: "focus left") == .focus(.left))
         #expect(try Command.parse(line: "  move-to-workspace   2  ")
@@ -259,26 +230,18 @@ import Testing
 
     // `exec`, whose argument owns its own whitespace
 
-    /// The motivating binding: a shell line whose interior quoting and spacing must survive intact.
-    /// Every other verb's argument is a word, so `parse(line:)` splits — for this one it must not.
     @Test func execTakesTheRestOfTheLineVerbatim() throws {
         let script = "osascript -e 'tell application \"Ghostty\" to new window'"
         #expect(try Command.parse(line: "exec \(script)") == .exec(script))
-        // Interior runs of whitespace are the user's, not separators.
         #expect(try Command.parse(line: "exec echo  a   b") == .exec("echo  a   b"))
-        // Words that would otherwise be verbs or arguments are just text here.
         #expect(try Command.parse(line: "exec focus left") == .exec("focus left"))
     }
 
-    /// From argv the user's own shell has already done the splitting, so the tail is rejoined — which
-    /// is what makes `emira exec …` and the config's `exec …` land on the same string.
     @Test func execFromArgvRejoinsWhatTheShellSplit() throws {
         #expect(try Command.parse(["exec", "open", "-a", "Ghostty"]) == .exec("open -a Ghostty"))
-        // The single-argument spelling (the user quoted it) is the one `words` round-trips through.
         #expect(try Command.parse(["exec", "echo hi"]) == .exec("echo hi"))
     }
 
-    /// Only the raw tail is trimmed at its ends; nothing inside it is touched.
     @Test func execTrimsItsEndsAndRefusesAnEmptyLine() throws {
         #expect(try Command.parse(line: "exec   ghostty  ") == .exec("ghostty"))
         for empty in ["exec", "exec   "] {
@@ -292,8 +255,6 @@ import Testing
 
     // `config override`, whose value is the rest of the line too
 
-    /// The three forms. The key is one word; the value is everything after it, because a list owns its
-    /// spaces — and neither is checked here, since the schema that could is not the core's.
     @Test func overrideReadsItsThreeForms() throws {
         #expect(try Command.parse(line: "config override focus.unfocused-opacity 0.8")
                 == .override(.set(key: "focus.unfocused-opacity", value: "0.8")))
@@ -306,8 +267,6 @@ import Testing
                 == .override(.set(key: "layout.width-presets", value: "[0.5,  1]")))
     }
 
-    /// From argv, a list the shell split comes back as one value — `emira config override k 0.5 1` and
-    /// the binding `config override k 0.5 1` land on the same intent.
     @Test func overrideFromArgvRejoinsTheValue() throws {
         #expect(try Command.parse(["config", "override", "layout.width-presets", "0.5", "1"])
                 == .override(.set(key: "layout.width-presets", value: "0.5 1")))
@@ -337,7 +296,7 @@ import Testing
         #expect(throws: CommandSyntaxError.unknownVerb("frobnicate")) {
             try Command.parse(["frobnicate", "left"])
         }
-        // Near-misses are unknown verbs, not helpful guesses — no fuzzy matching by design.
+        // No fuzzy matching: a near-miss is an unknown verb.
         #expect(throws: CommandSyntaxError.unknownVerb("move")) { try Command.parse(["move", "left"]) }
     }
 
@@ -361,7 +320,7 @@ import Testing
         }
     }
 
-    /// A bare `watch` has always been the desktop, and a bar that runs it keeps working.
+    /// Bars run a bare `watch`, so it stays the desktop.
     @Test func aBareWatchIsTheDesktop() throws {
         #expect(try Command.parse(["watch"]) == .watch(.desktop))
         #expect(try Command.parse(["watch", "presentation"]) == .watch(.presentation))
@@ -373,8 +332,7 @@ import Testing
 
     // `grow` / `shrink` arguments
 
-    /// The unit is points throughout the core, but `px` is what people type — so `100px`, `100pt` and a
-    /// bare `100` are one value, and `100px` is the spelling it comes back out as.
+    /// Points, spelled `px` because that's what people type.
     @Test func aSizeDeltaAcceptsPointsSpelledThreeWaysAndPercent() throws {
         for spelling in ["100", "100px", "100pt"] {
             #expect(try Command.parse(["grow", spelling]) == .grow(.points(100)))
@@ -386,9 +344,7 @@ import Testing
         #expect(Command.grow(.points(12.5)).words == ["grow", "12.5px"])
     }
 
-    /// The verb carries the sign, so a delta is a magnitude: `grow -10%` is refused rather than being a
-    /// second spelling of `shrink 10%`, and `0` is a typo. The same guard catches everything else
-    /// `Double.init` is happy to read.
+    /// The verb carries the sign: `grow -10%` isn't a second spelling of `shrink 10%`.
     @Test func aSizeDeltaMustBeAPositiveFiniteMagnitude() throws {
         for bad in ["-10%", "-100px", "0", "0%", "nan", "inf", "1e400", "px", "%", "", "10 %", "wide"] {
             #expect(throws: CommandSyntaxError.self, "accepted '\(bad)'") {
@@ -402,22 +358,17 @@ import Testing
         #expect(error == .missingArgument(verb: "grow", expected: "<Npx|N%>"))
     }
 
-    /// Workspaces are a fixed 36-address domain in *key* order — `1` first, `0` tenth — and every address
-    /// is one character. There is no index to be off by one, so a two-character or out-of-domain word is
-    /// the only way to get it wrong.
     @Test func aWorkspaceIsNamedByItsCharacterAndOneIsTheFirstOne() throws {
         #expect(try Command.parse(["focus-workspace", "1"]) == .focusWorkspace(.name(.first)))
         #expect(try Command.parse(["focus-workspace", "0"])
-                == .focusWorkspace(.name(WorkspaceName("0")!)))          // accepted, and it is the tenth
+                == .focusWorkspace(.name(WorkspaceName("0")!)))
         #expect(try Command.parse(["focus-workspace", "9"]) == .focusWorkspace(.name(WorkspaceName("9")!)))
         #expect(try Command.parse(["focus-workspace", "a"]) == .focusWorkspace(.name(WorkspaceName("a")!)))
         #expect(try Command.parse(["focus-workspace", "z"]) == .focusWorkspace(.name(.last)))
-        // Every one of the 36 round-trips through the CLI spelling.
         for name in WorkspaceName.all {
             #expect(try Command.parse(["move-to-workspace", name.description])
                     == .moveToWorkspace(.name(name)))
         }
-        // Case-sensitive like the type it parses into, and nothing outside the domain.
         for bad in ["A", "10", "-1", "1.5", "", "next-workspace", "aa", "!"] {
             #expect(throws: CommandSyntaxError.self, "accepted '\(bad)'") {
                 try Command.parse(["focus-workspace", bad])
@@ -425,8 +376,6 @@ import Testing
         }
     }
 
-    /// Trailing junk is a typo (`emira focus left right`), and swallowing it would silently do
-    /// something the user didn't ask for.
     @Test func trailingWordsAreRefused() throws {
         let error = try #require(throws: CommandSyntaxError.self) {
             try Command.parse(["focus", "left", "right"])
@@ -457,8 +406,6 @@ import Testing
         }
     }
 
-    /// **Not the vocabulary.** Every surface but the CLI parses through `Command.parse`, so a `[keys]`
-    /// binding naming one is refused by name rather than reaching the daemon from a keystroke.
     @Test func theVocabularyRefusesEveryDebugCommand() throws {
         for command in Self.debugs {
             #expect(throws: CommandSyntaxError.debugCommand("debug")) {
@@ -477,7 +424,6 @@ import Testing
         #expect(!DebugCommand.opens("watch"))
     }
 
-    /// A number is a window; anything else is an app — so an id is never read as a bundle.
     @Test func aDebugMoveReadsANumberAsAWindowAndAnythingElseAsAnApp() throws {
         #expect(try DebugCommand.parse(["move", "7", "2"]) == .move(.id(WindowId(7)), to: WorkspaceName("2")!))
         #expect(try DebugCommand.parse(["move", "com.apple.Safari", "a"])

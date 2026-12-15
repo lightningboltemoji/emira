@@ -3,13 +3,9 @@ import EmiraConfig
 import EmiraCore
 @testable import EmiraSettings
 
-// The mock desktop's geometry. The claim under test is that it is not a second opinion: a gap the user
-// types moves a mock window by the number they typed, because the frames come from `Layout` and not from
-// arithmetic written here.
-
 @Suite struct PreviewModelTests {
 
-    /// A display, in true points. The measured one — 1800×1169 with a 39 pt menu bar.
+    /// An 1800×1169 display, less a 39 pt menu bar.
     static let workingArea = Rect(x: 0, y: 0, width: 1800, height: 1130)
 
     static func config(columnGap: Double = 0, windowGap: Double = 0,
@@ -24,8 +20,6 @@ import EmiraCore
     static func state(_ config: Config, _ scene: Scene = Scenes.threeColumns) -> PreviewState {
         PreviewModel.state(of: scene, config: config, workingArea: workingArea)
     }
-
-    // The one the phase is done when it passes.
 
     @Test func raisingColumnGapReflowsTheStripInsideTheSameWorkingArea() throws {
         let third = try #require(Scenes.threeColumns.columns.last?.windows.first?.id)
@@ -61,7 +55,6 @@ import EmiraCore
         let looseBottom = try #require(loose.frames[bottom])
         #expect(looseBottom.minY - (looseTop.minY + looseTop.height) == 10)
 
-        // A column that isn't stacked is untouched by it.
         let single = try #require(Scenes.threeColumns.columns.first?.windows.first?.id)
         #expect(tight.frames[single] == loose.frames[single])
     }
@@ -85,8 +78,7 @@ import EmiraCore
         let first = try #require(Scenes.threeColumns.columns.first?.windows.first?.id)
         let frame = try #require(state.frames[first])
 
-        // A third of an 1800 pt display, not a third of a mock. The projection by `k` happens on the way
-        // to a layer and never before.
+        // A third of an 1800 pt display, not a third of a mock.
         #expect(frame.width == 600)
         #expect(frame.height == Self.workingArea.height)
     }
@@ -115,12 +107,9 @@ import EmiraCore
     }
 
     @Test func theScrollOffsetIsAFoldOverTheBeatsAndNotOfTheFinalSet() {
-        // The same column reached two ways. `offsetToReveal` is relative to where the strip already is,
-        // so walking out to the end and stepping back lands the column against the *left* edge, while
-        // arriving at it from rest leaves it against the right — same focus, two offsets.
-        //
-        // This is the property that would be lost if the offset were derived from the end state alone,
-        // and it is what the reducer does one command at a time.
+        // `offsetToReveal` is relative to where the strip already is, so walking out to the end and
+        // stepping back lands the column against the left edge, while arriving at it from rest leaves
+        // it against the right.
         let config = Self.config(columnGap: 8)
         let walked = Take(scene: Scenes.fourColumns,
                           beats: [(0.2, .focusRight), (0.4, .focusRight), (0.6, .focusRight),
@@ -134,9 +123,6 @@ import EmiraCore
         #expect(a.scene.focus == WindowId(13))
         #expect(b.scene.focus == WindowId(13))
         #expect(a.scrollOffset != b.scrollOffset)
-        // Stepping back from the right end pulls the column's *left* edge in, so the viewport rests at
-        // that edge; arriving from rest pushes its *right* edge in, a viewport-width earlier. So the
-        // walked route ends further along the strip, by exactly the slack between the two framings.
         #expect(a.scrollOffset > b.scrollOffset)
     }
 }

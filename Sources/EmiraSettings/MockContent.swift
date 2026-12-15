@@ -2,32 +2,12 @@ import AppKit
 import CoreGraphics
 import EmiraCore
 
-// A mock window's **still**: the whole interior — title band, stoplights, the app's icon and a
-// suggestion of the app itself — drawn in Core Graphics at whatever size the window happens to be.
-//
-// It replaces a 512 px icon floating in a rectangle, and it earns its place three times over. The pane
-// stops reading as a diagram, because an editor has a sidebar and a browser has a URL bar and those are
-// what an app looks like from across a room. The guide can ask for the same picture at *tile* size,
-// which is the only thing that makes the preview guide's `stills` differ from `icons`. And it is an
-// **image**, so a rect it no longer fits can stretch it or crop it — which is `animation.window`.
-//
-// **Suggestion, never simulation.** No text, no colour beyond a tint, no attempt at a particular app.
-// Every role is a short recipe over one vocabulary of furniture, and the vocabulary is the reason a
-// seventh role would be five lines rather than a drawing.
-//
-// **Drawn in true points and rasterized at mock scale**, which is the same discipline `Projection`
-// keeps: the constants below are a real window's — a 190 pt sidebar, a 28 pt title bar — and `k`
-// applies once, in the context's transform. A sidebar in mock points would be a different sidebar on
-// every display.
+// A mock window's still, drawn in a real window's true points (a 190 pt sidebar, a 28 pt title bar) and
+// rasterized at mock scale. Suggestion, never simulation: no text, no colour beyond a tint, no
+// particular app.
 
 enum MockContent {
 
-    /// The interior of a `role` window `size` true points big, rasterized for a mock at `projection`'s
-    /// scale on a `scale`× backing store.
-    ///
-    /// Cached, and the cache is keyed by the **pixel** size actually rasterized: a still is captured
-    /// when a window arrives at a new size, so a set of six windows walking a ladder asks for a couple
-    /// of dozen distinct pictures over the life of a settings window and never one per frame.
     @MainActor
     static func still(role: MockRole, size: Size, projection: Projection,
                       scale: CGFloat) -> CGImage? {
@@ -38,8 +18,7 @@ enum MockContent {
         let key = Key(role: role, width: Int(pixels.width), height: Int(pixels.height))
         if let hit = cache[key] { return hit }
         let image = render(role: role, size: size, pixels: pixels)
-        // Wholesale rather than least-recently-used: the working set is a handful of sizes per role,
-        // and a cache that needs an eviction order is a cache that has stopped being a cache.
+        // Wholesale rather than least-recently-used: the working set is a handful of sizes per role.
         if cache.count >= cacheCeiling { cache.removeAll() }
         cache[key] = image
         return image
@@ -54,7 +33,6 @@ enum MockContent {
     @MainActor private static var cache: [Key: CGImage?] = [:]
     private static let cacheCeiling = 96
 
-    /// Draw one still. `size` is true points; `pixels` is what the bitmap is.
     @MainActor
     private static func render(role: MockRole, size: Size, pixels: CGSize) -> CGImage? {
         guard let context = CGContext(data: nil,
@@ -65,9 +43,7 @@ enum MockContent {
         else { return nil }
         context.interpolationQuality = .high
 
-        // True points, **top-left origin** — emira's convention everywhere else, and the one the
-        // furniture below is written in. Core Graphics counts up from the bottom, so the flip is here
-        // and nowhere else.
+        // Top-left origin, as the furniture below is written.
         context.translateBy(x: 0, y: pixels.height)
         context.scaleBy(x: pixels.width / size.width, y: -pixels.height / size.height)
 
@@ -82,11 +58,6 @@ enum MockContent {
 
         return context.makeImage()
     }
-
-    // The title bar
-    //
-    // The app's icon lives here, which is where macOS puts one — and moving it out of the middle of the
-    // pane is half of what stops the pane reading as an icon on a slab.
 
     @MainActor
     private static func titleBar(_ role: MockRole, in band: CGRect, context: CGContext) {
@@ -104,8 +75,6 @@ enum MockContent {
             }
         }
 
-        // The proxy icon and the title beside it, as a pair centred in the band — a title bar's whole
-        // silhouette, and legible down to a couple of points where a word would not be.
         let side = min(band.height * 0.62, band.width * 0.2)
         let title = min(90.0, band.width * 0.28)
         guard side >= 2 else { return }
@@ -123,12 +92,6 @@ enum MockContent {
         rule(CGRect(x: x + side + 5, y: band.midY - 2.5, width: title, height: 5),
              SettingsStyle.contentTitle, context)
     }
-
-    // The recipes
-    //
-    // One per role, each a handful of furniture calls. What separates two apps at a glance is their
-    // *chrome* — where the list is, whether there is a URL bar — so that is what these draw and the
-    // content is the same few rules underneath.
 
     @MainActor
     private static func draw(_ role: MockRole, in rect: CGRect, context: CGContext) {
@@ -200,9 +163,7 @@ enum MockContent {
         }
     }
 
-    // The furniture
-
-    /// A list down the left edge, with `rows` entries in it. Answers what is left for the main pane.
+    /// Answers the rect left for the main pane.
     @MainActor
     private static func sidebar(in rect: CGRect, width: Double, rows: Int,
                                 context: CGContext) -> CGRect {
@@ -211,8 +172,6 @@ enum MockContent {
         let bar = CGRect(x: rect.minX, y: rect.minY, width: w, height: rect.height)
         context.setFillColor(SettingsStyle.contentSidebar)
         context.fill(bar)
-        // The hairline between the list and the pane, which is what makes it a sidebar rather than a
-        // patch of a different grey.
         context.setFillColor(SettingsStyle.contentSeam)
         context.fill(CGRect(x: bar.maxX - 0.75, y: bar.minY, width: 0.75, height: bar.height))
 
@@ -230,7 +189,7 @@ enum MockContent {
                       height: rect.height)
     }
 
-    /// A chrome band across the top, optionally carrying a URL pill. Answers the page below it.
+    /// Answers the page below it.
     @MainActor
     private static func toolbar(in rect: CGRect, height: Double, pill: Bool,
                                 context: CGContext) -> CGRect {
@@ -257,10 +216,8 @@ enum MockContent {
                       height: max(0, rect.maxY - bar.maxY))
     }
 
-    /// Ragged rules on a fixed rhythm — the one thing every role's content is made of.
-    ///
-    /// `indents` are in units of one indent step, so a code listing steps in and out the way one does.
-    /// `prompts` draws a short accent tick before every other line, which is a shell and nothing else.
+    /// `indents` are in indent steps; `prompts` puts an accent tick before every other line, as a shell
+    /// does.
     private static func lines(in rect: CGRect, lineHeight: Double, indents: [Int], widths: [Double],
                               color: CGColor, context: CGContext, prompts: Bool = false) {
         guard rect.width > 8, rect.height > 4 else { return }
@@ -285,7 +242,6 @@ enum MockContent {
         }
     }
 
-    /// A conversation: rounded blocks alternating sides, which is what a chat app is from a distance.
     private static func bubbles(in rect: CGRect, context: CGContext) {
         guard rect.width > 40, rect.height > 20 else { return }
         let plan: [(mine: Bool, width: Double, height: Double)] = [
@@ -304,7 +260,7 @@ enum MockContent {
         }
     }
 
-    /// One rounded bar. Below about a point tall a radius is a smudge, so it is dropped.
+    /// A radius under half a point is a smudge, so it's dropped.
     private static func rule(_ rect: CGRect, _ color: CGColor, _ context: CGContext,
                              radius: Double? = nil) {
         guard rect.width > 0, rect.height > 0 else { return }

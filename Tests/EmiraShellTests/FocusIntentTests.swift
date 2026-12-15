@@ -3,13 +3,8 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// The record that tells emira's own focus echo from the user's Cmd-Tab. Everything here is about one
-// asymmetry: a focus we asked for comes back to us by a route with no ordering in it, so "we asked for
-// this" and "we asked for this *most recently*" are different questions and each has its own caller.
-
 @Suite @MainActor struct FocusIntentTests {
 
-    /// Records what was scheduled and fires it on demand — the grace, made explicit.
     final class ManualScheduler: DelayScheduler {
         private(set) var delays: [TimeInterval] = []
         private var work: [@MainActor () -> Void] = []
@@ -25,7 +20,6 @@ import EmiraCore
             for item in due { item() }
         }
 
-        /// Run only the deadline armed first — how a burst's timers actually arrive.
         func fireOldest() {
             guard !work.isEmpty else { return }
             work.removeFirst()()
@@ -48,14 +42,13 @@ import EmiraCore
         #expect(intent.isCurrent(first))
 
         let second = intent.request(Self.w2)
-        #expect(!intent.isCurrent(first))   // the slow app's activation is dropped
+        #expect(!intent.isCurrent(first))
         #expect(intent.isCurrent(second))
     }
 
     @Test func aTicketStaysCurrentAfterItsOwnReportArrives() {
-        // The write's completion and its echo take two different hops onto the main actor and either can
-        // land first. If a report retired the ticket, an echo that beat the completion would cancel the
-        // activation and the app would never come forward.
+        // The write's completion and its echo reach the main actor by different hops, either first. If
+        // a report retired the ticket, an echo that beat the completion would cancel the activation.
         let intent = Self.intent(ManualScheduler())
         let ticket = intent.request(Self.w1)
         #expect(intent.resolve(Self.w1) == .expected)
@@ -63,14 +56,13 @@ import EmiraCore
     }
 
     @Test func aTicketStaysCurrentPastTheGrace() {
-        // The grace expires the *record*, not the ordering. A request nothing superseded is still the
-        // newest one, however long its lane took.
+        // The grace expires the record, not the ordering.
         let clock = ManualScheduler()
         let intent = Self.intent(clock)
         let ticket = intent.request(Self.w1)
         clock.fire()
         #expect(intent.isCurrent(ticket))
-        #expect(intent.resolve(Self.w1) == .external)   // …but off the record, so no longer ours
+        #expect(intent.resolve(Self.w1) == .external)
     }
 
     // newest: a marker for now, taken before a read leaves on a lane
@@ -85,7 +77,6 @@ import EmiraCore
     }
 
     @Test func aMarkerTakenAfterARequestIsThatRequest() {
-        // A read queued once the request is out is judged against it, exactly as its ticket is.
         let intent = Self.intent(ManualScheduler())
         let ticket = intent.request(Self.w1)
         let asked = intent.newest
@@ -97,8 +88,6 @@ import EmiraCore
     }
 
     @Test func theGraceDoesNotMoveTheMarker() {
-        // Expiry clears the *record*; the order of requests is untouched, so a read that nothing
-        // overtook is still current however long its lane took.
         let clock = ManualScheduler()
         let intent = Self.intent(clock)
         _ = intent.request(Self.w1)
@@ -121,7 +110,6 @@ import EmiraCore
     }
 
     @Test func theEchoOfASupersededRequestIsStale() {
-        // The bug, in one line: two presses, and the first one's news arrives second.
         let intent = Self.intent(ManualScheduler())
         _ = intent.request(Self.w1)
         _ = intent.request(Self.w2)
@@ -129,8 +117,7 @@ import EmiraCore
     }
 
     @Test func aWindowNobodyAskedForIsExternalEvenMidBurst() {
-        // The suppression is per window, not a blanket deafness for the length of the grace: a Cmd-Tab
-        // landing between two focus presses is still the user, and still reveals.
+        // A Cmd-Tab landing between two focus presses is still the user.
         let intent = Self.intent(ManualScheduler())
         _ = intent.request(Self.w1)
         _ = intent.request(Self.w2)
@@ -138,16 +125,15 @@ import EmiraCore
     }
 
     @Test func nilIsAlwaysExternal() {
-        // It names no window, so it cannot be an echo of one we asked for — and swallowing it would
-        // leave the core's focus on a window the user has stopped typing into.
+        // Swallowing it would leave the core's focus on a window the user has stopped typing into.
         let intent = Self.intent(ManualScheduler())
         _ = intent.request(Self.w1)
         #expect(intent.resolve(nil) == .external)
     }
 
     @Test func aStaleEchoStaysStaleForARepeatReport() {
-        // One request can produce two reports — the app's own notification and the read `NSWorkspace`
-        // activation costs — so a verdict that consumed its entry would let the second one through.
+        // One request can produce two reports: the app's own notification and the read an
+        // `NSWorkspace` activation costs.
         let intent = Self.intent(ManualScheduler())
         _ = intent.request(Self.w1)
         _ = intent.request(Self.w2)
@@ -164,15 +150,13 @@ import EmiraCore
 
         clock.fire()
 
-        // A Cmd-Tab back to `w1` a moment later is the user, and reaches.
         #expect(intent.resolve(Self.w1) == .external)
         #expect(intent.resolve(Self.w2) == .external)
     }
 
     @Test func aSupersededDeadlineDoesNotClearALiveRecord() {
-        // Every request arms its own deadline and `DelayScheduler` has no cancellation, so the first
-        // press's timer fires while the second press is still the one being waited on. The generation
-        // check is the whole of what stops it wiping a record still in use.
+        // `DelayScheduler` has no cancellation, so the first press's deadline fires while the second
+        // press is still the one being waited on.
         let clock = ManualScheduler()
         let intent = Self.intent(clock)
         _ = intent.request(Self.w1)
@@ -183,20 +167,18 @@ import EmiraCore
         #expect(intent.resolve(Self.w1) == .stale, "the record outlived a deadline it had superseded")
         #expect(intent.resolve(Self.w2) == .expected)
 
-        clock.fireOldest()      // the second press's own deadline, the one that matches
+        clock.fireOldest()
         #expect(intent.resolve(Self.w2) == .external)
     }
 
     // A request for nothing: the focus sink taking the keyboard off every window
 
-    /// What `onCleared` was called with, in order.
     final class Settlements {
         var calls: [WindowId?] = []
     }
 
     @Test func aRequestForNothingMakesTheFocusAskedForBeforeItStale() {
-        // The keyboard is on nothing now, so the earlier window's echo is news about the past: read as
-        // ours, it would reveal the window the verb has just left.
+        // Read as ours, the earlier window's echo would reveal the window the verb has just left.
         let intent = Self.intent(ManualScheduler())
         let first = intent.request(Self.w1)
         let nothing = intent.request(nil)

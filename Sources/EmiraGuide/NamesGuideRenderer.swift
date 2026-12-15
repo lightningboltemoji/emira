@@ -2,37 +2,15 @@ import AppKit
 import QuartzCore
 import EmiraCore
 
-// The strip as a row of words: one cell per column, in strip order, inside a bounding rounded rect, with
-// the focused column's cell on a filled chip.
-//
-// **The packing is the model's and the type is the renderer's.** `NamesModel` produces every rectangle,
-// having measured the row through `GuideTypeface.face`; what is left here is the tree — two text layers
-// per cell, a chip under the focused one, and the two concentric curves. Nothing in here measures, and
-// the face it sets the row in is the one the row was measured with.
-//
-// **A cell is two runs, and only the first of them truncates.** The name gives up letters where the row
-// is crowded; the superscript count keeps its width, because a column that says nothing about its depth
-// is a column misreported rather than a column abbreviated.
-//
-// The ribbon's radius is the cell's plus the padding between them — `Corners.inset(by:)` states that
-// relationship, and reusing it is what keeps the two curves concentric rather than merely both round.
-//
-// **The focus fill does not travel, and that is stated rather than missed.** The preview guide's ring
-// animates because the core hands it the ring's in-flight displacement in screen space; a names cell's
-// position is text-derived and the core cannot know it. The fill jumps.
-
-/// The names guide's layer tree.
 @MainActor public final class NamesGuideRenderer: GuideRenderer {
 
     public let style: GuideStyle = .names
 
-    /// The ribbon: the row's bounding rounded rect, and the renderer's root.
     public let layer: CALayer = CALayer()
 
-    /// The chip under the focused cell. Hidden when this display holds no focus.
+    /// The chip jumps rather than travels: a cell's place comes from its text, which the core can't know.
     private let focus: RoundedLayer
-    /// Pooled by position in the row — a cell has no identity of its own, and the count changes only
-    /// when the strip's shape does. The word and its superscript are one cell's two runs.
+    /// Pooled by position, since a cell has no identity of its own.
     private var cells: [(label: CATextLayer, count: CATextLayer)] = []
 
     private let contentsScale: CGFloat
@@ -49,11 +27,8 @@ import EmiraCore
 
     public func draw(_ drawing: GuideDrawing, settings: GuideSettings, scale: Double,
                      palette: GuidePalette, sources: GuideSources) {
-        // A renderer draws its own style and the host is what pairs the two; a drawing of another
-        // guide's is nothing rather than a wrong picture.
         guard case .names(let model) = drawing else { return }
-        // The type the cells were packed for, not a second reading of the setting they were packed
-        // from: a face a fraction off the model's would set words wider than the cells holding them.
+        // The size the cells were packed for, not the setting's: a face a fraction off would overflow them.
         let metrics = model.metrics
         let type = GuideTypeface.font(size: metrics.fontSize * scale)
 
@@ -83,7 +58,6 @@ import EmiraCore
         CATransaction.commit()
     }
 
-    /// One run of one cell, placed at the rect the model measured it into.
     private func set(_ text: CATextLayer, to string: String, at rect: Rect, in panel: Rect,
                      scale: Double, type: NSFont, colour: CGColor) {
         text.isHidden = string.isEmpty
@@ -94,8 +68,8 @@ import EmiraCore
         if text.string as? String != string { text.string = string }
     }
 
-    /// A cell's own curve, a little over a third of the type size — enough to read as a chip and not as
-    /// a pill, and the radius the ribbon's own is measured concentric to.
+    /// Reads as a chip rather than a pill. The ribbon's radius adds the padding to it, so the two curves
+    /// are concentric.
     private static func cellRadius(_ metrics: NamesModel.Metrics) -> Double {
         0.4 * metrics.fontSize
     }
@@ -106,8 +80,8 @@ import EmiraCore
                width: rect.width * scale, height: rect.height * scale)
     }
 
-    /// Grow or shrink the cell pool. New cells go in above the chip, so the focused label draws over the
-    /// fill it sits on.
+    /// New cells go in above the chip, so the focused label draws over its fill. Only the name truncates:
+    /// a count cut short would misreport the column's depth.
     private func fitCells(to count: Int) {
         while cells.count > count {
             let last = cells.removeLast()
@@ -119,8 +93,6 @@ import EmiraCore
         }
     }
 
-    /// One text layer. Left-aligned because the model has already said where the run starts — a
-    /// centring here would be a second opinion about a rect that was measured for the string in it.
     private func run(truncates: Bool) -> CATextLayer {
         let text = CATextLayer()
         text.contentsScale = contentsScale

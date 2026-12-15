@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import EmiraMotion
 
-/// The smear's envelope: σ from a step, an attack on the way up, none on the way down.
 @Suite struct MotionBlurTests {
     static let frame = 1.0 / 60.0
     static let box = 1 / 12.0.squareRoot()
@@ -26,8 +25,6 @@ import Testing
         #expect(sigma == nil)
     }
 
-    /// A step past the threshold under a shutter so low that its smear would be a softened edge is not
-    /// worth the offscreen pass; the same shutter over a longer step is.
     @Test func aSigmaUnderHalfAPointIsNotWorthAPass() throws {
         let faint = MotionBlur(shutter: 0.1, attack: 0)
         var smear = Smear()
@@ -61,8 +58,7 @@ import Testing
         #expect(abs(sigma - full * 0.9) < 1e-9)
     }
 
-    /// A layer that sat still and then moved has a frame to lag over, not the pause before it — the
-    /// first frame after a pause is as lagged as the first frame from rest.
+    /// The first frame after a pause is as lagged as the first frame from rest.
     @Test func aPauseIsNotALongFrame() throws {
         let blur = MotionBlur(shutter: 0.5, attack: 0.05)
         var rested = Smear()
@@ -84,7 +80,6 @@ import Testing
         #expect(smear.sigma == 0)
     }
 
-    /// The mock desktop is the same geometry through one scalar, so its thresholds are too.
     @Test func theThresholdsScaleWithTheProjection() throws {
         var smear = Smear()
         let under = Self.step(&smear, 10, blur: MotionBlur(), scale: 2)

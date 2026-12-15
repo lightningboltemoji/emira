@@ -4,15 +4,6 @@ import Foundation
 import EmiraCore
 import EmiraProtocol
 
-// The daemon's half of the CLI seam: a unix-domain listener that turns each connection into exactly
-// one `Request` → one `Reply` → close — except a `watch`, which stays open and is sent another `Reply`
-// whenever the desktop changes. Everything runs on one private serial queue and only the handler hops
-// to main, so no socket syscall is issued from the main thread and a wedged or hostile peer can at worst
-// occupy this one queue. The path is never trusted, only checked: `Wire.socketPath()` may resolve into
-// world-writable `/tmp`, so we bind only over nothing, or over a socket we own with nobody answering.
-// Anything else is refused without being deleted.
-
-/// Why the daemon couldn't start listening.
 public enum SocketServerError: Error, Equatable, CustomStringConvertible {
     case pathOccupied(String)
     case pathNotOwned(String)
@@ -34,34 +25,28 @@ public enum SocketServerError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// The unix-domain socket server the CLI dials. `@unchecked Sendable` on a stated invariant: every
-/// stored property is read and written only on `queue`, except `watching`, which is behind its lock.
+/// `@unchecked Sendable`: every stored property is confined to `queue`, except `watching`, which is
+/// behind its lock.
 public final class SocketServer: Watchers, @unchecked Sendable {
 
-    /// `@MainActor` because that's where the `Runtime` lives; the server hops for this call only.
     public typealias Handler = @MainActor @Sendable (Request) -> Reply
 
     public let path: String
 
-    /// How long a connection may stay open without a complete request, or without its reply draining,
-    /// before we hang up. Bounds the descriptors a stuck client can tie up.
     public let idleTimeout: TimeInterval
 
     private let handler: Handler
     private let queue = DispatchQueue(label: "emira.ipc")
 
-    // State confined to `queue`
-
     private var listener: Int32 = -1
     private var acceptSource: DispatchSourceRead?
-    /// Keyed by a monotonic id, not by descriptor: descriptors are recycled the instant they close, so
-    /// only an id can't come to mean a *different* connection while a reply is in flight on main.
+    /// Keyed by a monotonic id, since a descriptor is recycled the instant it closes and a reply may
+    /// still be in flight on main.
     private var connections: [UInt64: Connection] = [:]
     private var nextConnectionId: UInt64 = 1
 
-    /// Connections that have asked to `watch` and not yet gone, per stream — counted from the moment the
-    /// request is read, before its first line exists, so a publisher never builds for nobody or misses
-    /// somebody.
+    /// Counted from the moment the request is read, before its first line exists, so a publisher
+    /// neither builds for nobody nor misses somebody.
     private var watching: [WatchStream: Int] = [:]
     private let watchLock = NSLock()
 
@@ -73,7 +58,6 @@ public final class SocketServer: Watchers, @unchecked Sendable {
 
     deinit { stop() }
 
-    /// Bind, listen, and begin accepting. Throws if the path can't be safely claimed.
     public func start() throws {
         try queue.sync { try startOnQueue() }
     }
@@ -85,16 +69,12 @@ public final class SocketServer: Watchers, @unchecked Sendable {
 
     public var isListening: Bool { queue.sync { listener >= 0 } }
 
-    // Watchers
-
     /// Whether anyone is watching `stream`. Read from the main actor on every drain and every frame, so it
     /// takes a lock rather than a hop to `queue`, which may be waiting on a slow peer.
     public func isWatched(_ stream: WatchStream) -> Bool {
         watchLock.withLock { watching[stream, default: 0] > 0 }
     }
 
-    /// Queue `reply` for every watcher of `stream`. Each keeps at most one line waiting: a newer one
-    /// replaces it, which is what lets a reader of a stream that moves every frame fall behind safely.
     public func broadcast(_ reply: Reply, to stream: WatchStream) {
         guard let line = try? Wire.encode(reply) else { return }
         queue.async { [weak self] in
@@ -149,8 +129,6 @@ public final class SocketServer: Watchers, @unchecked Sendable {
         unlink(path)
     }
 
-    /// Decide whether we may bind at `path`, and clear a stale socket if that's what's there. Only our
-    /// own socket with nobody answering is a leftover we may remove; everything else is refused.
     private static func claimPath(_ path: String) throws {
         var info = stat()
         guard lstat(path, &info) == 0 else { return }              // nothing there: clean slate
@@ -170,7 +148,6 @@ public final class SocketServer: Watchers, @unchecked Sendable {
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
             _ = fcntl(fd, F_SETFL, O_NONBLOCK)
             var enabled: Int32 = 1
-            // A CLI that dies mid-reply must not take the daemon with it: a failed write, not SIGPIPE.
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
             beginConnection(fd: fd)
         }
@@ -188,16 +165,13 @@ public final class SocketServer: Watchers, @unchecked Sendable {
         connection.source = source
         source.resume()
 
-        // A peer that says nothing, or never drains its reply, must not hold a descriptor forever. One
-        // that is mid-answer is neither: the request is accepted and the reply is owed however long the
-        // hop to main takes, so the deadline spares it and `answer` closes it when the hop lands.
+        // A connection mid-answer is spared: its request is accepted, and the reply is owed however long
+        // the hop to main takes.
         queue.asyncAfter(deadline: .now() + idleTimeout) { [weak self] in
             guard let self, let connection = self.connections[id], !connection.isAnswering else { return }
             self.closeConnection(id)
         }
     }
-
-    // One request, one reply
 
     private func receive(_ id: UInt64) {
         guard let connection = connections[id] else { return }
@@ -225,8 +199,6 @@ public final class SocketServer: Watchers, @unchecked Sendable {
         }
     }
 
-    /// Probe the version *before* decoding, so a peer from another build gets a sentence, not a
-    /// `DecodingError` about an unrecognized key.
     private func handle(_ line: Data, on connection: Connection) {
         guard let peer = Wire.probeVersion(line) else {
             answer(.failed(.malformedRequest("not a JSON object with a version field")), on: connection)
@@ -267,7 +239,7 @@ public final class SocketServer: Watchers, @unchecked Sendable {
         }
     }
 
-    /// Write the reply and hang up. A failed write means the peer is gone, so there is no one to tell.
+    /// A failed write means the peer has gone, so there's no one to tell.
     private func answer(_ reply: Reply, on connection: Connection) {
         connection.isAnswering = true
         if let line = try? Wire.encode(reply) {
@@ -276,8 +248,7 @@ public final class SocketServer: Watchers, @unchecked Sendable {
         closeConnection(connection.id)
     }
 
-    /// Write every byte, waiting for writability when the send buffer fills — a state dump is far
-    /// larger than it. Bounded by `deadline`, so a peer that stops reading costs us no more than that.
+    /// A state dump overfills the send buffer, so this waits for writability, up to `deadline`.
     private func sendAll(_ data: Data, to fd: Int32, deadline: Date) -> Bool {
         data.withUnsafeBytes { raw -> Bool in
             var offset = 0
@@ -298,8 +269,7 @@ public final class SocketServer: Watchers, @unchecked Sendable {
     private func closeConnection(_ id: UInt64) {
         guard let connection = connections.removeValue(forKey: id) else { return }
         if let stream = connection.watching { watchLock.withLock { watching[stream, default: 1] -= 1 } }
-        // Each source's cancel handler drops its hold on the fd; the last one closes it. A suspended
-        // source never runs its cancel handler, so each is resumed after it is cancelled.
+        // A suspended source never runs its cancel handler, so each is resumed after it is cancelled.
         if let outbox = connection.outbox {
             outbox.writes.cancel()
             if !outbox.isWriting { outbox.writes.resume() }
@@ -309,10 +279,8 @@ public final class SocketServer: Watchers, @unchecked Sendable {
         connection.source = nil
     }
 
-    // A watch
-
-    /// Make `connection` a watcher and send it its first line. The read side stays open only to hear
-    /// the peer leave; the write side is a source armed while a line is waiting.
+    /// The read side stays open only to hear the peer leave; the write source is armed while a line
+    /// waits.
     private func beginWatching(_ connection: Connection, first: Data) {
         let writes = DispatchSource.makeWriteSource(fileDescriptor: connection.fd, queue: queue)
         let id = connection.id
@@ -333,8 +301,7 @@ public final class SocketServer: Watchers, @unchecked Sendable {
         flush(connection)
     }
 
-    /// Write what is waiting, finishing a line already begun before starting a newer one — a torn line
-    /// is a broken frame. Stops at a full send buffer and arms the write source to come back.
+    /// Finishes a line already begun before starting a newer one: a torn line is a broken frame.
     private func flush(_ connection: Connection) {
         guard let outbox = connection.outbox else { return }
         while true {
@@ -379,9 +346,7 @@ private final class Connection {
     var source: DispatchSourceRead?
     /// Set once the request has been taken: one request per connection, and no second answer.
     var isAnswering = false
-    /// Which stream the request asked to `watch`, if it did — what `watching` counts.
     var watching: WatchStream?
-    /// A watcher's writing, once its first line exists.
     var outbox: Outbox?
     /// The sources still holding the fd. Each one's cancel handler drops its hold; the last closes it.
     private var holds = 1
@@ -400,15 +365,12 @@ private final class Connection {
     }
 }
 
-/// What a watcher has still to be sent.
 private final class Outbox {
     let writes: DispatchSourceWrite
-    /// The rest of a line already begun, which is finished before anything newer starts.
     var unsent = Data()
     /// The newest line not yet begun. A newer one replaces it: each is a whole snapshot, so a watcher
     /// that reads slowly misses the ones in between and never the current one.
     var waiting: Data?
-    /// Whether the write source is armed.
     private(set) var isWriting = false
     /// Whether the peer closed its write half, so the read source is suspended.
     var isDeaf = false

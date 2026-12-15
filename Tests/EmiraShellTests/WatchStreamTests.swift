@@ -5,13 +5,11 @@ import EmiraCore
 @testable import EmiraProtocol
 @testable import EmiraShell
 
-// `watch` over a real unix-domain socket: the connection that stays open. What a line says is
-// `DesktopPublisherTests`; what is asserted here is the carrying — the first line at once, the next on
-// a change, the newest rather than every one to a slow reader, and a watcher leaving noticed however it
-// leaves. `@MainActor` for `SocketServerTests`' reason: every read is off-actor so the hop can land.
+// How `watch` lines are carried; what a line says is `DesktopPublisherTests`. Every read is off the
+// main actor, for `SocketServerTests`' reason.
 
-/// A watcher at the byte level. It reads only when asked, which is what a slow reader, a half-close
-/// and a hang-up need and the CLI's client cannot be made to do.
+/// Reads only when asked, which a slow reader, a half-close and a hang-up need and the CLI's client
+/// cannot be made to do.
 final class RawWatcher: @unchecked Sendable {
     let fd: Int32
     private var buffer = LineBuffer(maxLineBytes: 1 << 24)
@@ -32,7 +30,6 @@ final class RawWatcher: @unchecked Sendable {
         _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
     }
 
-    /// The next reply, read on a background thread so the main actor stays free for the server's hop.
     func next() async throws -> Reply {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async {
@@ -54,7 +51,6 @@ final class RawWatcher: @unchecked Sendable {
     func close() { Darwin.close(fd) }
 }
 
-/// Lines a background client collects, read from the test.
 final class Collected: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String] = []
@@ -73,7 +69,6 @@ final class Collected: @unchecked Sendable {
         return try JSONDecoder().decode(DesktopStatus.self, from: Data(json.utf8))
     }
 
-    /// Wait for something the server does on its own queue, giving the main actor back meanwhile.
     static func eventually(within seconds: TimeInterval = 5, _ condition: () -> Bool) async throws -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while !condition() {
@@ -83,8 +78,6 @@ final class Collected: @unchecked Sendable {
         return true
     }
 
-    /// The first line is the desktop as it stands, the next arrives when it changes — and the ordinary
-    /// requests on other connections are answered and closed exactly as before.
     @Test func aWatchIsAnsweredAtOnceAndAgainOnAChange() async throws {
         let path = SocketServerTests.temporaryPath()
         let runtime = SocketServerTests.bootedRuntime()
@@ -107,8 +100,6 @@ final class Collected: @unchecked Sendable {
         }
     }
 
-    /// Every line is a whole snapshot, so a watcher that stops reading is owed only the newest: the
-    /// ones in between are dropped at the server, and the one it gets is never torn.
     @Test func aSlowWatcherIsSentTheNewestLineNotEveryLine() async throws {
         let path = SocketServerTests.temporaryPath()
         let server = try SocketServerTests.started(at: path, routing: SocketServerTests.bootedRuntime())
@@ -132,8 +123,7 @@ final class Collected: @unchecked Sendable {
         #expect(received.last?.hasPrefix("\(sent - 1)|") == true)
     }
 
-    /// The idle deadline is for a peer that never speaks or never reads, and a watcher is neither — it
-    /// is quiet for exactly as long as the desktop is.
+    /// A watcher is quiet for exactly as long as the desktop is.
     @Test func aWatcherOutlivesTheIdleDeadline() async throws {
         let path = SocketServerTests.temporaryPath()
         let server = try SocketServerTests.started(at: path, routing: SocketServerTests.bootedRuntime(),
@@ -148,8 +138,7 @@ final class Collected: @unchecked Sendable {
         #expect(try await watcher.next().outcome == .desktop(json: "{}"))
     }
 
-    /// Two streams on one socket, at two rates: a reader of either is sent its own lines and none of
-    /// the other's, which is what keeps a bar reading the desktop from being woken every frame.
+    /// What keeps a bar reading the desktop from being woken every frame.
     @Test func eachWatcherIsSentOnlyItsOwnStream() async throws {
         let path = SocketServerTests.temporaryPath()
         let server = try SocketServerTests.started(at: path, routing: SocketServerTests.bootedRuntime())
@@ -190,8 +179,7 @@ final class Collected: @unchecked Sendable {
         #expect(try await Self.eventually { !server.isWatched(.desktop) })
     }
 
-    /// Closing only the write half is a peer with nothing more to say, not a peer that has gone — the
-    /// way `nc` ends a request — and it goes on being sent the desktop.
+    /// Closing only the write half is how `nc` ends a request, not a peer that has gone.
     @Test func aWatcherThatOnlyStopsTalkingIsStillSent() async throws {
         let path = SocketServerTests.temporaryPath()
         let server = try SocketServerTests.started(at: path, routing: SocketServerTests.bootedRuntime())
@@ -207,7 +195,6 @@ final class Collected: @unchecked Sendable {
         #expect(try await watcher.next().outcome == .desktop(json: "{}"))
     }
 
-    /// A `watch` from another build is refused like any request, before it counts as a watcher.
     @Test func aWatchFromAnotherBuildIsRefusedLikeAnyRequest() async throws {
         let path = SocketServerTests.temporaryPath()
         let server = try SocketServerTests.started(at: path, routing: SocketServerTests.bootedRuntime())
@@ -218,8 +205,7 @@ final class Collected: @unchecked Sendable {
         #expect(!server.isWatched(.desktop))
     }
 
-    /// The CLI's own client: every snapshot's JSON, as it comes, until the daemon goes — which it hears
-    /// as the stream ending, the one way `emira watch` exits.
+    /// The stream ending is the one way `emira watch` exits.
     @Test func theClientStreamsUntilTheDaemonGoes() async throws {
         let path = SocketServerTests.temporaryPath()
         let runtime = SocketServerTests.bootedRuntime()

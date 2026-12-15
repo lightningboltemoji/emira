@@ -1,8 +1,6 @@
 import CoreGraphics
 import Foundation
 
-/// Watches for input that isn't the director's: a person touching the mouse or keyboard mid-take
-/// spoils it, so the take stops there instead of typing into whatever they moved focus to.
 enum InputWatch {
     nonisolated(unsafe) private(set) static var interruption: String?
 

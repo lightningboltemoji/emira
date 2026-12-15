@@ -1,10 +1,3 @@
-# Two channels, one pipeline; both run the tests first.
-#
-#   push to main    →  the `tip` prerelease: a rolling build at a fixed asset name, so its download
-#                      URL never changes.
-#   push a `v*` tag →  that version, once. A human decides when; CI builds what the tag says.
-#
-# The tag is the version and nothing in the tree carries a number (IMPLEMENTATION.md §7).
 name: release
 
 on:
@@ -24,27 +17,23 @@ concurrency:
 jobs:
   release:
     runs-on: xcode-27
-    # Every credential the job needs lives here, and the ref that may reach them is `main` or a `v*`
-    # tag — a workflow run that is not one of the two channels cannot deploy at all.
+    # Holds every credential, and only `main` or a `v*` tag may reach it.
     environment: production
     env:
       GH_TOKEN: ${{ github.token }}
-      # Read once here so the signing steps can gate on `env.X != ''`. Absent, the build still
-      # publishes — ad-hoc signed and not notarized. The certificate is the self-signed `emira` one,
-      # as local builds use; it can't be notarized, so APPLE_* stay unset.
+      # Here so the steps can gate on `env.X != ''`; without them the build publishes ad hoc. The
+      # `emira` certificate is self-signed and can't be notarized, so APPLE_* stay unset.
       MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
       MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
       MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-      # `github.token` is scoped to this repository and cannot push to the tap; the app that can is
-      # gated on the same rule as signing.
+      # `github.token` can't push to the tap; the app that can is gated like signing.
       TAP_APP_CLIENT_ID: ${{ secrets.TAP_APP_CLIENT_ID }}
 
     steps:
-      # Full history and tags: `git describe` is the version, and a shallow clone has no tags to
-      # describe against.
+      # Full history: `git describe` is the version, and a shallow clone has no tags.
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -153,8 +142,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --title "$GITHUB_REF_NAME" $prerelease "dist/$ZIP_NAME"
 
-      # An installation token: scoped to the one repository the app is installed on, expiring in an
-      # hour, and revoked when the job ends. Nothing here is a credential a person holds or renews.
+      # An installation token: one repository, an hour, and revoked when the job ends.
       - name: Mint a token for the tap
         id: tap
         if: github.ref_type == 'tag' && !contains(github.ref_name, '-') && env.TAP_APP_CLIENT_ID != ''
@@ -166,12 +154,8 @@ jobs:
           repositories: homebrew-tap
           permission-contents: write
 
-      # A version becomes a cask; `tip` never does, because its cask pins nothing a build can change
-      # (`version :latest` / `sha256 :no_check` against a permalink). A semver prerelease is excluded
-      # by the rule that keeps it out of `latest`. The release above is already published when this
-      # runs, so a failure here leaves a good release with a stale cask — re-run, don't re-tag.
-      #
-      # A skipped step has no outputs, so the token is the whole gate.
+      # Runs after the release is published, so a failure leaves a good release with a stale cask:
+      # re-run, don't re-tag. A skipped step has no outputs, so the token is the whole gate.
       - name: Bump the Homebrew cask
         if: steps.tap.outputs.token != ''
         env:
@@ -184,13 +168,9 @@ jobs:
 
           brew trust --tap lightningboltemoji/tap
 
-          # The commit is the app's, so it is authored as the app: its bot account's numeric id is
-          # what makes the noreply address resolve to that identity rather than to nobody. The
-          # address is still valid without it, and an unattributed commit is not worth failing a
-          # cask bump that the published release is already waiting on — so the id is optional
-          # (`${uid:+$uid+}` is "$uid+, or nothing at all if $uid is empty").
-          # `|| uid=` and not `|| true` inside: a failing `gh api` prints the error body to stdout,
-          # so the substitution succeeds at capturing it and only the exit status says otherwise.
+          # Authored as the app: its bot account's id makes the noreply address resolve to it. The id
+          # is optional, since an unattributed commit isn't worth failing the bump. `|| uid=` rather
+          # than `|| true` inside: a failing `gh api` prints its error body to stdout.
           uid="$(gh api "/users/$TAP_APP_SLUG%5Bbot%5D" --jq .id 2>/dev/null)" || uid=""
           git -C "$dir" config user.name  "$TAP_APP_SLUG[bot]"
           git -C "$dir" config user.email "${uid:+$uid+}$TAP_APP_SLUG[bot]@users.noreply.github.com"

@@ -3,16 +3,11 @@ import Testing
 import EmiraMotion
 @testable import EmiraCore
 
-// The reducer half of the "ghost window" report: three ways a window can end up on the strip without
-// its real counterpart following, or off the strip with focus stuck on it.
-
 @Suite struct GhostWindowTests {
 
     static let display = Rect(x: 0, y: 0, width: 1000, height: 800)
     static let half = Config(widthPresets: PresetCycle([.proportion(0.5)]))
     static let full = Config(widthPresets: PresetCycle([.proportion(1.0)]))
-    /// `half`, but snapping — the supported configuration on a machine with no Screen Recording grant.
-    /// Used where the assertion is about *where* the strip lands, not how it gets there.
     static let halfSnap = Config(widthPresets: PresetCycle([.proportion(0.5)]),
                                  transitionMode: .off)
 
@@ -28,7 +23,6 @@ import EmiraMotion
                        role: role, frame: frame)
     }
 
-    /// Drive a state to rest — answer every capture, land every set, tick until settled.
     static func settle(_ start: State, _ effects: [Effect] = []) -> State {
         var s = start
         var queue = effects
@@ -56,8 +50,8 @@ import EmiraMotion
         return s
     }
 
-    /// As `EngineFix.run`: an arrival that *opened* a transition is driven to rest, because building
-    /// a world is setup rather than the thing under test. One that joined a live transition is not.
+    /// As `EngineFix.run`: an arrival that opened a transition is driven to rest, and one that joined a
+    /// live transition isn't.
     static func run(_ start: State, _ events: [Event]) -> (State, [Effect]) {
         var s = start
         var fx: [Effect] = []
@@ -96,16 +90,13 @@ import EmiraMotion
                               .windowCreated(Self.snap(3))])
         #expect(s.layout.columns.count == 3)
 
-        // A window with a non-standard role — a dialog, or one whose AX subrole read came back
-        // unreadable. It is recorded in World and correctly gets no column...
         (s, _) = Self.run(s, [.windowCreated(Self.snap(9, role: .other))])
         #expect(s.layout.columns.count == 3)
 
-        // ...but it can still take focus: activating an app surfaces whichever window is AXMain.
+        // Activating an app surfaces whichever window is AXMain, whatever its role.
         (s, _) = Self.run(s, [.focusChanged(WindowId(9), origin: .system)])
         #expect(s.world.focusedWindow == WindowId(9))
 
-        // `right` re-enters at the left edge, `left` at the right edge — and both actually move.
         let (rightward, rightFx) = Engine.reduce(s, .command(.focus(.right)))
         #expect(rightward.world.focusedWindow == rightward.layout.columns.first?.windowIds.first)
         #expect(rightFx.contains { if case .focus = $0 { return true }; return false })
@@ -113,7 +104,6 @@ import EmiraMotion
         let (leftward, _) = Engine.reduce(s, .command(.focus(.left)))
         #expect(leftward.world.focusedWindow == leftward.layout.columns.last?.windowIds.first)
 
-        // And from there navigation works normally: stepping right reaches the far column.
         var walk = rightward
         (walk, _) = Self.run(walk, [.command(.focus(.right)), .command(.focus(.right))])
         #expect(walk.world.focusedWindow == walk.layout.columns.last?.windowIds.first,
@@ -123,8 +113,7 @@ import EmiraMotion
     // A refused write invalidates the optimistic frame it was supposed to confirm
 
     @Test func aFailedPlacementIsReIssuedRatherThanSkippedForever() {
-        // Snapping, because this is about the placement *diff*: the sets want to be in the same batch as
-        // the event rather than arriving later at a cover's raise.
+        // Snapping, so the sets land in the event's own batch rather than at a cover's raise.
         var s = Self.booted(Self.halfSnap)
         let natural = Rect(x: 300, y: 300, width: 200, height: 200)
         var fx: [Effect] = []
@@ -133,19 +122,15 @@ import EmiraMotion
         let target = Self.placement(of: WindowId(2), in: fx)
         #expect(target != nil, "first placement is emitted")
 
-        // The app refused the write and could not be read back either, so the only thing that arrives
-        // is `axFailed` — no corrected frame. The core records that it does not know where the window is.
         (s, _) = Self.run(s, [.axFailed(WindowId(2))])
         #expect(s.world.unverified.contains(WindowId(2)))
 
-        // The next real event re-issues the set instead of trusting the guess.
         var retried: [Effect] = []
         (s, retried) = Engine.reduce(s, .dragEnded)
         #expect(Self.placement(of: WindowId(2), in: retried) == target, "re-aimed at the same target")
         #expect(!s.world.unverified.contains(WindowId(2)), "asking again clears the mark")
 
-        // And a window that never failed is still diffed away — this did not turn placement into a
-        // broadcast.
+        // A window that never failed is still diffed away.
         #expect(Self.placement(of: WindowId(1), in: retried) == nil)
     }
 
@@ -157,7 +142,6 @@ import EmiraMotion
         #expect(s.layout.columns.map(\.windowIds) == [[WindowId(1)], [WindowId(2)], [WindowId(3)]],
                 "each arrival opened beside the one that had focus, so they chain left to right")
 
-        // Go back to the first column and open another: it lands immediately to its right.
         (s, _) = Self.run(s, [.focusChanged(WindowId(1), origin: .system), .windowCreated(Self.snap(4))])
         #expect(s.layout.columns.map(\.windowIds)
                 == [[WindowId(1)], [WindowId(4)], [WindowId(2)], [WindowId(3)]])
@@ -165,9 +149,8 @@ import EmiraMotion
     }
 
     @Test func aNewWindowStillOpensBesideTheFocusedColumnWhenFocusWentNilFirst() {
-        // The product's actual event order: an app focuses its brand-new window *before* emira has
-        // adopted it, so the observer resolves that element to no id and `focusChanged(nil)` lands first.
-        // Anchoring on live focus alone appends every ⌘N at the far end; `lastTiledFocus` survives it.
+        // The real order: an app focuses its new window before emira adopts it, so `focusChanged(nil)`
+        // lands first.
         var s = Self.booted()
         (s, _) = Self.run(s, (1...3).map { .windowCreated(Self.snap($0)) })
         (s, _) = Self.run(s, [.focusChanged(WindowId(1), origin: .system)])
@@ -183,7 +166,6 @@ import EmiraMotion
         var s = Self.booted()
         (s, _) = Self.run(s, (1...2).map { .windowCreated(Self.snap($0)) })
 
-        // A third window, opened by its app somewhere of the app's choosing.
         let opened = Rect(x: 420, y: 260, width: 700, height: 500)
         var fx: [Effect] = []
         (s, fx) = Engine.reduce(s, .windowCreated(Self.snap(3, frame: opened)))
@@ -192,8 +174,7 @@ import EmiraMotion
         #expect(fx.contains { if case .capture(_, WindowId(3), _) = $0 { return true }; return false },
                 "so it needs a still of its own")
 
-        // The seeded displacement is what makes the raise seamless: the newcomer's first animated
-        // frame reproduces the frame its layer was captured at, rather than jumping to its column.
+        // The seeded displacement makes the first frame the one its layer was captured at.
         let metrics = s.metrics()!
         let natural = s.layout.naturalFrames(scrollOffset: s.viewport.offset.current,
                                              metrics: metrics)[WindowId(3)]
@@ -201,7 +182,6 @@ import EmiraMotion
         let first = natural!.displaced(by: s.motion.displacement(of: WindowId(3)))
         #expect(Self.approx(first, opened), "first frame \(first) should be the opened frame \(opened)")
 
-        // And it settles onto the layout's answer, which is a real column.
         let settled = Self.settle(s, fx)
         #expect(settled.motion.displacement(of: WindowId(3)) == .zero)
         #expect(settled.layout.columnIndex(ofWindow: WindowId(3)) != nil)
@@ -214,9 +194,7 @@ import EmiraMotion
 
     // The viewport never rests looking past the end of the strip
 
-    /// Scroll to the far right, then close columns the viewport is *not* focused on. Focus survives,
-    /// so nothing on this path asks to reveal anything — which is exactly how the offset is left
-    /// describing a strip that no longer exists.
+    /// Focus survives these closes, so nothing on this path asks to reveal anything.
     private static func strandedViewport(windows: Int, closing: [UInt64],
                                          config: Config = halfSnap) -> State {
         var s = booted(config)
@@ -236,16 +214,13 @@ import EmiraMotion
         #expect(s.viewport.offset.current <= maxOffset + 0.5,
                 "rests at \(s.viewport.offset.current), strip allows at most \(maxOffset)")
 
-        // The concrete symptom: with the viewport off the end, columns that would fit on screen are
-        // parked at their 1 px slivers beside empty desktop instead.
+        // Off the end, columns that would fit on screen are parked beside empty desktop.
         let visible = s.layout.visibleWindowIds(scrollOffset: s.viewport.offset.current,
                                                 metrics: metrics)
         #expect(visible.count == 2, "both columns the viewport can hold are on screen, not parked")
     }
 
     @Test func theCollapseIsAnimatedAndAimsAtTheClampedOffset() {
-        // The same departure with a cover available: the viewport must still be *heading* inside the
-        // strip, and the survivors must be under a transition rather than teleported.
         let s = Self.strandedViewport(windows: 6, closing: [1, 2, 3], config: Self.half)
         #expect(s.motion.isTransitioning, "closing a column opens the signature transition")
 
@@ -257,8 +232,6 @@ import EmiraMotion
         #expect(s.viewport.offset.current > s.viewport.offset.target,
                 "and it is still travelling — the collapse is motion, not a jump")
 
-        // Every surviving column is lagging behind where the layout now puts it, which is the
-        // displacement that *is* the collapse.
         let lagging = s.layout.allWindowIds.filter { s.motion.displacement(of: $0) != .zero }
         #expect(!lagging.isEmpty, "survivors are displaced, decaying to zero")
     }
@@ -267,11 +240,9 @@ import EmiraMotion
         var s = Self.booted(Self.halfSnap)
         (s, _) = Self.run(s, (1...4).map { .windowCreated(Self.snap($0)) })
 
-        // Focus the third column, then close it: focus takes the column that slid into its place.
         (s, _) = Self.run(s, [.focusChanged(WindowId(3), origin: .system), .windowDestroyed(WindowId(3))])
         #expect(s.world.focusedWindow == WindowId(4), "the right neighbour, not window 1")
 
-        // Close the last column: there is no right neighbour, so the left one takes over.
         (s, _) = Self.run(s, [.windowDestroyed(WindowId(4))])
         #expect(s.world.focusedWindow == WindowId(2))
     }
@@ -279,7 +250,6 @@ import EmiraMotion
     @Test func closingAStackedWindowKeepsFocusInItsOwnColumn() {
         var s = Self.booted(Self.halfSnap)
         (s, _) = Self.run(s, (1...3).map { .windowCreated(Self.snap($0)) })
-        // Pull window 2 into window 1's column, so column 0 is a two-window stack.
         (s, _) = Self.run(s, [.focusChanged(WindowId(2), origin: .system), .command(.consumeOrExpel(.left))])
         #expect(s.layout.columns.first?.windowIds.count == 2)
 
@@ -294,10 +264,8 @@ import EmiraMotion
                 "one column is narrower than the viewport, so there is nowhere to be but the start")
     }
 
-    /// Closing the *last* column, from the far right — the one departure that displaces nothing. Every
-    /// survivor keeps the strip position it had (only the strip got shorter), so the whole motion is the
-    /// viewport's own clamp, and a guard asking "did anything move on the strip?" answers no while the
-    /// user is about to watch every window on screen jump right by a column.
+    /// The one departure that displaces nothing: the whole motion is the viewport's clamp, so a guard
+    /// asking whether anything moved on the strip would answer no.
     @Test func closingTheLastColumnScrollsBackInMotion() {
         var s = Self.booted(Self.half)
         var fx: [Effect] = []
@@ -315,7 +283,6 @@ import EmiraMotion
         #expect(abs(s.viewport.offset.current - before) <= 0.5,
                 "and starting from where the viewport already was — the collapse is motion, not a jump")
 
-        // It really does arrive, and exactly where the snapping configuration puts it at once.
         let settled = Self.settle(s, fx)
         let metrics = settled.metrics()!
         #expect(abs(settled.viewport.offset.current
@@ -335,15 +302,13 @@ import EmiraMotion
         (s, fx) = Engine.reduce(s, .command(.focus(.left)))
         #expect(s.motion.isTransitioning, "a scroll transition is open")
 
-        // Raise the cover and put it on screen, so the session is past `.capturing` and `.raising` —
-        // the state a real ⌘N lands in.
+        // Past capturing and raising: the state a real ⌘N lands in.
         for id in fx.compactMap({ if case .capture(_, let w, _) = $0 { return w }; return nil }) {
             (s, _) = Engine.reduce(s, .captureReady(id))
         }
         (s, _) = Engine.reduce(s, .coverOnScreen(MonitorId(1)))
         #expect(s.motion.isCovered(on: s.monitors.focused))
 
-        // A new window is adopted while it runs.
         (s, fx) = Engine.reduce(s, .windowCreated(Self.snap(3)))
         #expect(s.layout.columns.count == 3, "it joined the strip")
         #expect(Self.placement(of: WindowId(3), in: fx) != nil,

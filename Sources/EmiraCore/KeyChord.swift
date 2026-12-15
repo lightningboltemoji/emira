@@ -1,13 +1,9 @@
 import Foundation
 
-// The surface syntax of a key combination — how `cmd-alt-h` is written down, read back, and spelled
-// again. `Key` is exhaustive here so `cmd-alt-zz` is refused by `Config.parse` with a line number,
-// rather than failing later at hotkey-registration time. A chord names a physical key *position*, not
-// a character: on a non-QWERTY layout `alt-h` is the key where H sits on ANSI. Spelling is words
-// separated by `-`, modifiers first in any order, re-emitted in 🌐⌃⌥⇧⌘ order, lower-case and strict.
+// A chord names a physical key position, not a character: on any layout, `alt-h` is the key where H
+// sits on ANSI.
 
-/// The five modifier keys a binding may carry. An `OptionSet` because the empty set is meaningful
-/// (`f13` alone is a legitimate binding). No left/right distinction — the hotkey registry makes none.
+/// No left/right distinction: the hotkey registry makes none.
 public struct KeyModifiers: OptionSet, Sendable, Hashable, Codable {
     public let rawValue: Int
     public init(rawValue: Int) { self.rawValue = rawValue }
@@ -17,22 +13,15 @@ public struct KeyModifiers: OptionSet, Sendable, Hashable, Codable {
     public static let shift   = KeyModifiers(rawValue: 1 << 2)
     public static let command = KeyModifiers(rawValue: 1 << 3)
 
-    /// The fn (🌐) key. The Carbon registry has no bit for it and silently matches the *bare* key if
-    /// handed one, so a chord carrying `.function` is bound through an event tap instead. The two
-    /// registries divide on exactly this flag; `SplitHotkeyBinder` is where that happens.
     public static let function = KeyModifiers(rawValue: 1 << 4)
 
-    /// Canonical spelling order, macOS's own 🌐⌃⌥⇧⌘ — what re-emits `cmd-alt-h` and `alt-cmd-h` alike.
-    ///
-    /// Public because it is also the order a *control* has to lay its modifiers out in, and the order
-    /// is not the settings window's to pick: four chips in a second order would be a second opinion
-    /// about a spelling this type already fixes.
+    /// macOS's own order, 🌐⌃⌥⇧⌘, which a control laying out modifiers follows too.
     public static let canonical: [(modifier: KeyModifiers, word: String)] = [
         (.function, "fn"),
         (.control, "ctrl"), (.option, "alt"), (.shift, "shift"), (.command, "cmd"),
     ]
 
-    /// Every accepted spelling. Aliases live here and nowhere else — key *names* have one spelling each.
+    /// Aliases live here and nowhere else: a key name has one spelling.
     private static let words: [(word: String, modifier: KeyModifiers)] = [
         ("ctrl", .control), ("control", .control),
         ("alt", .option), ("opt", .option), ("option", .option),
@@ -41,43 +30,31 @@ public struct KeyModifiers: OptionSet, Sendable, Hashable, Codable {
         ("fn", .function), ("globe", .function),
     ]
 
-    /// The modifier a word names, or `nil` if it doesn't name one (in which case it must be the key).
     static func named(_ word: String) -> KeyModifiers? {
         words.first { $0.word == word }?.modifier
     }
 }
 
-/// The keys a binding can name — a *closed* vocabulary, so an unknown one is a config diagnostic; the
-/// raw value is the spelling a user writes. Two surprises: `backspace` is the key labelled "delete" on
-/// a Mac keyboard and `delete` is forward-delete (⌦); and punctuation is named, never typed (`minus`,
-/// `period`, `slash`), because `-` is the chord separator and `alt--` cannot mean what it looks like.
+/// `backspace` is the key a Mac labels delete, and `delete` is ⌦. Punctuation is named, never typed,
+/// since `-` separates the words of a chord.
 public enum Key: String, Sendable, Hashable, Codable, CaseIterable {
-    // Letters. The physical ANSI positions, not the characters the layout produces.
     case a, b, c, d, e, f, g, h, i, j, k, l, m
     case n, o, p, q, r, s, t, u, v, w, x, y, z
 
-    // Digits. A Swift case name can't start with a digit, so the *spelling* is the raw value.
     case digit0 = "0", digit1 = "1", digit2 = "2", digit3 = "3", digit4 = "4"
     case digit5 = "5", digit6 = "6", digit7 = "7", digit8 = "8", digit9 = "9"
 
-    // Function keys. F13–F20 are the classic "bind something unmodified" keys: nothing else claims them.
     case f1, f2, f3, f4, f5, f6, f7, f8, f9, f10
     case f11, f12, f13, f14, f15, f16, f17, f18, f19, f20
 
-    // Arrows.
     case left, right, up, down
 
-    // Whitespace, editing and navigation.
     case enter, tab, space, escape, backspace, delete
     case home, end, pageup, pagedown
 
-    // Punctuation, by name (see the type's note).
     case minus, equal, leftbracket, rightbracket, backslash
     case semicolon, quote, comma, period, slash, backtick
 
-    /// Keys macOS reports the fn flag on when they are pressed *alone* — AppKit's "function key"
-    /// class, which the window server marks whether or not fn is held. `fn` cannot qualify one: the
-    /// flag carries no information, so the binding would take the bare key. `parse` refuses it.
     public var isFunctionClass: Bool {
         switch self {
         case .left, .right, .up, .down,
@@ -90,20 +67,6 @@ public enum Key: String, Sendable, Hashable, Codable, CaseIterable {
         }
     }
 
-    /// This key's virtual key code — its *physical position*, which is what both the hotkey registry
-    /// and a recorded press speak in. `0x04` is the key where H sits on US layout, whatever it types
-    /// elsewhere.
-    ///
-    /// **Hex rather than `kVK_*`, and here rather than beside the registry that spends it.** The
-    /// package's hard rule is that nothing below imports a framework and `EmiraCore` is Foundation-only,
-    /// so a table spelled in Carbon's constants cannot live where both consumers can reach it — and the
-    /// alternative, a second table in the module that records keystrokes, is exactly the silent
-    /// transposition this is arranged to prevent. What the spelling bought was checkability against
-    /// Apple's header; `HotkeyTests` now checks it, entry by entry, against those same constants, plus
-    /// the injectivity the spelling never gave us. Checked beats checkable.
-    ///
-    /// A `switch` rather than a table literal, so a `Key` added without a code is a compile error here
-    /// rather than a trap the first time somebody binds it.
     public var virtualKeyCode: UInt16 {
         switch self {
         case .a: return 0x00
@@ -174,8 +137,7 @@ public enum Key: String, Sendable, Hashable, Codable, CaseIterable {
         case .tab:    return 0x30
         case .space:  return 0x31
         case .escape: return 0x35
-        // The key a Mac keyboard *labels* "delete" is `kVK_Delete`, and ⌦ is `kVK_ForwardDelete`; this
-        // type names them `backspace` and `delete`. The two conventions meet here.
+        // `kVK_Delete` is the key a Mac labels delete, which this type calls `backspace`.
         case .backspace: return 0x33
         case .delete:    return 0x75
 
@@ -198,26 +160,17 @@ public enum Key: String, Sendable, Hashable, Codable, CaseIterable {
         }
     }
 
-    /// The key at a virtual key code, or `nil` for a position this vocabulary has no name for — which is
-    /// what a recorder answers a press with, and what makes an unnameable key a refusal by name rather
-    /// than a binding that silently never fires.
-    ///
-    /// **Derived from `virtualKeyCode`, never written twice.** A second table would be free to disagree
-    /// with the first, and the disagreement is invisible: the chord would register against one physical
-    /// key and be displayed as another.
+    /// Derived from `virtualKeyCode`, never written twice, so a chord can't register as one key and
+    /// display as another.
     public init?(virtualKeyCode code: UInt16) {
         guard let key = Self.named[code] else { return nil }
         self = key
     }
 
-    /// The forward table read backwards. A transposition collapses two entries into one, so this is
-    /// shorter than `allCases` exactly when the map is not injective — which is what `HotkeyTests`
-    /// checks, rather than trapping here at first use.
     private static let named: [UInt16: Key] = Dictionary(
         allCases.map { ($0.virtualKeyCode, $0) }, uniquingKeysWith: { first, _ in first })
 
-    /// The name of the key a punctuation character sits on. Not a second spelling — `parse` never
-    /// accepts these; it exists so the diagnostic for `cmd-alt-.` can name `period`.
+    /// For the diagnostic only: `parse` never accepts these.
     static func name(forCharacter character: String) -> String? {
         switch character {
         case "=":  return Key.equal.rawValue
@@ -235,24 +188,15 @@ public enum Key: String, Sendable, Hashable, Codable, CaseIterable {
     }
 }
 
-/// Why a string couldn't be read as a key combination. `ConfigSyntax` folds the `description` into a
-/// `path:line:` diagnostic.
+/// `ConfigSyntax` prefixes `description` with `path:line:`.
 public enum KeyChordSyntaxError: Error, Equatable, CustomStringConvertible {
-    /// Nothing at all — an empty key in the `[keys]` table.
     case empty
-    /// A `-` with nothing on one side of it. Almost always someone spelling the minus key literally.
     case emptyWord
-    /// A word that names neither a modifier nor a key — the ordinary typo.
     case unknownWord(String)
-    /// A punctuation key typed as itself (`cmd-alt-.`) rather than by name.
     case punctuationNeedsItsName(character: String, name: String)
-    /// Modifiers only: `cmd-alt` is a chord with no key in it.
     case noKey(String)
-    /// Two key names in one chord — a binding fires on one key.
     case multipleKeys(String, String)
-    /// The same modifier twice.
     case repeatedModifier(String)
-    /// `fn` on a key that already reports the fn flag by itself — `fn-left` would take the left arrow.
     case functionCannotQualify(String)
 
     public var description: String {
@@ -278,9 +222,6 @@ public enum KeyChordSyntaxError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// One key combination: a set of modifiers plus the key they qualify. `Hashable` because the schema
-/// detects two spellings of one chord by putting them in a set. Its `Codable` form is the spelling,
-/// not the bitfield, so an `emira debug` dump reads back as `"chord": "ctrl-alt-h"`.
 public struct KeyChord: Sendable, Hashable, Equatable, Codable, CustomStringConvertible {
     public let modifiers: KeyModifiers
     public let key: Key
@@ -290,14 +231,11 @@ public struct KeyChord: Sendable, Hashable, Equatable, Codable, CustomStringConv
         self.key = key
     }
 
-    /// The canonical spelling: modifiers in ⌃⌥⇧⌘ order, then the key. `parse` accepts this back.
     public var description: String {
         let words = KeyModifiers.canonical.filter { modifiers.contains($0.modifier) }.map(\.word)
         return (words + [key.rawValue]).joined(separator: "-")
     }
 
-    /// Read a chord from its written form (`"cmd-alt-h"`, `"f13"`, `"shift-comma"`). Strict, lower-case.
-    /// - Throws: `KeyChordSyntaxError`, whose `description` is already a printable diagnostic.
     public static func parse(_ text: String) throws -> KeyChord {
         guard !text.isEmpty else { throw KeyChordSyntaxError.empty }
 
@@ -308,8 +246,8 @@ public struct KeyChord: Sendable, Hashable, Equatable, Codable, CustomStringConv
         for word in text.split(separator: "-", omittingEmptySubsequences: false).map(String.init) {
             guard !word.isEmpty else { throw KeyChordSyntaxError.emptyWord }
             if let modifier = KeyModifiers.named(word) {
-                // A modifier after the key is accepted (`h-cmd` is odd but unambiguous); a repeat is a
-                // typo that would otherwise work silently.
+                // `h-cmd` is accepted, odd but unambiguous; a repeat is a typo that would otherwise
+                // pass.
                 guard !modifiers.contains(modifier) else {
                     throw KeyChordSyntaxError.repeatedModifier(word)
                 }
@@ -334,8 +272,6 @@ public struct KeyChord: Sendable, Hashable, Equatable, Codable, CustomStringConv
         return KeyChord(modifiers, key)
     }
 
-    // Codable (as the spelling)
-
     public init(from decoder: Decoder) throws {
         let text = try decoder.singleValueContainer().decode(String.self)
         do {
@@ -352,8 +288,7 @@ public struct KeyChord: Sendable, Hashable, Equatable, Codable, CustomStringConv
     }
 }
 
-/// A chord bound to a command — one line of the config file's `[keys]` table. Held in an array, not a
-/// `[KeyChord: Command]` dictionary: file order is registration order, and nothing looks one up.
+/// In an array, not keyed by chord: file order is registration order.
 public struct KeyBinding: Sendable, Equatable, Codable {
     public let chord: KeyChord
     public let command: Command
@@ -363,10 +298,6 @@ public struct KeyBinding: Sendable, Equatable, Codable {
         self.command = command
     }
 
-    /// The command as the file spells it — `"focus left"`, the binding's own right-hand side.
-    ///
-    /// A *spelled* view of the binding, so a surface that may read the vocabulary but not the reducer's
-    /// input can show what a chord does. `Cue` established the pattern; `Command.parse(line:)` takes it
-    /// back.
+    /// As the file spells it, for a surface that reads the vocabulary but not `Command`.
     public var spelling: String { command.words.joined(separator: " ") }
 }

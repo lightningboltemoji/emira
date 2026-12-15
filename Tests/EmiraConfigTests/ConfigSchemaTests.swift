@@ -3,31 +3,18 @@ import Testing
 import EmiraCore
 @testable import EmiraConfig
 
-// The schema as a table, tested for the two things that being a table is *for*: that the document it
-// generates is the file it describes, and that nothing can be added to `Config` without saying how it
-// is configured.
-//
-// `ConfigSyntaxTests` is the behavioural net under all of this and it did not change when the reader
-// stopped being straight-line statements. What is here is what only a table can be asked.
+// What being a table is for: the document it generates is the file it describes, and nothing can be
+// added to `Config` without saying how it is configured.
 
 @Suite struct ConfigSchemaTests {
 
-    /// The repo root, from this file rather than from a working directory or `$HOME`: the suite has to
-    /// stay hermetic, and `swift test` is run from more than one place.
+    /// From this file rather than the working directory, since `swift test` is run from more than one
+    /// place.
     static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    /// The golden file. Generated means it cannot drift from the reader; golden means it cannot change
-    /// without a human reading the diff — and it is the file the README sends people to.
-    ///
-    /// `make example` regenerates it, by setting `EMIRA_UPDATE_GOLDEN` and running this test as the
-    /// generator: the schema reader writes the file it is otherwise checked against, so there is no
-    /// second copy of the rendering to keep in step. The diff a human is meant to read is then
-    /// `git diff` rather than a failure message.
-    ///
-    /// Opt-in, and deliberately not something CI sets. A suite that repaired itself on the way past
-    /// would answer "do the tests pass?" differently on a second run — and a CI retry would go green
-    /// with a modified tree, laundering a stale file into main.
+    /// `make example` runs this as the generator. CI never sets `EMIRA_UPDATE_GOLDEN`: a retry would go
+    /// green with a modified tree.
     @Test func theGeneratedDocumentIsTheGoldenFile() throws {
         let file = Self.root.appendingPathComponent("config.example.toml")
         let updating = ProcessInfo.processInfo.environment["EMIRA_UPDATE_GOLDEN"]
@@ -41,15 +28,13 @@ import EmiraCore
         """)
     }
 
-    /// The document is a config file, not prose about one — including the four hand-written blocks,
-    /// whose spellings are checked here rather than by the eye that typed them.
+    /// The four hand-written blocks included, whose spellings nothing else checks.
     @Test func theDocumentParses() throws {
         _ = try Config.parse(ConfigSchema.document)
     }
 
-    /// …and it is the *defaults*, so a file that says none of it means exactly what it says. Everything
-    /// but the three sections that have no default: no chord is bound, no rule exists and no display is
-    /// named until asked.
+    /// The three sections with no default are copied across: no chord is bound, no rule exists and no
+    /// display is named until asked.
     @Test func theDocumentSaysNothingButTheDefaults() throws {
         let parsed = try Config.parse(ConfigSchema.document)
         var expected = Config()
@@ -63,8 +48,7 @@ import EmiraCore
         #expect(parsed.displays.count == 2)
     }
 
-    /// Every setting reaches the document, so a new entry cannot be added without being documented. Its help
-    /// is read back across the comment lines the document wraps it onto.
+    /// A setting's help is read back across the comment lines the document wraps it onto.
     @Test func everySettingIsWrittenDown() {
         let unwrapped = ConfigSchema.document.replacingOccurrences(of: "\n# ", with: " ")
         for setting in ConfigSchema.settings {
@@ -77,29 +61,19 @@ import EmiraCore
 
     // Every field of `Config` has a config story
 
-    /// The stored properties of `Config`, by name, described well enough to compare two of them. The
-    /// compiler can't check that a field is reachable from the file, so this does — the same trick
-    /// `CommandSyntax.swift` notes for the verb table.
+    /// The compiler can't check that a field is reachable from the file, so this suite does.
     static func fields(of config: Config) -> [String: String] {
         Dictionary(uniqueKeysWithValues: Mirror(reflecting: config).children.compactMap { child in
             child.label.map { ($0, String(describing: child.value)) }
         })
     }
 
-    /// **Empty, and that is the claim**: every stored property of `Config` is either a schema entry or
-    /// one of the four sections the table doesn't describe. A field added here needs a reason in
-    /// writing, and the bar is that the file genuinely may not decide it — the struts were the last
-    /// entry, and they left `Config` entirely rather than staying as an exemption, because they are per
-    /// display and live (`MonitorInfo.struts`).
+    /// Empty, and that is the claim. A field added here needs a reason in writing, and the bar is that
+    /// the file genuinely may not decide it.
     static let notKeys: Set<String> = []
 
-    /// A file that disagrees with the default about *everything*: every schema entry and every bespoke
-    /// surface, both driven off their own lists. Any field of `Config` still at its default after
-    /// reading it is a field with no way to configure it.
-    ///
-    /// **Nothing is spelled out here any more.** This test used to *be* the list of what claims a field
-    /// — three fragments typed into a string — which meant a surface could claim one here and be
-    /// invisible everywhere else, which is what `outer-gap` was.
+    /// A file that disagrees with every default, built off the schema and the bespoke list: any field
+    /// of `Config` still at its default after reading it has no way to be configured.
     @Test func everyFieldOfConfigIsCoveredClaimedOrExcluded() throws {
         var tables: [(name: String, lines: [String])] = []
         for setting in ConfigSchema.settings {
@@ -109,8 +83,6 @@ import EmiraCore
             if tables.last?.name != setting.table { tables.append((setting.table, [])) }
             tables[tables.endIndex - 1].lines.append("\(setting.name) = \(value.spelled)")
         }
-        // A surface written inside a table the settings already opened joins it; one that opens a header
-        // of its own follows them all. The document places them the same way, off the same list.
         for surface in ConfigSchema.bespoke {
             guard let table = surface.table,
                   let i = tables.firstIndex(where: { $0.name == table }) else { continue }
@@ -133,9 +105,8 @@ import EmiraCore
 
     // The bespoke list
 
-    /// Every surface on it carries what a consumer needs to place it, and says why it is there. The
-    /// reason is checked because it is the only thing standing between "the table cannot describe this"
-    /// and "nobody got round to it".
+    /// The reason is checked because it is the only thing standing between "the table cannot describe
+    /// this" and "nobody got round to it".
     @Test func everyBespokeSurfaceIsDescribed() {
         for surface in ConfigSchema.bespoke {
             #expect(!surface.label.isEmpty, "\(surface.key) has no label")
@@ -146,9 +117,8 @@ import EmiraCore
         #expect(ConfigSchema.bespoke.count <= 4)
     }
 
-    /// A surface goes somewhere real: `after` names a setting that exists, sits in the same table and
-    /// the same section, and is not behind the disclosure — a row placed after a dial would be inside
-    /// the advanced group in the panel and outside it in the document.
+    /// A row placed after a dial would be inside the advanced group in the panel and outside it in the
+    /// document.
     @Test func everySurfacesPlacementNamesSomethingItCanFollow() throws {
         for surface in ConfigSchema.bespoke {
             guard let after = surface.after else {
@@ -164,8 +134,7 @@ import EmiraCore
         }
     }
 
-    /// No surface is also a setting, in either direction — two entries for one key would be two
-    /// opinions about what writes it.
+    /// Two entries for one key would be two opinions about what writes it.
     @Test func aSurfaceIsNotAlsoASetting() {
         for surface in ConfigSchema.bespoke {
             #expect(ConfigSchema.setting(for: surface.key) == nil,
@@ -183,8 +152,8 @@ import EmiraCore
         }
     }
 
-    /// A legal value for `setting` that isn't its default, built off the entry's `kind` alone — so a
-    /// new setting is exercised by the test above without being named in it.
+    /// A legal value that isn't the default, built off the entry's `kind` alone, so a new setting is
+    /// exercised without being named.
     static func disagreeing(with setting: Setting) -> TOMLValue {
         switch setting.kind {
         case .toggle:
@@ -202,9 +171,7 @@ import EmiraCore
 
     // A value from a word
 
-    /// The round trip that makes `emira config get` and `emira config set` the same vocabulary: what a
-    /// setting prints is what it reads. Driven off the table, so a new entry is exercised without being
-    /// named — and off `disagreeing`, so it is exercised on a value that isn't the default's spelling.
+    /// What makes `emira config get` and `emira config set` one vocabulary.
     @Test func everySettingReadsBackWhateverItPrints() throws {
         for setting in ConfigSchema.settings {
             for value in [setting.defaultValue, Self.disagreeing(with: setting)] {
@@ -215,8 +182,7 @@ import EmiraCore
         }
     }
 
-    /// A word refused by the *codec*, so the complaint is the file's own sentence rather than a second
-    /// one written for the command line. The line is dropped by the caller: there isn't one.
+    /// The file's own sentence rather than a second one written for the command line.
     @Test func aWordThatIsNotTheKindIsRefusedInTheFilesWords() throws {
         func refusal(_ key: String, _ text: String) -> String? {
             guard let setting = ConfigSchema.setting(for: key) else { return "no such setting" }
@@ -255,8 +221,7 @@ import EmiraCore
         }
     }
 
-    /// The table is the whole of what a key can name. The three sections it doesn't describe are on the
-    /// wrong side of it on purpose: they are edited as blocks, not one value at a time.
+    /// The sections the table doesn't describe are edited as blocks, not one value at a time.
     @Test func onlyTheTablesOwnKeysResolve() {
         for setting in ConfigSchema.settings {
             #expect(ConfigSchema.setting(for: setting.key)?.key == setting.key)
@@ -269,10 +234,8 @@ import EmiraCore
 
     // The table's own shape
 
-    /// A `Kind` case nothing spells is a shape the table carries for free — the cases are the forms a TOML
-    /// value comes in, so *used at all* is the test and a census of the settings is not. The four are
-    /// listed by hand, `Kind` having associated values and so no `CaseIterable`: **a fifth case must be
-    /// added to the list as well as to the switch, or it goes unchecked.**
+    /// Listed by hand, `Kind` having associated values and so no `CaseIterable`: a fifth case must be
+    /// added to the list as well as to the switch, or it goes unchecked.
     @Test func everyKindCaseServesASetting() {
         var uses: [String: Int] = [:]
         for setting in ConfigSchema.settings {
@@ -290,8 +253,7 @@ import EmiraCore
         }
     }
 
-    /// Keys are unique, and each is spelled under a table the reader accepts. A duplicate would make
-    /// the second entry dead code: `take` is destructive, so the first one wins and nothing says so.
+    /// A duplicate would be dead code: `take` is destructive, so the first one wins and nothing says so.
     @Test func everyKeyIsDistinctAndSitsInADeclaredTable() {
         var seen: Set<String> = []
         for setting in ConfigSchema.settings {

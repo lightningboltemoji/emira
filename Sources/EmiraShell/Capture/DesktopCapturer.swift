@@ -5,43 +5,15 @@ import Foundation
 import ScreenCaptureKit
 import EmiraCore
 
-// The desktop photograph a scrim is drawn from: one display with **every window** taken out of it.
-//
-// It is a third filter beside the two in `SCKCapturer`, and the difference from the cover's base is the
-// whole of why it is not that. A base excludes only the windows a transition animates, so it carries
-// every window that is not moving — which is exactly right for a cover, and exactly wrong here: a scrim
-// draws what is *behind* a window, and a photograph holding the other windows would put them back on
-// top of the one you are looking through.
-//
-// **Everything at layer 0 and above goes**, whoever owns it. Our own overlay and guides go with it for
-// the reason the base drops them — a photograph taken through them is a feedback loop — and so does the
-// chrome above the cover, which a scrim never reaches anyway. What is left is the desktop: the
-// wallpaper, the icons, the widgets.
-//
-// A negative-layer window is the desktop and stays: the wallpaper itself is one.
-//
-// **`[focus] unfocused-blur` is baked in here.** A blur belongs to the backdrop rather than to the
-// window over it, and the backdrop is this photograph — so it is one Gaussian per film, on the capture
-// task, rather than a filter the render server re-runs behind a mask that moves on every focus change.
-// A radius change is therefore a photograph gone stale, which is `Scrims`' word for it already.
-//
-// **So is the shade** (`shaded`), for the same reason and one more: the photograph is the only input to
-// the blend that emira owns, so reshaping it is how the veil's blend is chosen at all — and the cover
-// draws the same image, so both planes blend alike.
-//
-// **A tarp's strip is kept untouched beside it** (`DesktopFilm.strip`): a tarp shows the desktop as it is,
-// so one film answers both, and the strip is copied out rather than cropped.
+// The blur and the shade are baked into each film rather than run by the render server behind a mask
+// that moves on every focus change. The photograph is the one input to the veil's blend emira owns,
+// and the cover draws the same image, so both planes blend alike.
 
-/// Films a display's desktop through ScreenCaptureKit. The `Scrims` plane's source of pixels.
 @MainActor
 public final class DesktopCapturer: DesktopFilmer {
 
-    /// Each display's backing scale, so the photograph is taken at native resolution — a 1× desktop
-    /// stretched over a 2× screen is a soft wallpaper behind a sharp window, which reads as a blur
-    /// nobody asked for rather than as transparency.
     private var scales: [MonitorId: CGFloat]
 
-    /// Whether a photograph is still being taken or frosted.
     public var isFilming: Bool { filming > 0 }
     private var filming = 0
 
@@ -68,8 +40,8 @@ public final class DesktopCapturer: DesktopFilmer {
     }
 }
 
-/// File scope for `SCKCapturer`'s reason: none of ScreenCaptureKit's descriptor types are `Sendable`,
-/// and nested inside a `@MainActor` type these would inherit its isolation.
+/// File scope: ScreenCaptureKit's descriptors aren't `Sendable`, and inside a `@MainActor` type this
+/// would inherit its isolation.
 private func desktop(of display: CGDirectDisplayID, scale: CGFloat,
                      sigma: Double?, strip: Rect?) async -> DesktopFilm {
     let none = DesktopFilm(veiled: nil, strip: nil)
@@ -80,7 +52,7 @@ private func desktop(of display: CGDirectDisplayID, scale: CGFloat,
 
     for _ in 0..<desktopAttempts {
         guard let scDisplay = content.displays.first(where: { $0.displayID == display }) else { return none }
-        // Every window, ours included. See the file header.
+        // Every window, ours included. Below layer 0 is the desktop, the wallpaper among it.
         let windows = content.windows.filter { $0.windowLayer >= 0 }
         nonisolated(unsafe) let filter = SCContentFilter(display: scDisplay, excludingWindows: windows)
         let configuration = SCStreamConfiguration()
@@ -105,12 +77,10 @@ private func desktop(of display: CGDirectDisplayID, scale: CGFloat,
     return none
 }
 
-/// How many times a desktop film is retaken for a window that arrived during it, before the film is
-/// given up and the photograph already held stands.
 private let desktopAttempts = 3
 
-/// The pixels of `rect` (points, top-left origin) **copied out** of `image` — a crop alone would share,
-/// and so keep alive, the whole display's buffer behind a strip a few dozen points wide.
+/// Copied, not only cropped: a crop would keep the whole display's buffer alive behind a strip a few
+/// dozen points wide.
 func copied(_ image: CGImage, cropping rect: Rect, scale: CGFloat) -> CGImage? {
     let pixels = CGRect(x: rect.minX * scale, y: rect.minY * scale,
                         width: rect.width * scale, height: rect.height * scale).integral
@@ -125,16 +95,14 @@ func copied(_ image: CGImage, cropping rect: Rect, scale: CGFloat) -> CGImage? {
     return context.makeImage()
 }
 
-/// Shared: a context compiles its kernels, so one per film would pay for them again every time. Working
-/// space is linear and wide — a Gaussian is a weighted sum, which is the blur of light only in linear
-/// light, and a P3 wallpaper clips in a space that cannot hold it.
+/// Shared, since a context compiles its kernels. Linear, since a Gaussian blurs light only in linear
+/// light, and extended, since a P3 wallpaper clips in a narrower space.
 private let frostContext = CIContext(options: [
     .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB) as Any,
 ])
 
-/// `image` under a Gaussian of `sigma` **pixels** — itself at `0`, and itself again if Core Image
-/// declines. Clamped to its own extent first: a blur reads past the edges it is given, and past the
-/// screen there is only transparency, which would leave a band down every side of the display unveiled.
+/// `sigma` is in pixels. Clamped to its own extent first: a blur reads past its edges, and transparency
+/// there would leave a band down every side of the display unveiled.
 func frosted(_ image: CGImage, sigma: Double) -> CGImage? {
     guard sigma > 0 else { return image }
     let source = CIImage(cgImage: image)
@@ -147,14 +115,13 @@ func frosted(_ image: CGImage, sigma: Double) -> CGImage? {
                                       colorSpace: image.colorSpace)
 }
 
-/// The share of the veil that **darkens** a window by the desktop's lightness rather than mixing the
-/// desktop in. A mix adds the desktop's detail to every window at one strength, which reads several
-/// times louder on a dark window than on a light one; the darkening share scales it by the window's own.
+/// The share of the veil that darkens a window by the desktop's lightness rather than mixing the
+/// desktop in.
 let veilShade = 0.6
 
-/// `image` as the veil draws it: premultiplied `(1 − shade)·D` over alpha `1 − shade·luma(D)`, so a veil
-/// `v` over a window `W` lands `W·(1 − v + v·shade·luma(D)) + v·(1 − shade)·D`. In the image's encoded
-/// values, because those are what the window server blends. `nil` only if the buffer cannot be made.
+/// Premultiplied `(1 − shade)·D` over alpha `1 − shade·luma(D)`, so a veil `v` over a window `W` lands
+/// `W·(1 − v + v·shade·luma(D)) + v·(1 − shade)·D`. In the image's encoded values, because those are
+/// what the window server blends.
 func shaded(_ image: CGImage, by shade: Double = veilShade) -> CGImage? {
     guard shade > 0 else { return image }
     guard let space = image.colorSpace,

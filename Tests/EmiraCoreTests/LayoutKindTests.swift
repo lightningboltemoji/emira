@@ -2,21 +2,13 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// The reducer on a cascading workspace: what is placed, what moves, what opens a cover, and — the
-// longest list — what does nothing at all. `StackTests` has the arithmetic; this is the seam.
-//
-// **Inert must mean nothing happens, never something surprising happens**, which is why the whole
-// inert half asserts the state is unchanged rather than only that the batch was empty.
-
 @Suite struct LayoutKindTests {
 
-    /// Three windows on a cascading workspace of the 1000×800 display, at rest.
     static func cascade(_ count: UInt64 = 3) -> State {
         EngineFix.world(count, config: EngineFix.stacked())
     }
 
-    /// One event folded and driven to rest. The effects go back in: a command that opens a cover has
-    /// captures to answer, and a `settle` handed none would sit in the head forever.
+    /// A command that opens a cover has captures to answer, so `settle` is handed the effects.
     static func after(_ s: State, _ event: Event) -> State {
         let (next, effects) = Engine.reduce(s, event)
         return EngineFix.settle(next, effects)
@@ -42,15 +34,11 @@ import Testing
             #expect(later.minX - earlier.minX == Stack.stagger)
             #expect(later.minY - earlier.minY == Stack.stagger)
         }
-        // The region is the content area, so slot 0 starts at its corner and the last tile ends at the
-        // far one — a pin would take its band off this exactly as it does off a strip.
         let region = try #require(s.metrics()).contentArea
         #expect(tiles[0].origin == region.origin)
         #expect(abs(try #require(tiles.last).maxX - region.maxX) < 0.5)
     }
 
-    /// **Nothing parks on a shown cascade**, because everything on one is on screen — so no window is
-    /// ever sent to a sliver in the corner while the workspace is in view.
     @Test func nothingIsParkedOrScrolled() {
         let s = Self.cascade(5)
         #expect(Set(s.layout.allWindowIds).isSubset(of: s.world.placedOnScreen))
@@ -59,8 +47,6 @@ import Testing
         #expect(s.viewport.offset.target == 0)
     }
 
-    /// …and an *unshown* cascade parks in full, exactly as an unshown strip does: parking is not
-    /// layout-dependent, only the sizes it carries are.
     @Test func anUnshownCascadeParksInFull() throws {
         var s = Self.cascade()
         let tiled = s.layout.allWindowIds
@@ -68,7 +54,6 @@ import Testing
         for id in tiled { #expect(!s.world.isOnScreen(id)) }
     }
 
-    /// Sizing by `n` is the accepted cost: an arrival resizes every window on the workspace.
     @Test func anArrivalResizesEveryTile() {
         var s = Self.cascade(2)
         let before = Self.frames(s)
@@ -94,8 +79,6 @@ import Testing
 
     // Focus
 
-    /// Nothing moves on a focus change, so no cover opens — `.focus` plus `.raise` and nothing else,
-    /// which is the shape the strip's own within-a-column focus already has.
     @Test func focusStepsTheDiagonalWithoutACover() {
         var s = Self.cascade()
         for direction in [Direction.left, .up] {
@@ -109,8 +92,6 @@ import Testing
         }
     }
 
-    /// Both members of each pair walk the same diagonal: `left`/`up` go back a slot, `right`/`down`
-    /// forward one.
     @Test func bothAxesWalkTheOneDiagonal() {
         var s = Self.cascade()
         #expect(s.world.focusedWindow == WindowId(3))
@@ -127,14 +108,13 @@ import Testing
     @Test func focusStopsAtBothEndsOfTheDiagonal() {
         var s = Self.cascade()
         s = Self.after(s, .focus(.right))
-        #expect(s.world.focusedWindow == WindowId(3))          // already at the far end
+        #expect(s.world.focusedWindow == WindowId(3))
         for _ in 0..<4 { s = Self.after(s, .focus(.left)) }
-        #expect(s.world.focusedWindow == WindowId(1))          // and stops at the near one
+        #expect(s.world.focusedWindow == WindowId(1))
     }
 
     // move-window
 
-    /// `move-window` mirrors `focus`: all four directions swap with the neighbouring slot.
     @Test func moveWindowSwapsWithTheNeighbouringSlot() {
         var s = Self.cascade()
         #expect(s.layout.allWindowIds == [WindowId(1), WindowId(2), WindowId(3)])
@@ -149,8 +129,7 @@ import Testing
         #expect(s.layout.allWindowIds == [WindowId(1), WindowId(2), WindowId(3)])
     }
 
-    /// A tile travelling *back* along the diagonal is going behind its neighbour, so it must not be the
-    /// one the cover draws on top.
+    /// A tile travelling back along the diagonal goes behind its neighbour.
     @Test func onlyAForwardMoveElevatesTheMover() throws {
         var s = Self.cascade()
         let back = Engine.reduce(s, .command(.moveWindow(.left))).0
@@ -164,8 +143,7 @@ import Testing
 
     // The cover's layer order
 
-    /// **The cover stacks the way the desktop does, not the way the slots do.** The captures are issued
-    /// in scope order, which is the cover's z-order bottom→top.
+    /// Captures are issued in scope order, which is the cover's z-order bottom to top.
     @Test func theCoverIsOrderedByTheDesktopNotByTheSlots() {
         var s = Self.cascade()
         // Focus 2 then 1, so the desktop's order is 3, 2, 1 — the reverse of the slot order.
@@ -182,7 +160,7 @@ import Testing
         #expect(filmed == [WindowId(3), WindowId(2), WindowId(1)])
     }
 
-    /// …and a strip is left alone, because nothing on one overlaps: its layer order is layout order.
+    /// Nothing on a strip overlaps, so its layer order is layout order.
     @Test func aStripKeepsLayoutOrder() {
         var s = EngineFix.world(3, config: EngineFix.fullWidth)
         s = Self.after(s, .focus(.left))
@@ -191,8 +169,7 @@ import Testing
             if case .capture(_, let id, _) = effect { return id }
             return nil
         }
-        // Layout order, which after this edit is 2, 1, 3 — and deliberately not the desktop's, which
-        // has 2 in front of everything for having just been focused.
+        // Not the desktop's, which has 2 in front of everything for having just been focused.
         #expect(filmed == next.layout.allWindowIds.filter(filmed.contains))
         #expect(filmed != next.stackingOrder(of: filmed))
     }
@@ -205,15 +182,14 @@ import Testing
 
         s = Self.after(s, .fullscreen(.toggle))
         #expect(Self.frames(s)[WindowId(3)] == region)
-        // Its neighbours keep their slots: fullscreen is a shadow over one tile's derived size.
+        // Its neighbours keep their slots.
         #expect(Self.frames(s)[WindowId(1)]?.origin == region.origin)
 
         s = Self.after(s, .fullscreen(.toggle))
         #expect(Self.frames(s)[WindowId(3)] != region)
     }
 
-    /// The strip's own solo rule does not run here: a lone tile already *is* the region, so a record
-    /// nothing reads would be lifted by the next arrival for no reason.
+    /// A lone tile already is the region, so the record would only be lifted by the next arrival.
     @Test func theSoloRuleDoesNotApplyToACascade() {
         let s = Self.cascade(1)
         #expect(s.layout.columns.allSatisfy { !$0.isFullscreen })
@@ -221,7 +197,6 @@ import Testing
 
     // The inert half
 
-    /// Every verb a cascade has no meaning for changes nothing at all — not the state, not the batch.
     @Test func theVerbsACascadeHasNoMeaningForAreInert() {
         let s = Self.cascade()
         let inert: [Command] = [
@@ -236,8 +211,8 @@ import Testing
         }
     }
 
-    /// The pointer dials both assume windows that are somewhere distinct, and a cascade puts every tile
-    /// in one region with thin bands. The guard is the reducer's: the shell keeps reporting crossings.
+    /// The pointer dials assume windows somewhere distinct, and a cascade puts every tile in one region
+    /// with thin bands.
     @Test func focusFollowsMouseIsInertOnACascade() {
         var config = EngineFix.stacked()
         config.focusFollowsMouse = true
@@ -258,8 +233,6 @@ import Testing
         #expect(!effects.contains { if case .warpPointer = $0 { return true } else { return false } })
     }
 
-    /// Nothing on a cascade scrolls, so the hand has nothing to drive — and a cover raised over a
-    /// gesture that cannot move anything would be the surprise an inert verb owes not to spring.
     @Test func aTrackpadScrollOpensNoCoverOnACascade() {
         var config = EngineFix.stacked()
         config.trackpadScroll = .magnet
@@ -271,8 +244,7 @@ import Testing
         #expect(next.trackpadScroll == .idle)
     }
 
-    /// A hand-drawn size has no rung to be written to, so the next placement pass takes the window
-    /// back — which is what a *move* drag already gets on the other axis.
+    /// A hand-drawn size has no rung to be written to.
     @Test func aHandResizeRevertsOnACascade() throws {
         var config = EngineFix.stacked()
         config.interactiveResize = true
@@ -292,8 +264,6 @@ import Testing
 
     // The verb
 
-    /// Switching there and back is lossless: `stack` reads *through* the column partition and never
-    /// writes to it, so the columns and their widths are exactly what they were.
     @Test func switchingLayoutAndBackKeepsTheArrangement() {
         var s = EngineFix.world(3, config: EngineFix.laddered())
         s = Self.after(s, .cycleWidth)
@@ -309,7 +279,6 @@ import Testing
         #expect(s.layout.columns == arrangement)
     }
 
-    /// Asking for the layout a workspace is already in is the no-op it looks like.
     @Test func settingTheLayoutItIsAlreadyInDoesNothing() {
         let s = Self.cascade()
         let (next, effects) = Engine.reduce(s, .command(.setLayout(.stack)))
@@ -317,8 +286,6 @@ import Testing
         #expect(next == s)
     }
 
-    /// The switch is a structural edit like any other: it rides a cover, and every tile travels under
-    /// the displacement the edit seeds.
     @Test func theSwitchRidesACover() throws {
         let s = EngineFix.world(3, config: EngineFix.fullWidth)
         let (next, _) = Engine.reduce(s, .command(.setLayout(.stack)))
@@ -327,8 +294,6 @@ import Testing
         #expect(Set(session.windows) == Set(s.layout.allWindowIds))
     }
 
-    /// `layout.default` is a seed and not a leash: it decides what an address materializes in, and a
-    /// workspace already in existence keeps the layout it has.
     @Test func theDefaultSeedsAMaterializingWorkspaceOnly() {
         var s = Self.cascade()
         #expect(s.layout.kind == .stack)
@@ -339,15 +304,14 @@ import Testing
         s = Self.after(s, .configChanged(relaxed))
         #expect(s.layout.kind == .strip)
 
-        // …and an address nothing has touched yet takes whatever the setting now says.
+        // An address nothing has touched yet takes what the setting now says.
         s = Self.after(s, .focusWorkspace(.name(WorkspaceName("5")!)))
         #expect(s.layout.kind == .strip)
     }
 
     // Pins, which are on no workspace and so answer to no layout
 
-    /// A pin's band comes off the content area either way, and the width verbs still walk its two rungs
-    /// — the cascade's guards sit *after* the pin branch for exactly this reason.
+    /// The width verbs still walk a pin's rungs: the cascade's guards sit after the pin branch.
     @Test func aPinnedWindowKeepsItsWidthVerbsOverACascade() throws {
         var s = Self.cascade()
         s = Self.after(s, .pin(.left))
@@ -358,7 +322,7 @@ import Testing
         s = Self.after(s, .cycleWidth)
         #expect(try #require(s.metrics()?.pinWidth(.left)) != before)
 
-        // …and the cascade behind it is laid out in what the band left over.
+        // The cascade is laid out in what the band left over.
         let region = try #require(s.metrics()).contentArea
         #expect(Self.frames(s)[s.layout.allWindowIds[0]]?.origin == region.origin)
     }

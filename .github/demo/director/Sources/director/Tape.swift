@@ -1,8 +1,6 @@
 import CoreGraphics
 import Foundation
 
-/// A demo script: settings for the take, then the steps played and recorded, one command to a line.
-/// The commands are in .agents/DEMO.md.
 struct Tape {
     var name: String
     /// The take display's size in points; it is drawn at twice that in pixels.
@@ -24,19 +22,14 @@ struct Step {
 enum Command {
     case sleep(Duration)
     case key([KeyCombo])
-    /// Opens a stand-in of one of the tape's colours, by name, and waits for it to take focus on the
-    /// take display.
     case open(String)
     case wait(Condition, timeout: Duration)
     case mark(String, Target)
 }
 
 enum Condition: CustomStringConvertible {
-    /// The take display's workspace holds this many windows.
     case windows(Int)
-    /// The take display shows this workspace.
     case workspace(String)
-    /// Nothing emira draws is moving.
     case still
 
     var description: String {
@@ -51,11 +44,8 @@ enum Condition: CustomStringConvertible {
 /// A rect on the take display, resolved when the step runs.
 enum Target {
     case display
-    /// The focused window.
     case focused
-    /// The focused window's column.
     case column
-    /// The windows on the take display's workspace, together.
     case workspace
     /// In display points from the top left.
     case rect(CGRect)

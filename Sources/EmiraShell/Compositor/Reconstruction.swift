@@ -4,88 +4,53 @@ import EmiraCore
 import EmiraGuide
 import EmiraMotion
 
-// The layer tree inside an `Overlay`: one `CALayer` per window the core scoped into the transition,
-// keyed by `LayerId`, over a base layer holding the captured desktop. Layers are built per transition,
-// never pooled, and each starts at the rect its capture was taken from, so the raise is
-// pixel-identical to what it replaces. This is the only place `Config.windowAnimation` means anything:
-// the core emits the same `setLayerFrame` stream either way.
+// The core emits the same `setLayerFrame` stream for either `Config.windowAnimation`; only this file
+// tells them apart.
 
-/// One window's stand-in: two layers in `.stretch`, four in `.crop`. The count is forced by Core
-/// Animation facts pulling against each other — a masking layer cannot draw its own shadow, a crop must
-/// clip or a shrinking window grows square corners, and a filter draws only inside its own layer's bounds.
+/// Two layers in `.stretch`, four in `.crop`: a masking layer can't draw its own shadow, a crop must
+/// clip or a shrinking window grows square corners, and a filter draws only inside its own layer's
+/// bounds.
 private struct CoverLayer {
-    /// The window this layer stands for — what `refreshLayer` needs to find its still in the store, and
-    /// the one thing the `LayerId` key cannot answer.
     let window: WindowId
-    /// What the overlay hosts and `setLayerFrame` positions: `root` inside the pad the smear draws into.
     let pad: SmearLayer
-    /// The window's extent, inset in `pad`. Carries the image in `.stretch`; in `.crop` only the
-    /// shadow, with the window's extent as its bounds.
+    /// Carries the image in `.stretch`; in `.crop` only the shadow.
     let root: CALayer
-    /// The rounded silhouette, filled with the scrim and clipping the still to it — `nil` in
-    /// `.stretch`, where the capture's own transparent corners do this job.
+    /// `nil` in `.stretch`, where the capture's own transparent corners round the still.
     let clip: CALayer?
-    /// The still at its captured scale, or `nil` in `.stretch` (where `root` carries it directly).
     let still: CALayer?
-    /// The still's size in points — unrecoverable from the layer tree once the layer is resized.
     let natural: Size
-    /// The scrim's photograph over the window at its veil, cropped to where the stand-in stands — `nil`
-    /// when there was no photograph to draw it from, and the stand-in is opaque.
     let veil: CALayer?
-    /// Its corners' rounding as read off the capture — what `drawn` reports, since `.stretch` keeps it
-    /// in the still's alpha rather than on any layer.
+    /// `.stretch` keeps the rounding in the still's alpha, not on any layer.
     let cornerRadius: Double
 }
 
-/// The `CoverSurface` implementation: builds and animates the reconstruction inside an `Overlay`.
-/// One per display — the base is a photograph of *this* screen, and the layers are the windows that
-/// are on it.
 @MainActor
 public final class Reconstruction: CoverSurface {
 
     private let overlay: Overlay
-    /// Which display this reconstruction covers — what picks its base out of the store.
     private let monitor: MonitorId
-    /// Where the pixels come from — this transition's stills and this display's desktop base.
     private let store: any CaptureStore
-    /// The current transition's layers, keyed by the core's `LayerId`.
     private var layers: [LayerId: CoverLayer] = [:]
 
-    /// Every binding of the current transition, bottom to top — those with no still and so no layer
-    /// too, since the window still stands somewhere behind the cover. `drawn` reads it; nothing else.
+    /// Bottom to top, including those with no still and so no layer: `drawn` reports them too.
     private var bindings: [LayerBinding] = []
-    /// The rect the core last handed each binding, before the scale: a layer's frame holds it only
-    /// after the conversion to the overlay's coordinates, and a binding with no layer holds it nowhere.
+    /// Before the scale, and for bindings with no layer too.
     private var placed: [LayerId: Rect] = [:]
-    /// What `setScale` last asked for; every raise starts at `1`.
     private var scale = 1.0
 
-    /// How a still is painted into the rect the core hands it. Read only when a layer is *built*, so a
-    /// reload landing mid-transition changes the next cover, not the one on screen.
+    /// Read only when a layer is built, so a reload changes the next cover, not the one up.
     public var animation: WindowAnimation
-    /// How a fast stand-in is smeared across its step. Read every frame, so a reload lands at once.
+    /// Read every frame, so a reload lands at once.
     public var motionBlur = MotionBlur()
 
-    /// How see-through a window is on the desktop this cover replaces (`Scrims.veil(of:)`) — `0` for
-    /// every window until somebody turns the setting on.
-    ///
-    /// The desktop's veil, not the core's intent. Read when a layer is *built*, for
-    /// `LayerBinding.isFocused`'s reason — a stand-in stands for the window as it was filmed, which is
-    /// what keeps the raise pixel-identical — and asked again by `refreshVeils` when the answer moves.
+    /// The desktop's veil, not the core's intent: a stand-in stands for the window as it was filmed,
+    /// or the raise pops.
     public var veil: @MainActor (WindowId) -> Double = { _ in 0 }
 
-    /// The photograph the scrim draws its veil through (`Scrims.backdrop(of:)`). A stand-in draws its
-    /// own through the same one rather than as real alpha, so both planes land the same blend and frost.
-    ///
-    /// **`nil` is also how the setting being off reaches the cover.** The scrim films no display nobody
-    /// is veiling (`Scrims.wantsPhotograph`), so asking for the photograph is the whole of asking
-    /// whether this feature is live, and a cover raised under an opaque desktop builds no veil layer to
-    /// carry at zero and place every frame.
+    /// `nil` also when nothing on the display is veiled, so the cover builds no veil layers.
     public var backdrop: @MainActor (MonitorId) -> CGImage? = { _ in nil }
 
-    /// A window's corner rounding as the capture plane best read it, or `nil` for one nothing has read.
-    /// Asked for the pins the cover is held clear of, which have no still to read it off: a pin standing
-    /// still is in the base, not in the transition.
+    /// For the pins the cover is held clear of, which have no still to read it off.
     public var cornerRadius: @MainActor (WindowId) -> Double? = { _ in nil }
 
     public init(overlay: Overlay, monitor: MonitorId, store: any CaptureStore,
@@ -101,14 +66,13 @@ public final class Reconstruction: CoverSurface {
         overlay.setScale(1)
         scale = 1
         overlay.setBase(store.base(of: monitor))
-        // The raise must be atomic — base swap, layer creation and initial placement reach the window
-        // server together, inside the transaction `CompositingExecutor` has already opened.
-        addLayers(bindings)                          // array order is z-order, bottom→top
+        // Inside the frame's transaction, so the base, the layers and their placement reach the window
+        // server together.
+        addLayers(bindings)
         overlay.raise(onScreen: onScreen)
     }
 
     public func extendCover(_ bindings: [LayerBinding]) {
-        // Same construction, no raise. The frame that places the new layers is this one.
         addLayers(bindings)
     }
 
@@ -120,8 +84,8 @@ public final class Reconstruction: CoverSurface {
     }
 
     public func elevate(_ layer: LayerId) {
-        // Core Animation treats `addSublayer` on a layer it already hosts as a reorder to the top, not
-        // a duplicate. Total: the core can name a layer whose window had no still.
+        // `addSublayer` on a layer already hosted moves it to the top. The core can name a layer whose
+        // window had no still.
         if let index = bindings.firstIndex(where: { $0.layer == layer }) {
             bindings.append(bindings.remove(at: index))
         }
@@ -161,47 +125,38 @@ public final class Reconstruction: CoverSurface {
     }
 
     public func hideLayer(_ layer: LayerId) {
-        // Total, as `setLayerFrame` is. Hidden rather than removed: the core may place it again on any
-        // later frame — a workspace can come back to this display while the cover it left is still up —
-        // and rebuilding the layer would take a second still and lose its z-order.
+        // Hidden, not removed: the core may place it again while this cover is up, and a rebuilt layer
+        // would need a second still and lose its z-order.
         guard let target = layers[layer] else { return }
         target.pad.layer.isHidden = true
-        // Wherever it comes back is not a step it took, so the frame that shows it again smears nothing.
+        // Where it reappears isn't a step it took, so nothing smears.
         target.pad.forget()
     }
 
     public func refreshLayer(_ layer: LayerId) {
-        // Total, for the same reasons `setLayerFrame` is, plus one of its own: the still may have been
-        // freed with its cover between the ack and this call.
+        // The still may have been freed with its cover since the ack.
         guard let cover = layers[layer],
               let surface = store.surface(for: cover.window) else { return }
-        // `.crop` carries the image a layer down, under the clip that rounds it; `.stretch` on `root`.
         let target = cover.still ?? cover.root
         guard let previous = target.contents else { return }
 
-        // Explicit: the surrounding frame has implicit animations disabled, and this is not a frame of
-        // motion — the geometry is wherever the last tick left it and only the pixels inside change.
+        // Explicit: the frame's transaction disables implicit animations.
         let fade = CABasicAnimation(keyPath: "contents")
         fade.fromValue = previous
         fade.duration = Self.refreshDuration
         target.contents = surface.image
         target.add(fade, forKey: "refresh")
-        // The corner radius and `natural` stand: a stand-in matches the window's size, so re-deriving
-        // either from these pixels could only move a hard edge by a rounding error.
     }
 
-    /// Bring every stand-in to the veil its window is drawn at now, animated in place — the desktop's
-    /// answer moves while a cover is up, and this is what carries the change while the layers are still
-    /// travelling. The animation is explicit for `refreshLayer`'s reason, plus one of its own: this runs
-    /// outside the transaction the blits share, where an implicit action applies its own quarter second.
+    /// Runs outside the frame's transaction, where an implicit action would take a quarter second of
+    /// its own.
     public func refreshVeils() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for cover in layers.values {
             guard let layer = cover.veil else { continue }
             let wanted = Self.opacity(at: veil(cover.window))
-            // The presentation value, not the model's: a veil retargeted mid-fade starts from what is
-            // on the screen rather than from where the last one was going.
+            // The presentation value, so a veil retargeted mid-fade starts from what's on screen.
             let from = layer.presentation()?.opacity ?? layer.opacity
             guard abs(wanted - from) > 0.001 else { continue }
             let fade = CABasicAnimation(keyPath: "opacity")
@@ -215,20 +170,11 @@ public final class Reconstruction: CoverSurface {
 
     public func dismiss(over duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
         overlay.fadeOut(duration: duration) { [weak self] completed in
-            // `completed == false` ⇒ a newer transition owns the layer tree; tearing it down here
-            // would delete *its* layers.
             if completed { self?.discardLayers() }
             completion()
         }
     }
 
-    /// Mint and install one layer per binding, bottom→top. A binding whose layer already exists is
-    /// skipped. A window with no still gets no layer, and the base shows through where it was.
-    ///
-    /// **Every binding here belongs to this display**, because a cover does: the session that minted
-    /// them names its monitor and `Compositor` routes on it, so the windows offered are the ones on the
-    /// strips this screen holds. What a window reaching *past* this display costs is stated in
-    /// `SurfaceCapturer`: its far half is left in the neighbouring desktop.
     private func addLayers(_ bindings: [LayerBinding]) {
         for binding in bindings {
             if placed[binding.layer] == nil {
@@ -248,9 +194,7 @@ public final class Reconstruction: CoverSurface {
         let root = CALayer()
         root.contentsScale = overlay.backingScale
         let pad = SmearLayer(hosting: root)
-        // Synthesized, not captured: a window's system drop-shadow isn't part of its surface. Which of
-        // the two macOS draws is the binding's to say — the stand-in for the focused window carries the
-        // key window's shadow and the rest carry the other, exactly as the desktop underneath does.
+        // A window's system shadow isn't part of its capture.
         WindowShadow.of(focused: binding.isFocused).apply(to: root)
         // Measured off the capture, not a constant: a guessed radius goes stale with the next macOS.
         let radius = CGFloat(surface.corner?.radius ?? Self.fallbackCornerRadius)
@@ -263,9 +207,8 @@ public final class Reconstruction: CoverSurface {
             // The still is `frame.size × backingScale` pixels, so `.resize` onto a layer of
             // `frame.size` points is an identity at rest — which is what keeps it sharp.
             root.contentsGravity = .resize
-            // No `masksToBounds` and no `shadowPath`: a capture is transparent outside the window's
-            // rounded corners, so CA derives the shadow from the contents' alpha. Clipping to bounds
-            // would square it off and cut it away.
+            // No `masksToBounds` and no `shadowPath`: the shadow is derived from the capture's alpha,
+            // which is transparent outside the rounded corners, and clipping would cut it away.
             if let veiling {
                 // Nothing clips this mode's still but its own alpha, so the veil rounds itself.
                 veiling.cornerRadius = radius
@@ -278,43 +221,35 @@ public final class Reconstruction: CoverSurface {
         case .crop:
             let clip = CALayer()
             clip.contentsScale = overlay.backingScale
-            // `clip` is the window's extent and has to paint something: during a grow it is the only
-            // thing covering the space the still hasn't reached. Translucent on purpose — see `scrim`.
+            // During a grow, the only thing covering where the still hasn't reached.
             clip.backgroundColor = Self.scrim
             clip.cornerRadius = radius
-            // This is the crop: it cuts the still off where the window has shrunk past it, rounding
-            // as it cuts. It costs `root` its alpha-derived shadow, hence the shadow a layer up.
+            // The crop. It costs `root` its alpha-derived shadow, hence the shadow path.
             clip.masksToBounds = true
 
             let still = CALayer()
             still.contentsScale = overlay.backingScale
             still.contents = surface.image
-            // The still keeps its captured size and overflows the clip when the window shrinks below
-            // it. No `contentsRect`: it measures from the *bottom*-left on a non-flipped layer, so
-            // trimming would throw away the title bar of a shortening window.
+            // The still keeps its captured size and overflows the clip. Not `contentsRect`: it measures
+            // from the bottom-left on a non-flipped layer, so it would trim a shortening window's title
+            // bar.
             still.contentsGravity = .resize
             clip.addSublayer(still)
             if let veiling { clip.addSublayer(veiling) }
             root.addSublayer(clip)
 
-            // `root` holds only the shadow and has no contents to derive one from, so the crop states
-            // its silhouette outright. Re-stated every frame by `place`.
             root.shadowPath = Self.shadowPath(for: .zero, radius: radius)
             cover = CoverLayer(window: window, pad: pad, root: root, clip: clip, still: still,
                                natural: surface.frame.size, veil: veiling, cornerRadius: Double(radius))
         }
 
-        // A layer starts at its capture's own rect, where the crop is the identity, so neither mode
-        // can pop at the raise.
+        // At its capture's own rect, so neither mode pops at the raise.
         place(cover, at: surface.frame)
-        // But that rect is where the raise is pixel-identical, not somewhere the window travelled from:
-        // a parked window is filmed at its nub in a corner, and the core's first placement teleports
-        // it to the strip. Not a step, so nothing to smear.
+        // Not a step the window took (a parked one is filmed at its nub), so nothing to smear.
         pad.forget()
         return cover
     }
 
-    /// The scrim's photograph as a layer over one stand-in, at its window's veil. Placed by `place`.
     private func makeVeil(from photograph: CGImage, for window: WindowId) -> CALayer {
         let layer = CALayer()
         layer.contents = photograph
@@ -324,13 +259,9 @@ public final class Reconstruction: CoverSurface {
         return layer
     }
 
-    /// Put one stand-in at `rect` for this frame: the window's extent, and — in `.crop` — the part of
-    /// its still that reaches.
     private func place(_ cover: CoverLayer, at rect: Rect) {
         let frame = overlay.localRect(rect)
         cover.pad.place(frame, blur: motionBlur)
-        // A placed layer is a shown one: `hideLayer` says "the core has no rect for this right now", so
-        // being handed one is the whole of the answer coming back.
         cover.pad.layer.isHidden = false
         if let veil = cover.veil {
             veil.frame = CGRect(origin: .zero, size: frame.size)
@@ -354,34 +285,26 @@ public final class Reconstruction: CoverSurface {
         placed.removeAll()
     }
 
-    /// The wash over the space a growing window has yet to fill. Translucent so the desktop behind it
-    /// shows through; `windowBackgroundColor` follows the user's light/dark appearance for free.
+    /// Over what a growing window has yet to fill: translucent, so the desktop shows through.
     private static var scrim: CGColor {
         NSColor.windowBackgroundColor.withAlphaComponent(0.35).cgColor
     }
 
-    /// Used where nothing has read a radius: a surface whose pixels could not say
-    /// (`CapturedSurface.measuredCorner`), and a pin nothing has read. A floor rather than a guess —
-    /// cutting a silhouette short is the error the base can cover.
+    /// A floor rather than a guess: cutting a silhouette short is the error the base can cover.
     private static let fallbackCornerRadius: Double = 12
 
-    /// How long a stand-in takes to become the window's own pixels (`CoverMode.standsIn`). Well under
-    /// the cross-fade that ends a transition, because this one happens *during* the motion and its job
-    /// is to be finished before the eye has settled anywhere.
+    /// Well under the dissolve: this happens during the motion, and should be done before the eye
+    /// settles.
     private static let refreshDuration: TimeInterval = 0.12
 
-    /// How long a stand-in takes to change veil — `refreshDuration`'s length for its reason, and
-    /// `ScrimWindow.fadeDuration`'s for the same change off the cover.
+    /// `ScrimWindow.fadeDuration`, the same change off the cover.
     private static let veilDuration: TimeInterval = 0.12
 
-    /// A veil as the opacity of the photograph drawn over the stand-in, clamped — the scrim's mask
-    /// value for the same window.
     private static func opacity(at veil: Double) -> Float {
         Float(min(max(veil, 0), 1))
     }
 
-    /// The silhouette the shadow is cast from — the window's whole extent, not the fraction the still
-    /// currently covers.
+    /// The window's whole extent, not the part the still covers.
     private static func shadowPath(for size: CGSize, radius: CGFloat) -> CGPath {
         CGPath(roundedRect: CGRect(origin: .zero, size: size),
                cornerWidth: radius, cornerHeight: radius, transform: nil)

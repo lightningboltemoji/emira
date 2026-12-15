@@ -1,12 +1,8 @@
 #!/usr/bin/env bun
 //
-// What the app's port of `scene.ts`, `WordmarkScene.swift`, is held to: every window as `windows(t)`
-// draws it at two instants of each step, early in its motion and as it lands, for `WordmarkSceneTests`.
-//
 //   bun golden.ts                     Tests/EmiraShellTests/WordmarkGolden.swift
 //
-// `bun run ship` runs it, so a change to the loop reaches the app as a failing test until the port
-// agrees.
+// Two instants of each step: early in its motion, and as it lands.
 
 import { join } from "node:path";
 import { SCRIPT, windows } from "./scene.ts";

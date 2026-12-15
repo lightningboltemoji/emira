@@ -3,18 +3,12 @@ import Testing
 import EmiraMotion
 @testable import EmiraCore
 
-// The strip under the hand, as scripted event sequences. Everything with arithmetic in it is reachable
-// with no window server and no trackpad, which is the design working: the shell decides *that* a swipe
-// happened, and every question about what it means is answered here.
-//
-// The fixture is one full-width preset on a 1000×800 display, so each column *is* the viewport and the
-// magnet rests are exactly the column edges: 0, 1000, 2000, 3000 for four windows. `trackpadGain` is 3,
-// so one normalized unit of travel is 3000 points.
+// One full-width preset on a 1000×800 display, so the magnet rests are the column edges: 0, 1000, 2000,
+// 3000 for four windows. `trackpadGain` is 3, so one unit of pad travel is 3000 points.
 
 @Suite struct EngineTrackpadTests {
 
     static let monitor = MonitorId(1)
-    /// One unit of normalized pad travel, in points: `contentArea.width × trackpadGain`.
     static let unit = 3000.0
 
     static func world(_ count: UInt64 = 4, mode: TrackpadScrollMode = .magnet,
@@ -27,8 +21,7 @@ import EmiraMotion
                                               trackpadScrollDirection: direction))
     }
 
-    /// Begin a gesture and get its cover onto the glass — the state every drag test starts from. The
-    /// strip rests at 3000 with the last window focused, which is where building the world leaves it.
+    /// The strip rests at 3000 with the last window focused.
     static func gesturing(_ start: State) -> (State, [Effect]) {
         var s = start
         var fx: [Effect] = []
@@ -58,22 +51,18 @@ import EmiraMotion
         #expect(open.motion.isCovered(on: Self.monitor))
         #expect(Self.offset(open).current == 3000)
 
-        // Two drains carrying 0.1 of the pad each — 600 points back down the strip.
         let (dragged, drag) = EngineFix.run(open, [.trackpadScrolled(by: -0.1),
                                                    .trackpadScrolled(by: -0.1)])
         #expect(Self.offset(dragged).current == 2400)
-        // A driven offset is one that has already arrived, every frame — which is what lets the tick
-        // stay a no-op for it and `Motion.advance` need no special case.
         #expect(Self.offset(dragged).target == 2400)
         #expect(Self.offset(dragged).velocity == 0)
-        // **No teleport per sample.** The reals stay where the opening pass put them; a drained sample
-        // emits captures and nothing else.
+        // No teleport per sample: the reals stay where the opening pass put them.
         #expect(Self.placements(drag) == 0)
 
         let (lifted, _) = Engine.reduce(dragged, .trackpadScrollEnded(velocity: 0))
         #expect(lifted.trackpadScroll == .idle)
         #expect(Self.offset(lifted).target == 2000)      // the nearer of {2000, 3000} to 2400
-        #expect(lifted.motion.isTransitioning(on: Self.monitor))   // still gliding under the cover
+        #expect(lifted.motion.isTransitioning(on: Self.monitor))
     }
 
     @Test func theLiftIsTheOnlySessionOpened() {
@@ -82,7 +71,6 @@ import EmiraMotion
         #expect(dragged.motion.transitioningMonitors == [Self.monitor])
         let (lifted, _) = Engine.reduce(dragged, .trackpadScrollEnded(velocity: 0))
         #expect(lifted.motion.transitioningMonitors == [Self.monitor])
-        // …and the AX landings gate the close exactly as they do for a keyboard scroll.
         let (settled, _) = EngineFix.drive(lifted)
         #expect(!settled.motion.isTransitioning)
         #expect(Self.offset(settled).current == 2000)
@@ -97,18 +85,18 @@ import EmiraMotion
         // −1500 pt/s, and 150 points of coast.
         let (lifted, _) = Engine.reduce(dragged, .trackpadScrollEnded(velocity: -0.5))
         #expect(Self.offset(lifted).target == 2250)
-        #expect(Self.offset(lifted).velocity == -0.5 * Self.unit)   // seeded with the hand's own speed
+        #expect(Self.offset(lifted).velocity == -0.5 * Self.unit)
     }
 
     @Test func aFlickOffTheEndOfTheStripIsClamped() {
         let (open, _) = Self.gesturing(Self.world(mode: .free))
         let (dragged, _) = Engine.reduce(open, .trackpadScrolled(by: -0.2))
-        // Ten pads a second would throw 3000 points past the origin. The strip's end is hard.
+        // Ten pads a second would throw 3000 points past the origin.
         let (lifted, _) = Engine.reduce(dragged, .trackpadScrollEnded(velocity: -10))
         #expect(Self.offset(lifted).target == 0)
 
         let (settled, _) = EngineFix.drive(lifted)
-        #expect(!settled.motion.isTransitioning)          // no cover left open
+        #expect(!settled.motion.isTransitioning)
         #expect(settled.trackpadScroll == .idle)
         #expect(Self.offset(settled).current == 0)
     }
@@ -125,8 +113,7 @@ import EmiraMotion
     @Test func aCoverAHandIsStillOnNeverCloses() {
         let (open, _) = Self.gesturing(Self.world())
         var (s, _) = Engine.reduce(open, .trackpadScrolled(by: -0.2))
-        // Every real the opening pass moved has landed, and a driven viewport is settled by
-        // construction — so without the latch this cover would cross-fade the instant the finger paused.
+        // With every real landed and a driven viewport settled, only the hand holds this cover up.
         for w in s.motion.transition(of: Self.monitor)?.awaitingLanding ?? [] {
             s = Engine.reduce(s, .axLanded(w)).0
         }
@@ -134,7 +121,6 @@ import EmiraMotion
         #expect(s.motion.isCovered(on: Self.monitor))
         #expect(s.trackpadScroll == .dragging(Self.monitor))
 
-        // …and the lift is what lets it go.
         let (settled, _) = EngineFix.drive(Engine.reduce(s, .trackpadScrollEnded(velocity: 0)).0)
         #expect(!settled.motion.isTransitioning)
     }
@@ -157,9 +143,8 @@ import EmiraMotion
 
         let (commanded, _) = Engine.reduce(dragged, .command(.focus(.left)))
         #expect(commanded.trackpadScroll == .idle)
-        #expect(Self.offset(commanded).target != 2400)          // the hotkey aimed it somewhere
+        #expect(Self.offset(commanded).target != 2400)
 
-        // Everything behind the command is inert, in either order.
         let aimed = Self.offset(commanded).target
         let (after, fx) = EngineFix.run(commanded, [.trackpadScrolled(by: -0.5),
                                                     .trackpadScrollEnded(velocity: -2)])
@@ -175,17 +160,16 @@ import EmiraMotion
         let (after, fx) = Engine.reduce(dragged, .screensChanged([moved]))
         #expect(after.trackpadScroll == .idle)
         #expect(!after.motion.isTransitioning)
-        #expect(Self.placements(fx) > 0)                        // the ground moved; everything re-places
+        #expect(Self.placements(fx) > 0)
 
-        // A sample arriving behind it moves nothing.
         let (later, tail) = Engine.reduce(after, .trackpadScrolled(by: -0.5))
         #expect(Self.offset(later).current == Self.offset(after).current)
         #expect(tail.isEmpty)
     }
 
     @Test func aCoverThatCouldNotBeMadeDropsTheLatchWithTheSession() {
-        // Still `.capturing`, so the abort path rather than the close path — and the offset accumulates
-        // through the capture head regardless, which is what leaves something to re-place here.
+        // Still capturing, so the abort path; the offset accumulates through the capture head regardless,
+        // which leaves something to re-place.
         let (began, _) = Engine.reduce(Self.world(), .trackpadScrollBegan)
         #expect(began.trackpadScroll == .dragging(Self.monitor))
         let (dragged, _) = Engine.reduce(began, .trackpadScrolled(by: -0.2))
@@ -235,8 +219,7 @@ import EmiraMotion
         #expect(lifted.world.focusedWindow == WindowId(2))
     }
 
-    /// The regression that would otherwise be found by hand: a magnetized rest is the first aim in
-    /// emira that is not itself a minimal reveal, so the echo of its own `.focus` must not re-derive one.
+    /// A magnetized rest isn't a minimal reveal, so the echo of its own `.focus` must not re-derive one.
     @Test func theSettlesOwnFocusEchoDoesNotUndoTheMagnet() {
         let (open, _) = Self.gesturing(Self.world())
         let (dragged, _) = Engine.reduce(open, .trackpadScrolled(by: -0.7))
@@ -246,7 +229,6 @@ import EmiraMotion
         let (echoed, fx) = Engine.reduce(lifted, .focusChanged(WindowId(2), origin: .ours))
         #expect(Self.offset(echoed).target == 1000)
         #expect(!fx.contains { if case .capture = $0 { return true }; return false })
-        // …and the same offset survives the glide it was aimed with.
         let (settled, _) = EngineFix.drive(echoed)
         #expect(Self.offset(settled).current == 1000)
     }
@@ -270,8 +252,7 @@ import EmiraMotion
         #expect(Self.placements(fx) == 0)
     }
 
-    /// The clamp lives in `applyEnvironment`, so this is the reducer declining to be a second opinion
-    /// about it rather than the setting's own story.
+    /// The reducer's own refusal; `applyEnvironment` also clamps the setting.
     @Test func withNoCoverToRunUnderTheGestureIsRefused() {
         let (s, fx) = Engine.reduce(Self.world(transition: .off), .trackpadScrollBegan)
         #expect(s.trackpadScroll == .idle)
@@ -300,8 +281,7 @@ import EmiraMotion
 
     // Which way a swipe carries the strip
 
-    /// `standard` is a scrollbar: the viewport follows your fingers, so the columns slide the other way.
-    /// `natural` is macOS's own convention on this axis — the content comes with you.
+    /// `standard`: the viewport follows the fingers. `natural`: the content does.
     @Test func naturalReversesTheDrag() {
         let (standard, _) = Self.gesturing(Self.world(mode: .free))
         let (draggedRight, _) = Engine.reduce(standard, .trackpadScrolled(by: +0.1))
@@ -309,12 +289,9 @@ import EmiraMotion
 
         let (natural, _) = Self.gesturing(Self.world(mode: .free, direction: .natural))
         let (draggedLeft, _) = Engine.reduce(natural, .trackpadScrolled(by: +0.1))
-        #expect(Self.offset(draggedLeft).current == 2700)       // the same swipe, the other way
+        #expect(Self.offset(draggedLeft).current == 2700)
     }
 
-    /// The lift's velocity converts through the **same** expression as its travel, which is the whole
-    /// reason there is one conversion: a distance and a velocity that disagreed about which way is
-    /// forward would throw the projection off the wrong end of the strip.
     @Test func naturalReversesTheProjectionWithIt() {
         let (open, _) = Self.gesturing(Self.world(mode: .free, direction: .natural))
         let (dragged, _) = Engine.reduce(open, .trackpadScrolled(by: +0.2))
@@ -326,7 +303,6 @@ import EmiraMotion
         #expect(Self.offset(lifted).velocity == -0.5 * Self.unit)
     }
 
-    /// …and the magnet chooses off that same projection, so the edge it picks flips too.
     @Test func naturalPicksTheMagnetEdgeOnTheOtherSide() {
         let (open, _) = Self.gesturing(Self.world(direction: .natural))
         let (dragged, _) = Engine.reduce(open, .trackpadScrolled(by: +0.7))
@@ -347,8 +323,7 @@ import EmiraMotion
         let (open, _) = Self.gesturing(Self.world(centered: true))
         let (dragged, _) = Engine.reduce(open, .trackpadScrolled(by: -0.2))
         let (lifted, _) = Engine.reduce(dragged, .trackpadScrollEnded(velocity: 0))
-        // A full-width column centres at its own left edge, so the candidates are still 0…3000 — but
-        // unclamped, which is what centering at the strip's ends means.
+        // A full-width column centres at its own left edge, so the candidates are still 0…3000.
         #expect(Self.offset(lifted).target == 2000)
     }
 }

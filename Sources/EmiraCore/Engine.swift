@@ -1,80 +1,40 @@
 import Foundation
 import EmiraMotion
 
-// The reducer: `reduce(State, Event) -> (State, [Effect])`. Pure and framework-free — AX / Core
-// Animation / ScreenCaptureKit are only named, through `Effect` — and total over `Event`.
-//
-// A change to the ground the strip stands on (a display change, a config reload) snaps every window to its
-// target frame: nothing travelled, so there is nothing to animate. Anything that moves the strip — scroll,
-// resize, structural edit, workspace switch, a window arriving or leaving, a focus we did not cause — runs
-// a covered transition: capture the scoped windows, raise a layered cover, teleport the reals behind it,
-// animate the layers, drop the cover when everything settles.
-
-/// What a display's pin gate is holding back until the pin is on top: a window's focus, or focus on
-/// nothing (`Effect.focusNothing`).
+/// What a display's pin gate holds back until the pin is on top.
 public enum OwedFocus: Sendable, Equatable, Codable {
     case window(WindowId)
     case nothing
 }
 
-/// The complete core state — a value type throughout, so it dumps to JSON and replays deterministically.
 public struct State: Sendable, Equatable, Codable {
-    /// Truth: what actually exists on the system (windows, apps, monitors, focus).
     public var world: World
-    /// Structure: the 36-address workspace set — one strip per materialized workspace, plus the
-    /// `ColumnId` allocator they share.
     public var workspaces: Workspaces
-    /// Structure, the other axis: which display holds which workspaces, which one each is showing, and
-    /// which display the user is on. Beside `workspaces` rather than inside it — the two are orthogonal
-    /// facts joined by a `WorkspaceName`.
     public var monitors: Monitors
-    /// Animation: the viewport-offset scroll, independent per-window motion, the transition session.
     public var motion: Motion
-    /// The parsed config values the reducer reads (gaps, presets, scroll feel).
     public var config: Config
-    /// What the pointer plane is owed. Two intents, neither a fact about the desktop — see `Pointer`.
     public var pointer: Pointer
-    /// Whether a mouse button is down, and which window has moved under it. Beside `pointer` and not
-    /// inside `world` for the same reason: nothing observes it — see `Drag`.
     public var drag: Drag
-    /// Whether three fingers are on the trackpad, and whose viewport they are driving. Beside `drag`,
-    /// and for its reason — see `TrackpadScroll`.
     public var trackpadScroll: TrackpadScroll
-    /// The floats the shell is drawing over the desktop, bottom→top — the decision *kept*, for the
-    /// reason `World.placedOnScreen` is kept. `settleHoists` re-derives it and emits the difference.
+    /// Bottom to top.
     public var hoists: [HoistBinding]
-    /// The peeks the shell is drawing, by window id — kept for `hoists`' reason, and re-derived by
-    /// `settlePeeks` on the same terms.
     public var peeks: [PeekBinding] = []
-    /// The windows the shell is drawing the desktop back over, per display and bottom→top — kept for
-    /// `hoists`' reason, and re-derived by `settleScrims` on the same terms. A display holding its set
-    /// keeps its own entry while its neighbour's moves on.
+    /// Bottom to top. A display holding its set keeps its entry while its neighbour's moves on.
     public var scrims: [MonitorId: [ScrimBinding]] = [:]
-    /// The tarp each display is drawing over its parked windows — kept and re-derived with `scrims`.
     public var tarps: [MonitorId: Tarp] = [:]
-    /// The displays showing a full-screen window's Space rather than their desktop — kept and re-derived
-    /// with `scrims`.
+    /// The displays showing a full-screen window's Space rather than their desktop.
     public var unshownDesktops: Set<MonitorId> = []
-    /// The focus a command asked for while a pin was being brought to the top, per display. Kept on
-    /// `State` rather than on the session, because **every exit owes it**: a cover that timed out, was
-    /// abandoned or lost its display has no way to say so, and a debt held inside it would go with it,
-    /// leaving the user typing into the pin.
+    /// Here rather than on the session because every exit owes it, and a cover that timed out, was
+    /// abandoned or lost its display can't say so.
     public var owedFocus: [MonitorId: OwedFocus] = [:]
-    /// The pins each display's cover is staying off, so they stay live — kept for `hoists`' reason, and
-    /// re-derived by `settleCoverClearing` on the same terms. Absent means flush with the display,
-    /// which is every cover on a desktop that pins nothing.
+    /// The pins each display's cover is cut around. Absent means flush with the display.
     public var coverClearing: [MonitorId: [PinnedFrame]] = [:]
 
-    /// The strip the acting monitor is showing — a projection of `workspaces` at `monitors.shown`, not
-    /// a second authority. Only the cross-workspace queries bypass it: reconcile, `targetFrames`, the
-    /// placement walks, the mutators that mint a `ColumnId`.
     public var layout: Layout {
         get { workspaces[monitors.shown] }
         set { workspaces[monitors.shown] = newValue }
     }
 
-    /// A fresh, empty state. The viewport spring is seeded from the config, and so is the layout the
-    /// launch address materializes in.
     public init(config: Config = Config()) {
         self.world = World()
         self.workspaces = Workspaces(kind: config.defaultLayout)
@@ -87,10 +47,6 @@ public struct State: Sendable, Equatable, Codable {
         self.hoists = []
     }
 
-    /// Full memberwise init — for the reducer building a specific state, for replay, and for tests.
-    /// `monitors`, `pointer`, `drag` and `trackpadScroll` default to the launch state, which is what
-    /// every caller but a replay wants; they are parameters rather than hard-coded so that "full"
-    /// stays true.
     public init(world: World, workspaces: Workspaces, motion: Motion, config: Config,
                 monitors: Monitors = Monitors(), pointer: Pointer = Pointer(), drag: Drag = .idle,
                 trackpadScroll: TrackpadScroll = .idle) {
@@ -105,7 +61,6 @@ public struct State: Sendable, Equatable, Codable {
         self.hoists = []
     }
 
-    /// The single-strip init: `layout` becomes the launch address's strip, nothing else materialized.
     public init(world: World, layout: Layout, motion: Motion, config: Config,
                 pointer: Pointer = Pointer(), drag: Drag = .idle,
                 trackpadScroll: TrackpadScroll = .idle) {
@@ -115,22 +70,15 @@ public struct State: Sendable, Equatable, Codable {
                   trackpadScroll: trackpadScroll)
     }
 
-    /// Bring every strip's membership into line with the world's tiled set: departures leave every
-    /// workspace, newcomers join the acting display's beside `anchor` (`Workspaces.reconcile`). Idempotent,
-    /// and run at the top of every event but a tick, so a handler starts from a strip that matches `World`.
+    /// Newcomers join the acting display's strip beside `anchor`. Run at the top of every event but a
+    /// tick, so a handler starts from strips that match `World`.
     mutating func reconcileTiling(insertingAfter anchor: WindowId? = nil) {
         workspaces.reconcile(tiledWindowIds: world.tiledWindowIds, away: world.awayWindowIds,
                              onto: monitors.shown, insertingAfter: anchor)
     }
 
-    /// Layout metrics for one display — its working area (bounds minus its own struts) under the current
-    /// config. `nil` for a display that is not attached, which is what makes every geometry query a
-    /// no-op before the first `screensChanged`.
-    ///
-    /// The corrections and park floors are the *whole* desktop's, not the display's: they are keyed by
-    /// `WindowId` and a window carries what it answered across a monitor exactly as it carries it
-    /// across a workspace. So is the parking lot, for a reason of its own: a nub's body hangs off the
-    /// corner it is parked at, and only one corner of the arrangement has nothing beyond it.
+    /// `nil` for a display that isn't attached. The corrections and park floors are the whole
+    /// desktop's: a window carries what it answered from one display to another.
     public func metrics(of id: MonitorId) -> LayoutMetrics? {
         guard let monitor = world.monitor(id) else { return nil }
         return LayoutMetrics(
@@ -148,39 +96,23 @@ public struct State: Sendable, Equatable, Codable {
             fullScreen: world.fullScreen)
     }
 
-    /// The **acting** monitor's metrics — the display the user is on, which is what a verb naming no
-    /// monitor lays out against. `nil` until the first `screensChanged`, so geometry commands no-op
-    /// until then.
     public func metrics() -> LayoutMetrics? {
         monitors.focused.flatMap(metrics(of:))
     }
 
-    /// The acting monitor and its metrics together — what a verb naming no monitor works against, and
-    /// the one guard it needs: `nil` is a desktop with no display, where there is no correct frame to
-    /// land on and nothing to open a cover over.
     public func acting() -> (monitor: MonitorId, metrics: LayoutMetrics)? {
         guard let monitor = monitors.focused, let metrics = metrics(of: monitor) else { return nil }
         return (monitor, metrics)
     }
 
-    /// The acting monitor's viewport — the scroll every verb naming no monitor moves. Total, including
-    /// with no display attached, for the reason `Monitors.shown` is.
     public var viewport: Viewport { motion.viewport(of: monitors.focused) }
 
-    // Resolving a reference (where the two containers decide together what a verb's argument names)
+    // Resolving a reference
 
-    /// The address a `WorkspaceRef` names. **Absolute refs are global, relative ones are not** (D1): a
-    /// name goes wherever it lives, switching displays if that is where it is — the "just work"
-    /// requirement — while `next` and its kin stay inside the acting monitor's own set, because the
-    /// monitor is the container and cycling should not leave it. Strictly a generalization: on one
-    /// display "held here or held by nobody" is all 36 addresses.
     public func resolve(_ ref: WorkspaceRef) -> WorkspaceName {
         workspaces.resolve(ref, from: monitors.shown, within: monitors.reachable)
     }
 
-    /// The display a `MonitorRef` names — `nil` only with none attached. Total otherwise, and
-    /// **clamping rather than wrapping**, exactly as `WorkspaceRef` does: a ref with nowhere to go
-    /// answers the acting monitor, which every verb reads as the no-op it is.
     public func resolve(_ ref: MonitorRef) -> MonitorId? {
         let ids = monitors.ids
         guard let acting = monitors.focused, let here = ids.firstIndex(of: acting) else { return nil }
@@ -192,10 +124,6 @@ public struct State: Sendable, Equatable, Codable {
         }
     }
 
-    /// The display spatially nearest the acting one in `d`: among those whose frame centre lies
-    /// strictly in `d`'s half-plane, the smallest distance along `d`'s own axis, tie-broken on the
-    /// cross axis and then on enumeration order. `nil` when there is nothing that way — the desktop
-    /// has an edge, where the strip does not (D2).
     private func nearestMonitor(from origin: MonitorId, towards d: Direction) -> MonitorId? {
         guard let from = world.monitor(origin)?.frame.center else { return nil }
         var best: (id: MonitorId, primary: Double, cross: Double)?
@@ -213,24 +141,15 @@ public struct State: Sendable, Equatable, Codable {
         return best?.id
     }
 
-    /// The acting monitor's transition, or `nil`. The projection `layout` is, one container over.
     public var transition: TransitionSession? { motion.transition(of: monitors.focused) }
 
-    /// The placement plan for this instant: every materialized address, in placement order, carrying
-    /// the geometry it is laid out against and — for an address on screen — the offset its display's
-    /// viewport is at. **Where `Monitors`, `Motion` and `Workspaces` meet**, so that the layout
-    /// container can lay out a desktop of several displays without knowing that displays exist.
-    ///
-    /// A covered display supplies the scroll's **end** and every other display where its viewport
-    /// **rests**, which is the one rule behind both placement passes: behind a raised cover the reals
-    /// belong where the motion is going, everywhere else they belong where the strip is.
-    ///
-    /// Empty with no display attached — the placement no-op `metrics()` already gives.
+    /// A covered display is laid out at its scroll's end and every other at rest: behind a cover the
+    /// reals belong where the motion is going.
     public func placements() -> [StripPlacement] {
         let shown = Set(monitors.shownWorkspaces)
         return workspaces.placementOrder(shown: monitors.shownWorkspaces).compactMap { name in
-            // The fallback is unreachable while invariant 2 holds (materialized ⇒ assigned) and is an
-            // answer rather than a trap: an orphan is laid out by the display the user is on.
+            // Unreachable while every materialized address has a display; an orphan is laid out on the
+            // acting one rather than trapping.
             guard let owner = monitors.monitor(of: name) ?? monitors.focused,
                   let metrics = metrics(of: owner) else { return nil }
             let live = motion.offset(of: owner)
@@ -241,13 +160,8 @@ public struct State: Sendable, Equatable, Codable {
         }
     }
 
-    /// The animated things one display is responsible for — every window on a strip it holds, plus the
-    /// columns they sit in, plus whatever its own cover still has in scope. The membership `Motion`
-    /// cannot answer for itself, since its displacements and widths are keyed by ids that outlive both
-    /// a workspace and a display.
-    ///
-    /// The scope is unioned in because a cover is answerable for everything it *draws*: a window that
-    /// left this display's strips mid-transition is still sliding on its layers.
+    /// Includes the cover's scope: a window that left this display's strips mid-transition is still
+    /// sliding on its layers.
     public func contents(of id: MonitorId) -> MonitorContents {
         var windows: Set<WindowId> = []
         var columns: Set<ColumnId> = []
@@ -261,34 +175,16 @@ public struct State: Sendable, Equatable, Codable {
         return MonitorContents(windows: windows, columns: columns)
     }
 
-    /// Fold `Event.screensChanged` into all four containers. **One method, because they must move
-    /// together:** `World` takes the geometry observation just reported, `Monitors` re-homes the
-    /// workspaces around whatever arrived or left, every address a display ends up showing is
-    /// materialized, and `Motion` drops the viewports of displays that have gone. A `World` that knows
-    /// about a display `Monitors` does not is a desktop with no metrics and no route to any, so the
-    /// ordering is structural rather than remembered.
-    ///
-    /// **A report that moves the ground takes every cover down with it**, not only the covers of the
-    /// displays that left. Nothing on any screen is travelling to where it now belongs, which is the
-    /// same reason a display change snaps rather than animates — and the shell rebuilds the overlay of
-    /// every display a reconfiguration touched, which would otherwise strand covers nobody took down.
-    ///
-    /// A report that changes *nothing* changes nothing: `screensChanged` also arrives redundantly, and
-    /// tearing a cover down mid-raise there would write the truth plane with nothing on the glass to
-    /// hide it — the one thing the phase machine exists to prevent.
-    ///
-    /// - Returns: the displays owed an `endTransition` — the sessions are gone from the core, and the
-    ///   overlays they were drawing on have to be told.
+    /// A report that changes nothing leaves every cover up: `screensChanged` also arrives redundantly,
+    /// and a cover torn down mid-raise would let the reals move in the open. Returns the displays owed
+    /// an `endTransition`.
     @discardableResult
     public mutating func setMonitors(_ infos: [MonitorInfo]) -> [MonitorId] {
-        // Both paths below can take a session down — a display that left carries its own away, and a
-        // reconfiguration closes every cover on the desktop — so the join runs on either.
         defer { dropStrandedLatch() }
         let moved = !describesSameDisplays(as: infos)
         if moved { bankViewports() }
-        // Both read before the report is folded, the one moment either can still be asked: after it
-        // `World` holds the new main, and a departed display cannot say what it was showing. The same
-        // ordering `bankViewports` runs on, for the same reason.
+        // Read before the report is folded: after it `World` holds the new main, and a departed display
+        // can't say what it was showing.
         let wasMain = world.mainMonitor
         let wasActing = (monitors.focused, monitors.shown)
         world.setMonitors(infos)
@@ -297,15 +193,12 @@ public struct State: Sendable, Equatable, Codable {
         followMainDisplay(from: wasMain, acting: wasActing)
         materializeShown()
         let departed = motion.reconcile(infos.map(\.id))
-        // A pin belongs to a screen, so a screen leaving strands one. It goes to the display the user
-        // is on, evicting that side if it is taken — the same "claim dispossesses" rule `show` runs on.
+        // A departed display's pin goes to the acting display, evicting the pin on that side.
         let attached = Set(infos.map(\.id))
         world.rehomePins(attached: attached, onto: monitors.focused)
-        // A departed display's cover never reports its cross-fade, so nothing is left to release the shape
-        // it was holding — and kept, it diffs equal against the flush surface a returning display is
-        // rebuilt with, whose cover would then draw over the pin. Dropped here, as the shell drops its own.
+        // The shell rebuilds a returning display's surfaces empty, so a kept record would diff equal and
+        // never be sent.
         coverClearing = coverClearing.filter { attached.contains($0.key) }
-        // The same, for the same reason: the shell rebuilds a returning display's scrim empty.
         scrims = scrims.filter { attached.contains($0.key) }
         guard moved else { return departed }
         let surviving = motion.transitioningMonitors
@@ -314,15 +207,10 @@ public struct State: Sendable, Equatable, Codable {
         return departed + surviving
     }
 
-    /// **The main display carries the user's workspace**, and only when the user was on the display
-    /// that held the role — the rule is *from one main to another main*. The pair **trade**, so a dock
-    /// cannot strand the strip the other screen was on; a departed old main has nothing to trade with
-    /// and takes the plain `show`. What this leaves uncovered is `revealAcrossDisplays`, total where
-    /// this is deliberately not.
     private mutating func followMainDisplay(from wasMain: MonitorId?,
                                             acting: (monitor: MonitorId?, shown: WorkspaceName)) {
-        // No previous main is boot, and the far side of a zero-display gap, where `unattached`'s
-        // adoption is already the answer and this would be a second opinion about it.
+        // No previous main is boot or the end of a zero-display gap, which `Monitors.reconcile` has
+        // already answered.
         guard let wasMain, let main = world.mainMonitor, main != wasMain,
               acting.monitor == wasMain else { return }
         // The menu bar moved onto the screen the user was already on: nothing travels.
@@ -335,46 +223,30 @@ public struct State: Sendable, Equatable, Codable {
         monitors.focus(main)
     }
 
-    // Tearing a session down (where the cover and the hand on it come apart)
+    // Tearing a session down
 
-    /// Close `id`'s transition and snap its viewport to its target. **One method, for the same reason
-    /// `setMonitors` is one:** the trackpad latch rides on a session, and where a step touches two
-    /// containers the pair is not something a caller may be trusted to remember.
     public mutating func closeTransition(on id: MonitorId?) {
         motion.closeTransition(on: id)
         dropStrandedLatch()
     }
 
-    /// Abandon `id`'s session before its cover was ever raised — `Event.coverUnavailable`'s answer —
-    /// with the same join. Refuses once the cover is up, and the latch then correctly stays.
+    /// Refuses once the cover is up, and the trackpad latch then stays.
     public mutating func abortTransition(on id: MonitorId?) {
         motion.abortTransition(on: id)
         dropStrandedLatch()
     }
 
-    /// **The latch dies with its session.** A latch outliving the cover it rode on is the broken state
-    /// — the next drained sample would drive a viewport with no cover to hide it and no clock to paint
-    /// it — so this is stated once as a join over `State` rather than repeated at four teardown sites.
-    /// It reads the display the *latch* names rather than the one that was closed, which is what makes
-    /// it total over exits nobody has written yet.
+    /// A latch outliving its cover would drive a viewport with nothing to hide or paint it. It reads the
+    /// display the latch names, not the one closed, so it holds for every exit.
     private mutating func dropStrandedLatch() {
         guard case .dragging(let held) = trackpadScroll,
               !motion.isTransitioning(on: held) else { return }
         trackpadScroll = .idle
     }
 
-    /// Store every display's live scroll against the address it is showing — the write half of a
-    /// workspace switch (`Engine.switchWorkspace`), applied to every screen at once.
-    ///
-    /// **A reconfiguration is a switch on every display**, because each may come out showing a different
-    /// address: one that left hands its workspaces to a survivor, one that returns takes them back. So
-    /// the same two halves apply, and this is the one that has to run *before* the containers move,
-    /// while each display can still say what it was looking at. Without it a `Viewport` is the only
-    /// record of where a display was scrolled to, and a viewport does not survive its display — so a lid
-    /// close would return every workspace it took with it to the strip's origin.
-    /// Banked at the scroll's **target**, not where it happens to be: a reconfiguration takes every
-    /// cover down with it, and `closeTransition` snaps each viewport to exactly that. For a display at
-    /// rest the two are the same number, so this is the resting read everywhere else.
+    /// A reconfiguration is a workspace switch on every display, so each banks its scroll before the
+    /// containers move, while it can still say what it shows. At the target, because the covers the
+    /// reconfiguration closes snap to it.
     private mutating func bankViewports() {
         for id in monitors.ids {
             guard let shown = monitors.shown(on: id) else { continue }
@@ -382,13 +254,6 @@ public struct State: Sendable, Equatable, Codable {
         }
     }
 
-    /// …and the read half: every display resumes at the memory of whatever it now shows. A display whose
-    /// address did not change reads back the number `bankViewports` just wrote, so the common
-    /// reconfiguration is an identity — and one that did, including a returning display reclaiming its
-    /// workspaces, arrives where it left off.
-    ///
-    /// Snapping is right for the same reason a display change snaps everything else: the ground the
-    /// strip stands on moved, so nothing is travelling to where it now belongs.
     private mutating func resumeViewports() {
         for id in monitors.ids {
             guard let shown = monitors.shown(on: id) else { continue }
@@ -396,8 +261,6 @@ public struct State: Sendable, Equatable, Codable {
         }
     }
 
-    /// Whether `infos` reports the geometry `World` already holds, display for display and in order —
-    /// the difference between a reconfiguration and a repeat of one.
     private func describesSameDisplays(as infos: [MonitorInfo]) -> Bool {
         world.monitors.count == infos.count
             && zip(world.monitors, infos).allSatisfy {
@@ -406,28 +269,17 @@ public struct State: Sendable, Equatable, Codable {
             }
     }
 
-    /// Show `name` on `id`, defaulting to the acting monitor. **One method, for the same reason
-    /// `setMonitors` is one:** a display claiming an address dispossesses whichever display held it,
-    /// and that display then takes one it can have — which may be an address nothing has ever
-    /// materialized. So the strip the switch asked for is not the only one it owes; every address left
-    /// on a screen needs one. Which of them is occupied is `Workspaces`' answer and decides the
-    /// fallback, so it is supplied here rather than remembered by the caller.
+    /// The display `name` is taken from shows another address, which may need materializing too.
     public mutating func show(_ name: WorkspaceName, on id: MonitorId? = nil) {
         monitors.show(name, on: id ?? monitors.focused, occupied: workspaces.occupied)
         materializeShown()
     }
 
-    /// **Shown ⇒ materialized**, the invariant every cross-strip query assumes: `placementOrder(shown:)`
-    /// and `targetFrames(shown:)` are handed the on-screen list, and an address in it with no strip is a
-    /// name in the placement walk that answers for nothing.
+    /// Every cross-strip query assumes a shown address has a strip.
     private mutating func materializeShown() {
         for name in monitors.shownWorkspaces { workspaces.materialize(name) }
     }
 
-    /// Move a window to another address. **One method, for the same reason `setMonitors` is one:**
-    /// `Workspaces.move` materializes the destination strip, and an address with a strip belongs to a
-    /// display (invariant 2). A destination some display already holds keeps it, so this is also where
-    /// a window sent across the desktop learns which screen it is going to.
     @discardableResult
     public mutating func move(window: WindowId, to destination: WorkspaceName,
                               insertingAfter anchor: WindowId?) -> LayoutEdit {
@@ -437,15 +289,13 @@ public struct State: Sendable, Equatable, Codable {
         return edit
     }
 
-    /// Hand `names` to the solo rule (`Layout.applySoloFullscreen`). Called where a strip's population
-    /// changes, and nowhere else: a pass over a strip this edit did not touch would re-assert the rule
-    /// over a width the user has since chosen, which is why the sites name the strips they moved.
+    /// Only on strips whose population changed: the rule is a seed, and elsewhere it would override a
+    /// width the user has since chosen.
     mutating func applySoloFullscreen(on names: WorkspaceName...) {
         for name in names { workspaces[name].applySoloFullscreen(config.fullscreenWhenAlone) }
     }
 
-    /// The same over every materialized strip — `configChanged` alone, where the setting itself moved
-    /// and the intent is global. Turning it off is the same call, and lifts every shadow it raised.
+    /// For `configChanged` alone, where the setting itself moved.
     mutating func applySoloFullscreenEverywhere() {
         for name in workspaces.materialized {
             workspaces[name].applySoloFullscreen(config.fullscreenWhenAlone)
@@ -453,26 +303,15 @@ public struct State: Sendable, Equatable, Codable {
     }
 }
 
-/// The pure reducer. Stateless namespace — all state travels through the `State` value.
 public enum Engine {
 
-    /// Fold one `Event` into a new `State`, emitting the `Effect`s the shell should run.
-    ///
-    /// The fold itself is `fold(_:_:)`; this wraps it with the one thing focus cannot report for
-    /// itself. Focus reaches `World.setFocus` from a dozen paths — a command, a system event, a
-    /// workspace switch, a departure's refocus, an arrival, boot — and the ring's travel is a
-    /// *difference between two states*, which no single one of those paths can see.
-    /// **The hide runs before the warp**, and not because of where each writes — the hide prepends and
-    /// the warp appends, so the emitted order comes out the same either way. It is because the hide
-    /// asks whether the command *did something*, and reads that off `effects.isEmpty`: that question is
-    /// about the fold's own output, and a warp appended first would answer it `true` for a command that
-    /// moved nothing. A visit the pointer was already owed is a consequence of an earlier hide, never a
-    /// reason for a new one.
+    /// The post-passes after `fold` derive what no single path into it can see, such as focus moving.
+    /// The hide runs before the warp because it reads `effects.isEmpty` as whether the command did
+    /// anything, and a warp would answer yes.
     public static func reduce(_ state: State, _ event: Event) -> (State, [Effect]) {
         var (next, effects) = fold(state, event)
-        // Ahead of the two pointer passes, so it stays inside the fold's own presentation run and the
-        // shell applies it in the same `CATransaction` the raise rides in. A cover that reached the
-        // glass a frame before it was cut back would be a frame drawn over the pin.
+        // Ahead of the pointer passes, so it rides in the raise's own presentation run and
+        // `CATransaction`: a cover on the glass a frame before its cut would draw over the pin.
         settleCoverClearing(into: &next, effects: &effects)
         settleFocusOnNothing(on: event, from: state, in: next, effects: &effects)
         settleGatedFocus(into: &next, effects: &effects)
@@ -485,9 +324,8 @@ public enum Engine {
         return (next, effects)
     }
 
-    /// Take the keyboard off the window a verb has just left focusing nothing — a switch to an empty
-    /// workspace, the last window sent away — since macOS still has it focused wherever it now is. A
-    /// verb's only: a departure is macOS's to answer, and another app's report may already be on its way.
+    /// Commands only: where a departure leaves focus is macOS's to answer, and its report may already
+    /// be on the way.
     private static func settleFocusOnNothing(on event: Event, from before: State, in after: State,
                                              effects: inout [Effect]) {
         guard case .command = event, before.world.focusedWindow != nil,
@@ -495,13 +333,9 @@ public enum Engine {
         effects.append(.focusNothing(monitor))
     }
 
-    /// Hold back the focus a command asked for while a pin is coming to the top, and pay it once the
-    /// windows that could be drawn over that pin have landed. **Focusing the target is what puts its app
-    /// back above the pin**, so it goes last. A debt whose session has gone falls due at once, which is
-    /// how "every exit pays" holds without being repeated at each teardown site.
+    /// A debt whose session has gone falls due at once, which is how every exit pays it.
     private static func settleGatedFocus(into s: inout State, effects: inout [Effect]) {
-        // **A gate speaks only for its own display.** The focus it holds is the one landing on the
-        // screen whose band is at risk; another screen's is nothing this cover can be drawn over.
+        // A gate holds only focus landing on its own display: nothing elsewhere can be drawn over its pin.
         for monitor in s.monitors.ids where s.motion.isGatingFocus(on: monitor) {
             let held = effects.compactMap { gatedFocus($0, on: monitor, in: s) }
             guard let owed = held.last else { continue }
@@ -513,11 +347,9 @@ public enum Engine {
             s.owedFocus[monitor] = nil
             switch owed {
             case .window(let id):
-                // Dropped rather than retried where the window has gone: a debt is owed to a window, and
-                // there is nothing to pay a window that closed while the pin was coming forward.
                 guard s.world.windows[id] != nil else { continue }
-                // The write reasserts a focus the core already holds, so the echo raises nothing and the
-                // stacking record has to be written here — this activation is the whole point of the debt.
+                // The core already holds this focus, so its echo won't rank the window: the activation is
+                // recorded here.
                 s.world.noteActivation(id)
                 effects.append(.focus(id))
             case .nothing:
@@ -528,7 +360,6 @@ public enum Engine {
         }
     }
 
-    /// The focus `effect` asks for if it is one `monitor`'s gate holds back.
     private static func gatedFocus(_ effect: Effect, on monitor: MonitorId, in s: State) -> OwedFocus? {
         switch effect {
         case .focus(let id) where host(s, holding: id) == monitor: return .window(id)
@@ -537,16 +368,11 @@ public enum Engine {
         }
     }
 
-    /// Keep each cover off the pins standing on it. A post-pass for `settleHoists`' reason: what a
-    /// cover must leave alone is the product of the pins, the scope and the phase, and no one verb owns
-    /// it. **A pin the session is already drawing is not cleared for** — it is covered, because its own
-    /// frame is moving and it is a stand-in like any other window.
+    /// A pin the session is drawing isn't cleared for: its frame is moving, so it's a stand-in like any
+    /// other window.
     private static func settleCoverClearing(into s: inout State, effects: inout [Effect]) {
-        // **Only a cover that still has layers may be reshaped**, which is what keeps the pin clear
-        // for the whole of a cross-fade. A cover holds its stand-ins until the fade completes, and the
-        // one that just scrolled off the strip's near end is at a natural frame reaching right across
-        // the pin — so growing the cover back at `endTransition` would draw that window over it for the
-        // length of the fade. `crossfadeDone` is what releases it.
+        // Only while the cover has layers: grown back at `endTransition`, it would draw a stand-in that
+        // scrolled off the near end over the pin for the length of the fade.
         for monitor in s.monitors.ids where s.motion.hasLayers(on: monitor) {
             guard let metrics = s.metrics(of: monitor) else { continue }
             let scope = Set(s.motion.transition(of: monitor)?.windows ?? [])
@@ -557,9 +383,6 @@ public enum Engine {
         }
     }
 
-    /// Bring the hoisted floats into line with the desktop this batch produced. A post-pass because
-    /// what covers a float is the product of focus, every frame on the screen and the placement pass —
-    /// there is no one verb to hang it on. Emitted only on a change, so a tick costs nothing.
     private static func settleHoists(into s: inout State, effects: inout [Effect]) {
         let next = s.hoistBindings()
         guard next != s.hoists else { return }
@@ -567,9 +390,7 @@ public enum Engine {
         effects.append(.setHoists(next))
     }
 
-    /// Bring the peeks into line with the placement pass this batch ran — a post-pass for
-    /// `settleHoists`' reason, emitted on a change. Its timing is the pass's: a covered display records
-    /// its peeks in the batch that teleports its reals, so they change under the cover with them.
+    /// A covered display's peeks change in the batch that teleports its reals, under the cover.
     private static func settlePeeks(into s: inout State, effects: inout [Effect]) {
         let next = s.peekBindings()
         guard next != s.peeks else { return }
@@ -577,9 +398,7 @@ public enum Engine {
         effects.append(.setPeeks(next))
     }
 
-    /// Bring the see-through windows, the tarp and which desktops are in sight into line with this batch's
-    /// desktop — a post-pass for `settleHoists`' reason, emitted on a change. **A set waits for the desktop
-    /// it describes**, and goes again unchanged once that desktop has settled under it (`IMPLEMENTATION` §6).
+    /// A set goes again unchanged once its desktop has settled under it, so the shell recuts.
     private static func settleScrims(on event: Event, from old: State, into s: inout State,
                                      effects: inout [Effect]) {
         let fresh = s.scrimBindings()
@@ -643,9 +462,8 @@ public enum Engine {
         return s.world.monitor(drawing: frame)
     }
 
-    /// The windows on `monitor` whose place the window server may not have caught up with: a write
-    /// still in flight, and — for as long as a cover holds its stand-ins — everything that cover is
-    /// carrying, since the server trails an `axLanded` by longer than the landing takes to arrive.
+    /// The windows whose place the window server may not have caught up with. While a cover holds its
+    /// stand-ins, its whole scope counts: the server trails an `axLanded`.
     private static func movingWindows(_ s: State, on monitor: MonitorId) -> Set<WindowId> {
         var moving = Set(s.world.inFlight.filter { $0.value.contains(monitor) }.keys)
         if s.motion.hasLayers(on: monitor) {
@@ -654,19 +472,9 @@ public enum Engine {
         return moving
     }
 
-    /// Hide the pointer while the user is working from the keyboard. A post-pass over the whole batch
-    /// rather than a call in each verb, so a verb added later is covered without being told.
-    ///
-    /// Both gates ask *who asked*, never what moved: a **command** that **emitted something** — which
-    /// also excludes a read like `dumpState` and a `focus left` into the wall. Drawn around window
-    /// movement instead it would miss focus crossing two columns already on screen, which emits `.focus`
-    /// alone and is the commonest thing a keyboard user does. Prepending buys the capture head and is
-    /// *not* sufficient: the same batch usually ends in `.focus`, whose activation discards the hide, and
-    /// `Event.appActivated` is what puts it back.
-    ///
-    /// **The setting going off pays the hide back here**, because it is the one exit the mouse cannot
-    /// supply — a shell that has stopped watching for motion leaves a desktop with no way to get its
-    /// cursor back. Stated as the invariant rather than as a list of events.
+    /// Gated on a command that emitted something, never on what moved: focus crossing two columns
+    /// already on screen moves nothing. The setting going off unhides here, the one exit the mouse can't
+    /// supply.
     private static func hidePointer(on event: Event, into s: inout State, effects: inout [Effect]) {
         guard s.config.hidesCursor else {
             guard s.pointer.isCursorHidden else { return }
@@ -679,43 +487,29 @@ public enum Engine {
         effects.insert(.setCursorHidden(true), at: 0)
     }
 
-    /// Send the pointer after focus — but not until the window it is going to is under the point it will
-    /// land on. A post-pass beside `trackFocusRing`, and for its reason: "focus moved" is a difference
-    /// between two states that none of the dozen paths into `World.setFocus` can see.
-    ///
-    /// **The visit is owed until the reveal reaches its destination and paid the instant it does** — one
-    /// rule for the travelling case and the still one, where a window that is not moving is there
-    /// already (`revealHasReached`). Warping on the focus change itself would put the cursor on its
-    /// target 250 ms before the window gets there, which is the flash the cover exists to prevent.
-    ///
-    /// **The source gates the owing, never the paying**: by payment time the event that booked the visit
-    /// is several events ago, and `FocusOrigin` could not answer anyway, a hovered focus reducing into
-    /// the same tail a commanded one does. Every focus change re-decides the debt, including one the rung
-    /// declines — an older visit left standing aims the pointer at a window focus has left.
+    /// The event's source decides whether a visit is owed, never whether it's paid. Every focus change
+    /// re-decides the debt, even one the setting declines, or an older visit would aim the pointer at a
+    /// window focus has left.
     private static func warpPointer(on event: Event, from before: State, into s: inout State,
                                     effects: inout [Effect]) {
-        // A debt outlives the event that booked it, so the setting going off has to cancel one already
-        // standing rather than only stopping the next — the same shape the hide's payout above has,
-        // and the same reason: a reload is the one way a rung can change under an owed visit.
+        // The setting going off cancels a visit already owed, not only the next.
         guard s.config.mouseFollowsFocus != .off else { return s.pointer.pendingWarp = nil }
-        // `exceptHover` exists to remove "the focus the hand was already on", and a hand on the
-        // trackpad is the clearest case of that there is — so a lift's focus change is the pointer's
-        // own as much as a hover is. `force` still forces, which is what it is for.
+        // A trackpad lift's focus change is the hand's own, as a hover's is.
         var pointerCaused = false
         switch event {
         case .pointerEntered, .trackpadScrollEnded: pointerCaused = true
         default: break
         }
         if before.world.focusedWindow != s.world.focusedWindow {
-            // A cascade owes no visit, for `handlePointerEntered`'s reason read the other way round: a
-            // warp would jitter the cursor inside the same rectangle on every focus change.
+            // A cascade owes no visit: a warp would jitter the cursor within the same rectangle on every
+            // focus change.
             let arriving = s.world.focusedWindow.flatMap { isCascade(s, holding: $0) ? nil : $0 }
             s.pointer.pendingWarp = s.config.mouseFollowsFocus.warps(pointerCaused: pointerCaused)
                 ? arriving : nil
         }
         guard let owed = s.pointer.pendingWarp, revealHasReached(owed, in: s) else { return }
-        // Dropped whether or not it produces an effect: a window that closed, parked or went off-screen
-        // while the cover was up is not one to send the pointer to, and nothing here retries.
+        // Dropped whether or not it's paid: a window that closed, parked or left the screen under the
+        // cover isn't one to send the pointer to.
         s.pointer.pendingWarp = nil
         guard s.world.isOnScreen(owed), let metrics = s.metrics(),
               let frame = s.world.windows[owed]?.frame,
@@ -725,28 +519,17 @@ public enum Engine {
         effects.append(.warpPointer(into: target))
     }
 
-    /// Whether `owed`'s reveal has come far enough to be visited: **whether its stand-in already covers
-    /// the point the pointer is going to land on.** That is the earliest instant at which the cursor
-    /// cannot arrive anywhere but on its own window, so it is the one this asks for.
-    ///
-    /// Asked of the display holding `owed` rather than of the desktop: the cover that matters is the one
-    /// over the window the pointer is going to, and a cover on the other screen answers about neither.
-    /// Geometry it cannot resolve reads as reached — a float, a parked column, a desktop with no display
-    /// attached. None of them is a window travelling toward the pointer, and the payment's own guard is
-    /// where a visit with nowhere to go is dropped.
+    /// Geometry it can't resolve (a float, a parked column, no display) reads as reached: none of them is
+    /// travelling, and the payment's own guard drops a visit with nowhere to go.
     private static func revealHasReached(_ owed: WindowId, in s: State) -> Bool {
         let home = s.workspaces.workspace(of: owed) ?? s.monitors.shown
         guard let display = s.monitors.monitor(of: home) else { return true }
         switch s.motion.phase(of: display) {
-        // Nothing on that screen is travelling: the reals are where they are going to be.
         case .idle:
             return true
-        // No cover, so no real window has moved and the truth plane still describes where `owed` *was*.
-        // There is no destination to measure against yet, let alone arrive at.
+        // No real window has moved yet, so there's no destination to measure against.
         case .capturing, .raising:
             return false
-        // Reals teleported, layers travelling — the one phase with both numbers this needs: the
-        // destination on the truth plane and the stand-in on the presentation plane.
         case .covered:
             guard let metrics = s.metrics(of: display), let frame = s.world.windows[owed]?.frame,
                   let target = frame.intersection(metrics.workingArea),
@@ -756,23 +539,17 @@ public enum Engine {
         }
     }
 
-    /// Seed the guide's focus ring when focus moved between two windows on the strip.
-    ///
-    /// Both frames are read at `scrollOffset: 0`, so the scroll cancels out of the delta — the same
-    /// two-reads-one-offset rule `finishStructuralEdit` runs on. The `!=` comparison comes first, so the
-    /// two `naturalFrames` calls happen only when focus actually moved, never per tick.
+    /// Both frames are read at `scrollOffset: 0`, so the scroll cancels out of the delta.
     private static func trackFocusRing(from before: State, into after: inout State) {
         guard after.config.guide.preview.enabled else { return after.motion.clearFocusRing() }
         guard before.world.focusedWindow != after.world.focusedWindow else { return }
         guard after.world.focusedWindow != nil else { return after.motion.clearFocusRing() }
-        // Each read is the acting monitor's own — its metrics, its address, its strips. When focus
-        // crossed displays those are two different screens, and the delta between them is the
-        // inter-display vector: the ring flies in from the direction focus left, for free.
+        // Each read is its own acting display's, so when focus crosses displays the ring flies in from
+        // the one it left.
         guard let metrics = after.metrics(), let old = before.metrics() else { return }
         let now = after.workspaces.naturalFrames(shown: after.monitors.shown,
                                                  among: after.monitors.owned, scrollOffset: 0,
                                                  metrics: metrics)
-        // A float, or a window off the strip entirely, has no frame to ring and nothing to travel to.
         guard let arriving = after.world.focusedWindow.flatMap({ now[$0] }) else { return }
         let was = before.workspaces.naturalFrames(shown: before.monitors.shown,
                                                   among: before.monitors.owned, scrollOffset: 0,
@@ -788,37 +565,24 @@ public enum Engine {
         switch event {
 
         case .command(let command):
-            // A hotkey firing while three fingers are down is explicit intent, and it wins: the
-            // viewport may have only one author. The samples behind it reduce to nothing, and the
-            // `Ended` behind *them* finds `.idle` and returns `[]` — total in both orders.
+            // A command while three fingers are down wins: the viewport has one author, and the samples
+            // and the lift behind it find `.idle`.
             s.trackpadScroll = .idle
             // NB: bind effects to a local before returning. `(s, reduceCommand(&s, …))` would read
             // `s` (tuple element 0) *before* the `&s` call mutates it, returning stale state.
             let effects = reduceCommand(&s, command)
             return (s, effects)
 
-        //
-        // Ticks fire while a transition is open *or* the guide's focus ring is travelling, and are
-        // inert for the strip until the cover is raised.
         case .tick(let dt):
-            // The ring runs outside a cover, so it advances ahead of the gate that makes a pre-cover
-            // tick inert — and never inside `advance`, which must not move the strip during a capture
-            // head.
+            // The ring runs outside a cover, so it advances here and never in `advance`, which must not
+            // move the strip before the cover is up.
             s.motion.advanceFocusRing(by: dt)
-            // One clock for every display (D9), so one tick drives every cover that is up. A display
-            // still capturing is not among them: its seeds must not decay before its cover raises onto
-            // them, which is what makes `advance` scoped rather than global.
+            // A display still capturing isn't advanced: its seeds mustn't decay before its cover raises
+            // onto them.
             let covered = s.motion.coveredMonitors.map { (monitor: $0, contents: s.contents(of: $0)) }
             guard !covered.isEmpty else { return (s, []) }
-            // Settled already ⇒ advancing moves nothing and the frame would repeat the last one. That is
-            // every tick of a `snap` transition, which has no animator to advance, and the tail of a
-            // `smooth` one still waiting on an AX set after its motion is over. Asked per display, so a
-            // scroll on one screen does not re-blit a finished cover on the other.
-            //
-            // A display under the hand is never settled *for this purpose*, whatever its animators say:
-            // the drain wrote its offset outright a moment ago and `driveViewport` leaves it at its own
-            // target, so this is the one frame with something new to paint that `isSettled` calls done.
-            // Advancing it is still a no-op — what the hand buys is the blit.
+            // A settled display would only repeat its last frame. One under the hand is the exception:
+            // the drain wrote its offset outright, so there's a new frame that `isSettled` calls done.
             let moving = covered.filter {
                 !s.motion.isSettled(on: $0.monitor, holding: $0.contents)
                     || s.trackpadScroll.holds($0.monitor)
@@ -833,7 +597,7 @@ public enum Engine {
                                                                    holding: entry.contents) }
             return (s, effects)
 
-        // Truth-plane observations — reality folded into `World`, then re-placed
+        // Truth-plane observations
 
         case .windowCreated(let snapshot):
             let before = strandedGeometry(&s)
@@ -843,51 +607,42 @@ public enum Engine {
             // arrival came *out of*, which is often in no column at all.
             let anchor = arrivalAnchor(s, of: snapshot)
             s.world.insert(snapshot)
-            // Read once, and *before* the guard below: `float` decides that guard's answer in both
-            // directions — it can take a standard window off the strip and put a dialog on it.
+            // Before the guard: `float` can take a standard window off the strip or put a dialog on it.
             let rule = WindowRules.outcome(for: WindowArrival(snapshot, from: anchor),
                                            in: s.config.windowRules)
             if let float = rule.float { s.world.setFloating(snapshot.id, float) }
-            // A non-tiling window (dialog/panel/sheet/float) is the app's to position — and it opened
-            // *on top*, which off the strip nothing else records. `noteActivation` and not `setFocus`:
-            // the taxonomy floats every dialog and popover, and most of those take no focus at all.
+            // It opened on top, which off the strip nothing else records. `noteActivation`, not
+            // `setFocus`: most dialogs and popovers take no focus.
             guard s.world.participatesInTiling(snapshot.id) else {
                 if s.world.isOnScreen(snapshot.id) { s.world.noteActivation(snapshot.id) }
                 return (s, [])
             }
-            // A rule may send it to another workspace entirely, in which case it never joins the strip
-            // in view and this arrival has nothing to animate.
             if let assigned = rule.workspace, assigned != s.monitors.shown {
                 let effects = arriveOnWorkspace(&s, snapshot, at: assigned, width: rule.width)
                 return (s, effects)
             }
-            s.world.setFocus(snapshot.id)   // a new window takes focus (truth tracked always)
+            s.world.setFocus(snapshot.id)
             guard !before.isEmpty else { return (s, []) }   // no display known: nothing to place
-            // Bound to a local first — the same tuple-evaluation-order trap as `.command` above.
-            // A boot adoption is silent, as it is on the workspace path: a window the user opened is one
-            // to bring forward, but announcing focus for each of a scan's would activate every app on
-            // the machine in turn and leave the desktop wherever the enumerator happened to end.
+            // A boot adoption is silent: announcing focus for each window of a scan would activate every
+            // app on the machine in turn.
             let effects = arriveOnLayout(&s, snapshot.id, beside: beside, old: before,
                                         width: rule.width, keepingWidth: snapshot.wasAlreadyOpen,
                                         announcingFocus: !snapshot.wasAlreadyOpen)
             return (s, effects)
 
         case .windowDestroyed(let id):
-            // `World.remove` clears focus if it was on the departing window and retires its displacement.
             let effects = departFromLayout(&s, id) { $0.world.remove(id) }
             return (s, effects)
 
         case .dragBegan:
-            // Arms, and nothing more. Whether anything is being dragged is answered by something
-            // *moving* under the press, which no mouse-down can say — a fresh press restarts the
-            // question, so this is total over the previous state rather than guarded on it.
+            // Unguarded: only something moving under the press says a drag is on, and a fresh press
+            // restarts the question.
             s.drag = .armed
             return (s, [])
 
         case .windowFrameChanged(let id, let frame):
-            // External drift, usually a live drag. Don't fight it; `dragEnded` re-asserts the layout,
-            // or adopts the size the drag left behind. A drift no hand drew is answered once the window
-            // stops, which arrives as `windowSelfPlaced`.
+            // Usually a live drag, so not fought here: `dragEnded` re-asserts the layout or adopts the
+            // size, and a drift no hand drew is answered at `windowSelfPlaced`.
             let drifted = driftedUnderHand(s, id, frame)
             let grabbed = s.world.windows[id]?.frame
             s.world.updateFrame(id, to: frame)
@@ -898,8 +653,7 @@ public enum Engine {
             // A window off the strip is the app's to place, and a float that resized itself has drawn
             // exactly what it is entitled to draw.
             guard !standsWhereItPlacedItself(s, id) else { return (s, []) }
-            // The pass itself is the comparison: `writeTruthPlane` diffs every window against the frame
-            // the layout gives it, so a window that put itself back where it belongs costs no write.
+            // The pass diffs, so a window already back where it belongs costs no write.
             let effects = reassertTruthPlane(&s)
             return (s, effects)
 
@@ -910,25 +664,22 @@ public enum Engine {
             return (s, [])
 
         case .dragEnded:
-            // A window put down on another display goes there; the drop names the screen.
             if let effects = dropAcrossDisplays(&s) { return (s, effects) }
-            // The adoption writes the layout's own intent, so the re-place that follows lands the
-            // window where the user drew it instead of taking it back.
+            // Adopted first, so the re-place lands the window where the user drew it.
             adoptDraggedSize(&s)
             s.drag = .idle
-            let effects = reassertTruthPlane(&s)   // a window dragged off its target snaps back
+            let effects = reassertTruthPlane(&s)
             return (s, effects)
 
         case .pointerEntered(let id):
-            let effects = handlePointerEntered(&s, id)   // local first — the `.command` trap above
+            let effects = handlePointerEntered(&s, id)
             return (s, effects)
 
         case .hoistClicked(let id):
-            let effects = handleHoistClicked(&s, id)   // local first — the `.command` trap above
+            let effects = handleHoistClicked(&s, id)
             return (s, effects)
 
         case .stackRead(let id, let over):
-            // Nothing moves: the record is corrected, and `settleHoists` brings the pictures into line.
             foldStackRead(&s, id, over: over)
             return (s, [])
 
@@ -937,7 +688,7 @@ public enum Engine {
             return (s, effects)
 
         case .trackpadScrollBegan:
-            let effects = beginTrackpadScroll(&s)   // local first — the `.command` trap above
+            let effects = beginTrackpadScroll(&s)
             return (s, effects)
 
         case .trackpadScrolled(let travel):
@@ -949,32 +700,24 @@ public enum Engine {
             return (s, effects)
 
         case .pointerWoke:
-            // The mouse moved, so the user is looking at the desktop again. Edge-triggered and
-            // idempotent: the shell's anchor and the core's flag are two records of one fact, and a
-            // wake that arrives with nothing hidden is the ordinary way they resynchronize.
+            // A wake with nothing hidden is the ordinary way the shell's anchor and this flag resynchronize.
             guard s.pointer.isCursorHidden else { return (s, []) }
             s.pointer.isCursorHidden = false
             return (s, [.setCursorHidden(false)])
 
         case .appActivated:
-            // An app coming to the front discards a hide issued from the background, so it is
-            // re-asserted for as long as one is wanted. The state does not move: nothing is decided
-            // here, something has been undone. The common case is emira's own `focus` landing, which is
-            // why a command that hides sees one of these a few milliseconds later.
             guard s.pointer.isCursorHidden else { return (s, []) }
             return (s, [.setCursorHidden(true)])
 
         case .focusChanged(let id, let origin):
-            // Externally-initiated focus (Cmd-Tab, Dock click, self-activation) and the echo of our own
-            // `focus` effect. Reveal it under a cover, and emit no `focus`: we did not move it.
+            // Emits no `focus`: emira didn't move it, or this is the echo of its own.
             guard let id else {
                 s.world.setFocus(nil)              // focus left every managed window
                 return (s, [])
             }
             if let refusal = refuseSystemFocusEvent(s, id, origin) { return (s, refusal) }
-            // Our own write onto a pin the core does not think is focused is the fence's: a stacking
-            // operation, whose record of intent is `owedFocus`. Folded as a focus change it would put the
-            // user on the pin for the gate's length, and every verb reading `focusedWindow` with them.
+            // Our own write onto a pin the core doesn't hold focused is the fence's stacking, not focus:
+            // folded, it would put the user on the pin for the gate's length.
             if origin == .ours, s.world.isPinned(id), s.world.focusedWindow != id { return (s, []) }
             let effects = revealAcrossWorkspaces(&s, id)
             return (s, effects)
@@ -990,8 +733,7 @@ public enum Engine {
             return (s, effects)
 
         case .windowFullScreen(let id, true):
-            // Not a departure: the window keeps its column and the keyboard, and macOS's own animation is
-            // the whole transition. Nothing on the desktop moves, so the pass only records it off the glass.
+            // Not a departure: nothing on the desktop moves, so the pass only records it off the glass.
             guard s.world.windows[id] != nil, !s.world.fullScreen.contains(id) else { return (s, []) }
             s.world.setFullScreen(id, true)
             let effects = reassertTruthPlane(&s)
@@ -1006,8 +748,6 @@ public enum Engine {
             return (s, effects)
 
         case .windowShown(let id, let shown):
-            // Nothing moves: the fact changes what is on the screen, and the post-passes that read that
-            // (`settleHoists`) bring the desktop into line with it.
             s.world.setShown(id, shown)
             return (s, [])
 
@@ -1019,20 +759,11 @@ public enum Engine {
             let effects = returnFromAway(&s, id, focusing: false) { $0.world.setMinimized(id, false) }
             return (s, effects)
 
-        //
-        // A reload is a `screensChanged` by another route: the geometry changed without a window moving,
-        // so both re-resolve the strip and keep the focused column in view.
-
         case .configChanged(let config):
             s.config = config
-            // Into the live animator, not just stored: `Motion` seeds the spring only at construction,
-            // so a feel-only change would otherwise wait for the next daemon start.
+            // `Motion` seeds the spring only at construction.
             s.motion.setScrollSpring(config.scrollSpring)
-            // A seed, not a leash: what an address materializes in from here on. A workspace that
-            // already exists keeps the layout it has, which the verb is what moves.
             s.workspaces.defaultKind = config.defaultLayout
-            // The one pass over every strip: the setting itself moved, so the reload is what the user
-            // is watching for, in both directions.
             s.applySoloFullscreenEverywhere()
             if let focused = s.world.focusedWindow {
                 let effects = reveal(&s, focused, center: config.centerFocusedColumn)
@@ -1042,14 +773,11 @@ public enum Engine {
             return (s, effects)
 
         case .screensChanged(let infos):
-            // A display that left took its session with it, and the overlay it was drawing on still
-            // has to be told — a dismissal is the one call that is safe for a screen that is gone.
+            // A dismissal is the one call safe for a display that's gone.
             let abandoned = s.setMonitors(infos).map { Effect.endTransition($0) }
             // Re-homing a stranded pin can evict the one already on that side back onto a strip.
             s.reconcileTiling()
             if let focused = s.world.focusedWindow {
-                // **A reconfiguration may not leave focus on a strip nobody is showing** (§4): a
-                // display leaving hands its workspaces to a survivor as *owned*, which parks them.
                 let effects = revealAcrossDisplays(&s, focused) ?? reveal(&s, focused,
                                                                          center: s.config.centerFocusedColumn)
                 return (s, abandoned + effects)
@@ -1057,13 +785,9 @@ public enum Engine {
             let effects = reassertTruthPlane(&s)
             return (s, abandoned + effects)
 
-        // Effect feedback — every effect's result is just another event
+        // Effect feedback
 
         case .captureReady(let id):
-            // A scoped still completes one of two waits: the *last* raises that display's cover and
-            // teleports the reals behind it; one a retarget pulled into scope grows a raised cover.
-            // **Untagged, so it is marked in every session waiting on it** (D10) — one still serves
-            // however many covers show that window, and either of them may be the one it completes.
             s.motion.markCaptured(id)
             var effects: [Effect] = []
             for monitor in s.motion.transitioningMonitors {
@@ -1072,8 +796,8 @@ public enum Engine {
                     guard let session = s.motion.transition(of: monitor) else { continue }
                     effects.append(.beginTransition(monitor, session.bindings))
                     effects += elevationEffects(s, on: monitor)   // z-order the bindings can't express
-                    // A layer starts at its capture-time frame, which is wrong for a column captured at
-                    // its park sliver. Presentation only: the reals move at `coverOnScreen`.
+                    // A layer starts at its capture-time frame, which is wrong for a column filmed at its
+                    // park sliver.
                     effects += emitLayerFrames(s, on: monitor)
                 } else if s.motion.isReadyToExtend(on: monitor) {
                     let added = s.motion.extendCover(on: monitor)
@@ -1087,27 +811,21 @@ public enum Engine {
             return (s, effects)
 
         case .captureRefreshed(let id):
-            // The window's own pixels, for a layer already standing in with older ones. No gate reads
-            // this and no geometry follows from it — a window with no layer yet (its still beat the
-            // raise) needs nothing either, because the raise reads the store and will find the fresh
-            // one waiting there. Every layer showing it repaints: a window in two covers has one in each.
+            // No gate reads this. A window with no layer yet needs nothing: the raise reads the store.
             return (s, s.motion.layerIds(for: id).map { .refreshLayer($0) })
 
         case .coverOnScreen(let monitor):
-            // This display's cover is where the eye can see it, so the windows it shows may move. Gated
-            // on the phase advancing rather than on `isCovered`: this teleport *replaces* that session's
-            // landing wait, so a repeated report would free sets still in flight.
+            // Gated on the phase rather than `isCovered`: the teleport replaces the session's landing
+            // wait, so a repeated report would free sets still in flight.
             guard s.motion.phase(of: monitor) == .raising else { return (s, []) }
             s.motion.confirmCover(on: monitor)
-            // The second half of the gate. Whichever of the two facts arrives last fires the teleport;
-            // when a pin is still coming forward that is `focusConfirmed`, below.
+            // Whichever of this and `focusConfirmed` arrives last fires the teleport.
             guard s.motion.mayPlace(on: monitor) else { return (s, []) }
             let effects = teleportBehindCover(&s, on: monitor)
             return (s, effects)
 
         case .focusConfirmed(let id):
-            // Edge-triggered on the gate opening, which is what keeps a late duplicate answer from
-            // re-teleporting: the second one finds the display already clear and does nothing.
+            // Edge-triggered on the gate opening, so a late duplicate answer doesn't teleport again.
             var effects: [Effect] = []
             for monitor in s.motion.transitioningMonitors {
                 let wasGated = !s.motion.isPinCleared(on: monitor)
@@ -1122,16 +840,13 @@ public enum Engine {
             return (s, effects)
 
         case .coverUnavailable(let monitor):
-            // No pixels from the capture plane; raising anyway would black out that display. Nothing has
-            // moved there yet, so abandon and snap — on that screen alone.
+            // Raising with no pixels would black out the display.
             guard s.motion.phase(of: monitor) == .capturing else { return (s, []) }
             s.abortTransition(on: monitor)          // snaps its viewport to its target
             let effects = reassertTruthPlane(&s)
             return (s, effects)
 
         case .axLanded(let id):
-            // A real window arrived at its AX target — marked in every session waiting on it, for the
-            // reason `captureReady` is untagged, and off the record the veil waits on (`settleScrims`).
             s.world.noteLanded(id)
             s.motion.markLanded(id)
             let effects = closeSettledTransitions(&s)
@@ -1146,8 +861,6 @@ public enum Engine {
             return (s, effects)
 
         case .axFailed(let id):
-            // A set timed out or was refused. Resolve its landing so one stuck window can't wedge the
-            // cover open, and mark its recorded frame a guess so the next placement re-issues the set.
             s.world.markUnverified(id)
             s.world.noteLanded(id)
             s.motion.markLanded(id)
@@ -1155,23 +868,15 @@ public enum Engine {
             return (s, effects)
 
         case .holdTimeout(let monitor):
-            // Bound the wait: close that cover regardless, letting unlanded AX sets finish in the open.
-            // One deadline per display, so a hung app under one cover costs the other screen nothing.
             guard s.motion.isTransitioning(on: monitor) else { return (s, []) }
             s.closeTransition(on: monitor)
-            // A session that timed out *before* its cover reached the glass never moved a window, and
-            // closing it snapped the viewport to a destination nothing has travelled to. Free for a
-            // covered session, which teleported at `coverOnScreen` and is already there.
+            // A session that timed out before its cover was up moved nothing, so its reals still need
+            // placing; for a covered one this writes nothing.
             let effects = reassertTruthPlane(&s)
             return (s, [.endTransition(monitor)] + effects)
 
         case .crossfadeDone(let monitor):
-            // The cover is fully down, so the pin it was holding clear is the desktop's again. Not at
-            // `endTransition`: a fading cover is still drawing its stand-ins, and the column that just
-            // scrolled off the strip's near end is at a frame reaching across the pin.
-            //
-            // Guarded on there being no layers, because a command arriving during a cross-fade opens a
-            // *new* cover on that display — and the shape then belongs to that one, as the stills do.
+            // A command during the cross-fade opens a new cover, and the shape and the stills are then its.
             guard !s.motion.hasLayers(on: monitor) else { return (s, []) }
             var effects = keptStills(s, on: monitor)
             if s.coverClearing.removeValue(forKey: monitor) != nil {
@@ -1181,23 +886,18 @@ public enum Engine {
         }
     }
 
-    /// Reduce a `Command`. Total over the vocabulary: the verbs not yet built no-op cleanly.
     private static func reduceCommand(_ s: inout State, _ command: Command) -> [Effect] {
         switch command {
         case .focus(let direction):
             return handleFocus(&s, direction)
 
         case .centerColumn:
-            // A user-initiated scroll → animate it (no focus change; just re-frame the strip). Inert on
-            // a cascade, which has nothing to scroll.
             guard s.layout.kind == .strip, let focused = s.world.focusedWindow else { return [] }
             return scrollReveal(&s, to: focused, center: true)
 
         case .closeWindow:
-            // Ask, and change nothing. The window is still there until its app says otherwise, and when
-            // it does that arrives as `windowDestroyed` — the same path a user-clicked close takes, with
-            // the same animated closing of ranks. Removing it here would fight the app over a window it
-            // may well keep (an unsaved document puts up a sheet).
+            // Changes nothing until the app answers with `windowDestroyed`: an unsaved document may keep
+            // its window.
             guard let focused = s.world.focusedWindow else { return [] }
             return [.closeWindow(focused)]
 
@@ -1259,36 +959,24 @@ public enum Engine {
             return handleMoveWorkspaceToMonitor(&s, ref, follow: true)
 
         case .exec(let line):
-            // Changes nothing, because a spawn is not a fact about the desktop — and opens no
-            // transition for the same reason. Whatever window the process opens announces itself as
-            // `windowCreated` whenever it is ready, and *that* is what animates.
             return [.exec(line)]
 
         case .override(let intent):
-            // Changes nothing here either: the layer and the schema that reads it are the shell's, and
-            // the setting it moves comes back as `configChanged`, which is where the desktop answers.
             return [.override(intent)]
 
         case .debug(.move(let selector, let destination)):
             return handleDebugMove(&s, selector, to: destination)
 
-        // The only verbs that are permanently a no-op here: the state dump and `watch` are *reads*,
-        // answered out of band by the shell off `Runtime.state`. Everything else in the vocabulary does
-        // something — a listed verb is a promise, since `Vocabulary.usage` is `emira --help`.
+        // Reads, answered by the shell off `Runtime.state`.
         case .debug(.state), .watch:
             return []
         }
     }
 
-    /// Move keyboard focus. Horizontal crosses to the neighbouring column and reveals it; vertical moves
-    /// within the focused column's stack (no scroll). No-op at an edge (no wrap) or on an empty strip.
-    /// Untiled focus is an entry condition, not a dead end: either direction re-enters at the near
-    /// end, since `World` records whatever the system says is focused, column or not.
     private static func handleFocus(_ s: inout State, _ direction: Direction) -> [Effect] {
 
-        // Untiled because it is pinned: the layout lies one way and the display's edge the other,
-        // so only one of the four directions goes anywhere. Ahead of the re-entry clause below, which
-        // would otherwise read `left` off a left pin as "enter at the far end".
+        // A pin has the layout one way and the display's edge the other. Ahead of the re-entry below,
+        // which would read `left` off a left pin as entering at the far end.
         if let focused = s.world.focusedWindow, let pin = s.world.pins[focused] {
             guard direction == pin.side.towardsStrip else { return [] }
             return enterLayout(&s, from: pin.side)
@@ -1312,12 +1000,9 @@ public enum Engine {
             let targetColumn = direction == .right ? column + 1 : column - 1
             guard s.layout.columns.indices.contains(targetColumn),
                   let target = s.layout.columns[targetColumn].windowIds.first else {
-                // Past the last column: whatever is pinned that way is the next thing along the row,
-                // which is what makes a pin read as a column the strip cannot scroll.
                 return focusPin(&s, on: direction == .left ? .left : .right)
             }
             s.world.setFocus(target)
-            // Crossing columns scrolls the strip → animate under a cover (a snap when already in view).
             return scrollReveal(&s, to: target, center: s.config.centerFocusedColumn) + [.focus(target)]
 
         case .vertical:
@@ -1332,12 +1017,8 @@ public enum Engine {
         }
     }
 
-    /// `focus` on a cascade: one slot along the diagonal, in the stored order — never a promotion, so
-    /// `focus left` twice cannot oscillate between two windows.
-    ///
-    /// **Nothing moves, so nothing is covered**: `.focus` plus `.raise`, the shape the strip's own
-    /// within-a-column branch takes, and the raise is what brings a buried tile's band back into view.
-    /// Focus off the cascade re-enters at the end the direction came from.
+    /// One slot along the stored order, never a promotion, so `focus left` twice can't oscillate
+    /// between two windows. The raise brings a buried tile back into view.
     private static func focusAlongDiagonal(_ s: inout State, _ direction: Direction) -> [Effect] {
         let slots = s.layout.allWindowIds
         guard !slots.isEmpty else { return [] }
@@ -1349,8 +1030,7 @@ public enum Engine {
         }
         let next = backwards ? here - 1 : here + 1
         guard slots.indices.contains(next) else {
-            // Past either end the row carries on into whatever is pinned that way, which is what makes
-            // a pin read as a column the layout cannot scroll. The diagonal's own axis has no pin.
+            // Past either end the row carries on into a pin; the vertical axis has none.
             guard direction.axis == .horizontal else { return [] }
             return focusPin(&s, on: direction == .left ? .left : .right)
         }
@@ -1359,8 +1039,6 @@ public enum Engine {
         return [.focus(target), .raise(target)]
     }
 
-    /// Focus whatever `side` holds, or nothing. No scroll and no cover: a pin is in view by
-    /// construction, so there is no column to reveal and nothing on the strip moves.
     private static func focusPin(_ s: inout State, on side: PinSide) -> [Effect] {
         guard let monitor = s.monitors.focused, let target = s.world.pinned(on: monitor, side),
               target != s.world.focusedWindow else { return [] }
@@ -1368,32 +1046,25 @@ public enum Engine {
         return [.focus(target), .raise(target)]
     }
 
-    /// The window a pin hands the layout back to: where the user was working if that place survives,
-    /// else the end nearest the pin being left.
-    ///
-    /// **One expression, because two things read it**: `enterLayout` moves focus to it, and
-    /// `restingOffset` frames the strip on it the moment a window is pinned. If those disagreed,
-    /// returning would scroll — a move the user did not ask for and cannot predict.
+    /// Shared by `enterLayout` and `restingOffset`: if they disagreed, coming back from a pin would
+    /// scroll.
     private static func layoutReentry(_ s: State, on strip: Layout, from side: PinSide) -> WindowId? {
         let anchor = [s.world.focusedWindow, s.world.lastTiledFocus].compactMap { $0 }
             .first { strip.columnIndex(ofWindow: $0) != nil }
         return anchor ?? (side == .left ? strip.columns.first : strip.columns.last)?.windowIds.first
     }
 
-    /// Focus back onto the tiled surface from the pin on `side`.
     private static func enterLayout(_ s: inout State, from side: PinSide) -> [Effect] {
         guard let entry = layoutReentry(s, on: s.layout, from: side) else { return [] }
         s.world.setFocus(entry)
         return scrollReveal(&s, to: entry, center: s.config.centerFocusedColumn) + [.focus(entry)]
     }
 
-    /// Cycle focus through what this display holds pinned and then back to the layout — left, right,
-    /// layout — skipping the sides that are empty. With one pin that is the plain toggle it reads as.
+    /// Left pin, right pin, layout, skipping empty sides.
     private static func handleFocusPinned(_ s: inout State) -> [Effect] {
         guard let monitor = s.monitors.focused else { return [] }
         let held = PinSide.allCases.filter { s.world.pinned(on: monitor, $0) != nil }
         guard let first = held.first else { return [] }
-        // Where in the cycle focus is: on one of the pins, or anywhere else, which is the strip.
         guard let here = s.world.focusedWindow.flatMap({ id in
             held.firstIndex { s.world.pinned(on: monitor, $0) == id }
         }) else { return focusPin(&s, on: first) }
@@ -1401,19 +1072,8 @@ public enum Engine {
         return focusPin(&s, on: held[here + 1])
     }
 
-    // Pinning (a window the display holds, on no workspace at all)
-    //
-    // Three shapes, and each is an edit the reducer already knows how to make. Taking a window off the
-    // layout is `departFromLayout` — a float's departure with somewhere to land; putting it back is
-    // `arriveOnLayout`, a de-minimize with a width to carry. Moving a pin to the other side is neither,
-    // because nothing joins or leaves the strip: it is the plain geometry change, which every column on
-    // the display feels because the clear area moved under them.
+    // Pinning
 
-    /// Put the acting workspace into `kind`. **A structural edit in `finishStructuralEdit`'s exact
-    /// sense**: before and after are two arrangements with no number to interpolate, so what animates is
-    /// the per-window displacement and it rides the cover the edit already opens. The scope spans both
-    /// geometries as every structural edit's does, which is what carries a column that was scrolled off
-    /// the strip into the cascade it now belongs in.
     private static func handleSetLayout(_ s: inout State, _ kind: Layout.Kind) -> [Effect] {
         let shown = s.monitors.shown
         guard s.workspaces[shown].kind != kind else { return [] }
@@ -1422,8 +1082,7 @@ public enum Engine {
         var layout = s.workspaces[shown]
         layout.setKind(kind)
         s.workspaces[shown] = layout
-        // The strip's own rule becomes live again the moment a workspace goes back to being one, and
-        // `applySoloFullscreen` declines on a cascade — so this is the whole of both directions.
+        // It declines on a cascade, so one call serves both directions.
         s.applySoloFullscreen(on: shown)
 
         // No `mover`: nothing is being carried past anything. Every tile is travelling.
@@ -1431,8 +1090,8 @@ public enum Engine {
                                     focused: s.world.focusedWindow, mover: nil, animatingFrom: old)
     }
 
-    /// Fold `Command.pin`. The subject is the focused window in every case but one: `off` with focus on
-    /// the strip releases what the display is holding, so a pin can be let go without visiting it first.
+    /// `off` with focus on the strip releases what the display holds, so a pin can be let go without
+    /// visiting it first.
     private static func handlePin(_ s: inout State, _ intent: PinIntent) -> [Effect] {
         guard let (monitor, metrics) = s.acting(), let focused = s.world.focusedWindow,
               s.world.windows[focused] != nil else { return [] }
@@ -1444,13 +1103,10 @@ public enum Engine {
         }
 
         let held = s.world.pins[focused]
-        // Already exactly where it is being asked to go: a toggle lets it go, a plain `pin left` is the
-        // no-op it looks like.
         if held?.monitor == monitor, held?.side == side {
             return intent.toggles ? unpinWindow(&s, focused) : []
         }
-        // Pin → pin. Nothing joins or leaves the strip, so neither half of the arrival/departure pair
-        // applies; what changed is where the clear area starts, which every column feels.
+        // Pin to pin: nothing joins or leaves the strip, but every column feels the clear area move.
         if let held {
             let old = actingSnapshot(s)
             s.world.setPin(focused, on: monitor, side: side, widthPreset: held.widthPreset,
@@ -1460,10 +1116,8 @@ public enum Engine {
                                         focused: focused, mover: focused, animatingFrom: old)
         }
 
-        // The band starts at the width the column had, both rungs of it: every action seeds something a
-        // verb already owns, so `grow`, `shrink` and `cycle-width` are the pin's width control with
-        // nothing new behind them. A fullscreen column lends the width it resolved to and not the flag,
-        // which names an arrangement the strip is about to close over — unsqueezed, as every writer stores.
+        // The band takes the column's width, both rungs, so the width verbs drive it. A fullscreen
+        // column lends its resolved width, unsqueezed, and not the flag.
         let column = s.layout.columnIndex(ofWindow: focused).map { s.layout.columns[$0] }
         let lent = column.map { column in
             metrics.unsqueezed(s.layout.resolvedWidth(of: column, metrics: metrics),
@@ -1475,10 +1129,8 @@ public enum Engine {
         }
     }
 
-    /// Let one window go: it rejoins the layout beside wherever focus last was, carrying the band's own
-    /// width into the column so the release is a move rather than a resize. Focus is not announced —
-    /// it either already sits here or belongs somewhere else entirely, and re-asserting it is an AX set
-    /// that can make an app raise a different window.
+    /// Focus isn't announced: it's already here or belongs elsewhere, and re-asserting it can make an
+    /// app raise a different window.
     private static func unpinWindow(_ s: inout State, _ id: WindowId) -> [Effect] {
         guard let metrics = s.metrics(), let pin = s.world.pins[id] else { return [] }
         let width = pin.widthOverride ?? metrics.widthPresets.size(at: pin.widthPreset)
@@ -1490,10 +1142,8 @@ public enum Engine {
                              announcingFocus: false)
     }
 
-    /// The width verbs with a pin focused — the same two rungs a column walks, so the arithmetic is
-    /// `resizeFocusedColumn`'s. A structural edit rather than a column resize, because a band changing
-    /// width moves every column at once and there is no single width to put under the resize spring.
-    /// No ceiling here: `LayoutMetrics.pinWidth` clamps, beside the resolution it bounds.
+    /// A structural edit rather than a column resize: a band changing width moves every column at once,
+    /// with no single width to spring. `LayoutMetrics.pinWidth` clamps.
     private static func resizePin(
         _ s: inout State, _ id: WindowId,
         _ retarget: (PinPlacement, LayoutMetrics, Double) -> (preset: Int, override: PresetSize?)
@@ -1503,8 +1153,8 @@ public enum Engine {
         let old = actingSnapshot(s)
         let intent = retarget(pin, metrics, from)
         s.world.setPinWidth(id, preset: intent.preset, override: intent.override)
-        // A cycle that lands on the width it was already at moves nothing, and the stored rung still
-        // changed, so the next press acts at once — `resizeFocusedColumn`'s contract, one container over.
+        // A cycle landing on the same width moves nothing but still stores the rung, so the next press
+        // acts at once.
         guard let after = s.metrics(of: monitor)?.pinWidth(pin.side),
               !approximatelyEqualScalar(from, after), !old.isEmpty else {
             return reassertTruthPlane(&s)
@@ -1513,27 +1163,21 @@ public enum Engine {
                                     focused: s.world.focusedWindow, mover: id, animatingFrom: old)
     }
 
-    // Structural edits (the strip rearranged, under the cover)
+    // Structural edits
 
-    /// Everything a structural command must read off the old geometry before it destroys it. `widths` is
-    /// captured once and used for *both* `naturalFrames` calls, so the scroll and any in-flight resize
-    /// cancel in the difference and what survives is purely structural.
+    /// `widths` serves both `naturalFrames` reads, so an in-flight resize cancels out of the difference.
     private struct StructuralSnapshot {
-        /// The display this is the geometry of. An edit that changes what two screens show carries one
-        /// snapshot each, and each drives its own display's cover.
         let monitor: MonitorId
-        /// The workspace this display was showing — what a pinch fades out (`Pinch`).
+        /// What a pinch fades out.
         let shown: WorkspaceName
-        /// The in-flight column widths both calls resolve against.
         let widths: [ColumnId: Double]
-        /// Where every window on every workspace **this display holds** sat under the geometry we are
-        /// leaving. The offset it was read at is deliberately not kept — see `finishStructuralEdit`.
+        /// Every window on every workspace this display holds. The offset they were read at isn't kept.
         let frames: [WindowId: Rect]
-        /// What was on this display's screen under that geometry — half of the two-geometry scope.
+        /// What was on screen: half of the two-geometry scope.
         let departing: [WindowId]
 
-        /// The same snapshot plus an arriving window at the frame its app just opened it at — also the
-        /// frame the cover captured, so the raise does not pop.
+        /// `frame` is where its app opened it, which is also where the cover filmed it, so the raise
+        /// doesn't pop.
         func including(_ id: WindowId, at frame: Rect) -> StructuralSnapshot {
             var frames = self.frames
             frames[id] = frame
@@ -1542,17 +1186,9 @@ public enum Engine {
         }
     }
 
-    /// Read one display's old geometry, after `reconcile` and the handler's guards — taken before it,
-    /// the membership bridge's own churn would show up as a bogus displacement. Frames span every
-    /// workspace that display holds; `departing` is the strip it is showing.
-    ///
-    /// `nil` for a display that is not attached, which is what makes a snapshot list empty rather than
-    /// wrong when there is no geometry to leave.
-    ///
-    /// - Parameter travelling: an address about to change displays. **Both screens read it as their
-    ///   own here**, which is invariant 4's implementation: the hand-over is two independent workspace
-    ///   switches, and the destination's is a slide *in* from one screen away — which it can only be if
-    ///   the geometry it is leaving already places the workspace there.
+    /// Taken after `reconcile` and the handler's guards, or the reconcile's own churn would read as
+    /// displacement. Both screens read `travelling`, an address about to change displays, as their own,
+    /// so the destination's switch slides it in from one screen away.
     private static func structuralSnapshot(_ s: State, on monitor: MonitorId,
                                            travelling: WorkspaceName? = nil) -> StructuralSnapshot? {
         guard let metrics = s.metrics(of: monitor),
@@ -1561,10 +1197,8 @@ public enum Engine {
         let widths = s.motion.currentColumnWidths
         var drawn = s.monitors.owned(of: monitor)
         if let travelling, !drawn.contains(travelling) { drawn.append(travelling) }
-        // The pins are merged in and the strips cannot supply them: a pinned window is on no strip, so
-        // without this an edit that moves one has no *before* to measure its travel against. They stay
-        // out of `departing`, which decides the scope — a pin that is not moving belongs in the captured
-        // base, behind the hole, rather than in the cover.
+        // Pins are on no strip, so they're merged in to give a moving pin a before. They stay out of
+        // `departing`: a still pin belongs in the base, behind the cut, not in the cover.
         var frames = s.workspaces.naturalFrames(shown: shown, among: drawn,
                                                 scrollOffset: start, metrics: metrics, widths: widths)
         for pin in metrics.pinFrames { frames[pin.window] = pin.frame }
@@ -1576,12 +1210,8 @@ public enum Engine {
             departing: s.workspaces[shown].visibleWindowIds(scrollOffset: start, metrics: metrics))
     }
 
-    /// One snapshot per display an edit is about to change, deduplicated and in the order given. A
-    /// cross-display verb names two and an ordinary one names the acting monitor twice over, so the
-    /// dedupe is the thing that keeps "one display" the special case of "several" rather than a branch.
-    ///
-    /// **Empty is the snap signal**: no display attached, and every caller reads it as "land this at
-    /// once" (`finishStructuralEdit`).
+    /// Deduplicated, so one display is the special case of several. Empty, with no display attached,
+    /// is the snap signal.
     private static func snapshots(_ s: State, of monitors: [MonitorId?],
                                   travelling: WorkspaceName? = nil) -> [StructuralSnapshot] {
         var seen: Set<MonitorId> = []
@@ -1589,34 +1219,19 @@ public enum Engine {
             .compactMap { structuralSnapshot(s, on: $0, travelling: travelling) }
     }
 
-    /// The acting monitor's snapshot alone — what every edit that changes one screen passes.
     private static func actingSnapshot(_ s: State) -> [StructuralSnapshot] {
         snapshots(s, of: [s.monitors.focused])
     }
 
-    /// One window's journey **between displays**, or `nil` for one that stayed.
-    ///
-    /// The case each display's own difference cannot see: a window handed across the desktop is missing
-    /// from the *after* side on the display it left (whose strips no longer hold it) and from the
-    /// *before* side on the one it reached (whose strips did not hold it yet), so each screen sees one
-    /// frame and no travel — a hard cut on the arrival, a frozen layer on the departure.
-    ///
-    /// Both sides are natural frames, and natural frames on every display share **one global space**, so
-    /// this is a single difference that both covers read. That is also why `finishStructuralEdit` seeds
-    /// it once: the displacement animators are the desktop's, not a display's, and a second seed would
-    /// double the travel.
+    /// A window handed across displays is missing from the after side on the display it left and from
+    /// the before side on the one it reached, so neither display's own difference sees it travel.
     private struct Crossing {
         let window: WindowId
-        /// The display now holding the window — whose viewport the arrival is aimed at.
         let to: MonitorId
         let was: Rect
         let now: Rect
     }
 
-    /// Where `id` was in the geometry being left, and where it belongs now — `nil` unless it genuinely
-    /// changed displays, which is a snapshot holding its old frame plus a *different* display holding
-    /// its workspace afterwards. A window that stayed is left to the ordinary per-display difference,
-    /// which already answers for it.
     private static func crossing(_ s: State, _ id: WindowId, leaving snapshots: [StructuralSnapshot],
                                  widths: [ColumnId: Double]) -> Crossing? {
         guard let source = snapshots.first(where: { $0.frames[id] != nil }), let was = source.frames[id],
@@ -1626,9 +1241,8 @@ public enum Engine {
         return Crossing(window: id, to: owner, was: was, now: now)
     }
 
-    /// `id`'s presentation-plane frame on the display that holds its workspace — the same global number
-    /// that display's own cover draws it at, which is what lets two covers agree about a window in
-    /// flight between them. `nil` for a window on no strip, or a display with no metrics.
+    /// Where `monitor`'s cover draws `id`, in global coordinates, so two covers agree about a window in
+    /// flight between them.
     private static func naturalFrame(_ s: State, of id: WindowId, on monitor: MonitorId,
                                      widths: [ColumnId: Double]) -> Rect? {
         guard let home = s.workspaces.workspace(of: id), let metrics = s.metrics(of: monitor),
@@ -1638,25 +1252,20 @@ public enum Engine {
                                           metrics: metrics, widths: widths)[id]
     }
 
-    /// Move the focused window one slot. Horizontal branches on whether it has company: a window alone in
-    /// its column moves the whole column one place along the strip; one with stackmates pops out into a
-    /// new single-window column on that side. Vertical swaps it with a stack neighbour. No wrap, and no
-    /// `.focus` effect — focus already sits on the mover, and a redundant AX set can make an app raise.
+    /// No `.focus`: focus already sits on the mover, and a redundant AX set can make an app raise.
     private static func handleMoveWindow(_ s: inout State, _ direction: Direction) -> [Effect] {
-        // Metrics guard before the mutation: with no display known there is no correct frame to land on.
         guard s.metrics() != nil,
               let focused = s.world.focusedWindow,
               let index = s.layout.columnIndex(ofWindow: focused) else { return [] }
 
         let old = actingSnapshot(s)
 
-        // A copy (`ColumnLayout` is a value type) — never re-read it after the mutation. Passing
-        // `s.layout.columns[…]` into a `mutating` call on `s.layout` would overlap access besides.
+        // A copy: never re-read after the mutation, and passing `s.layout.columns[…]` into a mutating
+        // call on `s.layout` would overlap access.
         let column = s.layout.columns[index]
         let edit: LayoutEdit
-        // A cascade has no second axis, and `move-window` mirrors `focus` there: all four directions
-        // are the horizontal arm, which for the singleton columns a cascade is built from is exactly
-        // "swap with the neighbouring slot" and needs no code of its own.
+        // On a cascade every direction takes the horizontal arm, which for its singleton columns swaps
+        // neighbouring slots.
         let cascade = s.layout.kind == .stack
         let forward = direction == .right || direction == .down
         switch cascade ? .horizontal : direction.axis {
@@ -1668,21 +1277,16 @@ public enum Engine {
             guard let row = column.windowIds.firstIndex(of: focused) else { return [] }
             edit = s.layout.moveWindowWithinColumn(focused, to: direction == .down ? row + 1 : row - 1)
         }
-        // The mover is drawn on top of the cover. On a cascade that is right only going *forward*: a
-        // tile travelling back along the diagonal is heading for a slot behind its neighbour, and
-        // elevating it would make the cross-fade pop as it landed.
+        // On a cascade only a tile going forward is drawn on top: one going back heads for a slot behind
+        // its neighbour, and elevated it would pop at the cross-fade.
         let mover = cascade && !forward ? nil : focused
         return finishStructuralEdit(&s, edit, focused: focused, mover: mover, animatingFrom: old)
     }
 
-    /// Consume/expel, exact inverses. Horizontal branches on company, the opposite way `moveWindow` does:
-    /// a window alone in its column is consumed into the neighbouring column's stack; one with stackmates
-    /// is expelled into a new single-window column there. Vertical is a different idea — hence the switch
-    /// over `direction`, not `direction.axis`: `down` pulls the next column's top window into the bottom
-    /// of this one, `up` pushes the focused window out right. At the strip's end a consume no-ops but an
-    /// expel still creates its column: the strip has an origin rather than an edge.
+    /// `down` pulls the next column's top window into this one and `up` pushes the focused window out
+    /// right, so the switch is over `direction`, not its axis. At the strip's end an expel still makes
+    /// its column.
     private static func handleConsumeOrExpel(_ s: inout State, _ direction: Direction) -> [Effect] {
-        // Inert on a cascade, which never puts two windows in one slot (§7).
         guard s.layout.kind == .strip else { return [] }
         guard s.metrics() != nil,
               let focused = s.world.focusedWindow,
@@ -1692,7 +1296,6 @@ public enum Engine {
 
         let column = s.layout.columns[index]      // a copy; never re-read after the mutation
         let edit: LayoutEdit
-        // The window that travels — `focused` everywhere except `down`. The cover draws it on top.
         var mover = focused
         switch direction {
         case .left, .right:
@@ -1708,7 +1311,7 @@ public enum Engine {
             }
 
         case .down:
-            // The pulled window moves, not the focused one; `count` is the pre-merge stack height.
+            // `count` is the pre-merge stack height.
             guard s.layout.columns.indices.contains(index + 1),
                   let pulled = s.layout.columns[index + 1].windowIds.first else { return [] }
             mover = pulled
@@ -1720,31 +1323,10 @@ public enum Engine {
         return finishStructuralEdit(&s, edit, focused: focused, mover: mover, animatingFrom: old)
     }
 
-    /// Finish a structural command: retire a destroyed column's width animator, seed the per-window
-    /// displacements the edit created, name the window that rides on top, and open (or ride) a transition
-    /// so the strip rearranges in motion rather than in a jump.
-    ///
-    /// What animates is a displacement, not a position: `Layout` stays the sole authority on where each
-    /// window belongs, and what goes under a spring is how far behind that answer each layer is, decaying
-    /// to zero. The scope spans two geometries (visible-before ∪ swept-after), so a column the edit evicts
-    /// does not slide out as a hole showing wallpaper.
-    ///
-    /// **One snapshot per display the edit changes, and each drives its own cover** (D7). A verb that
-    /// hands a window or a workspace across the desktop changes what two screens show, and the two are
-    /// two presentation planes: each decides for itself whether it has anything to animate, so one may
-    /// open a cover while the other lands its share at once. On one display that is the single-cover
-    /// path it always was.
-    ///
-    /// - Parameter mover: the window drawn on top, `nil` for a departure — the thing that moved has left.
-    /// - Parameter focused: the window the viewport frames on afterwards, `nil` to keep the offset. Only
-    ///   the display whose strip actually holds it frames on it; the others keep the offset they have.
-    /// - Parameter snapshots: the geometry each display is leaving. Empty to snap (no display known, or
-    ///   a deliberate cut).
-    /// - Parameter travelling: a window this edit hands **across displays**. Named because it is the one
-    ///   term of the difference no single display can compute — see `Crossing`.
-    /// - Parameter framedAt: an offset to come to rest at instead of the reveal `focused` would compute —
-    ///   an un-fullscreen restoring a remembered viewport rather than framing on anything. Still subject
-    ///   to the no-motion snap below, so a restore to where we already are is free.
+    /// Each display a snapshot names decides for itself whether to open a cover. The scope spans both
+    /// geometries, so a column the edit evicts doesn't slide out as a hole. `mover` is drawn on top
+    /// (`nil` for a departure); `focused` is framed by the display whose strip holds it (`nil` keeps the
+    /// offset); no snapshots snaps; `framedAt` is a resting offset to use instead of framing `focused`.
     private static func finishStructuralEdit(_ s: inout State, _ edit: LayoutEdit,
                                              focused: WindowId?, mover: WindowId?,
                                              animatingFrom snapshots: [StructuralSnapshot],
@@ -1761,10 +1343,8 @@ public enum Engine {
             return reassertTruthPlane(&s)
         }
 
-        // Read against the widths the *first* snapshot captured, for the reason both `naturalFrames`
-        // calls below share one set: the scroll and any in-flight resize then cancel in the difference
-        // and what survives is purely the hand-over. Seeded once, before any display's own pass —
-        // both covers read this one displacement (see `Crossing`).
+        // Against one snapshot's widths, so an in-flight resize cancels out. Seeded once: both covers
+        // read this one displacement.
         let crossed = travelling.flatMap {
             crossing(s, $0, leaving: snapshots, widths: snapshots[0].widths)
         }
@@ -1783,15 +1363,12 @@ public enum Engine {
                   let end = restingOffset(s, on: monitor, focused: focused, framedAt: framedAt)
             else { continue }
             let strip = s.workspaces[shown]
-            // Re-read, not carried in the snapshot: for a workspace switch it must *not* be the number
-            // the snapshot was taken at, since switching snaps the offset to the incoming strip's
-            // remembered scroll in between — which makes the horizontal axis cancel out of the seed.
+            // Re-read: a switch snaps the offset to the incoming strip's remembered scroll in between,
+            // which cancels the horizontal axis out of the seed.
             let start = s.motion.offset(of: monitor).current
 
-            // **A pin is scoped exactly when its own frame moves** — pinning a window, letting one
-            // go, or resizing the band. A pin standing still stays in the captured base, which is what
-            // a cover with a hole in it draws around, and filming it would freeze the one window on
-            // the screen that is meant to stay live.
+            // A pin is scoped only when its own frame moves: filmed standing still, the one live window
+            // on the screen would freeze.
             let movingPins = metrics.pinFrames.filter { pin in
                 old.frames[pin.window].map { !approximatelyEqual($0, pin.frame) } ?? true
             }
@@ -1807,25 +1384,20 @@ public enum Engine {
                 continue
             }
 
-            // The second half of the difference: the new geometry, at the live offset and the *same*
-            // widths. A window that changed displays appears in one side only and is skipped below —
-            // correctly, since there is no single travel for it and both covers already draw it.
+            // The same offset and widths. A window that changed displays appears on one side only and is
+            // skipped below.
             var new = s.workspaces.naturalFrames(shown: shown, among: s.monitors.owned(of: monitor),
                                                  scrollOffset: start, metrics: metrics,
                                                  widths: old.widths)
             for pin in metrics.pinFrames { new[pin.window] = pin.frame }
-            // What the edit moves where someone could see it — scoped only, since a window with no
-            // layer has nothing to lag behind. A fact about the layout, so no mode changes it; only
-            // whether it is put in motion below. The travelling window is excluded because its own
-            // difference spans two displays and is already seeded above, once for both.
+            // Scoped only: a window with no layer has nothing to lag behind. The crossing was seeded
+            // above, once for both displays.
             let moves: [(id: WindowId, delta: Rect)] = scope.compactMap { id in
                 guard id != crossed?.window, let was = old.frames[id], let now = new[id],
                       !approximatelyEqual(was, now) else { return nil }
                 return (id, was.delta(from: now))
             }
-            // **A display whose workspace changed pinches**, under that setting: the strips dissolve
-            // where they stand rather than travel, and only a window the edit carried from the one being
-            // left onto the one arriving is put in motion (`Pinch`).
+            // Under a pinch only a window carried from the leaving workspace onto the arriving one travels.
             let pinching = s.config.workspaceSwitch == .pinch && s.config.transitionMode.animates
                 && old.shown != shown
             let movers = Set(old.departing.filter { s.workspaces.workspace(of: $0) == shown })
@@ -1837,15 +1409,11 @@ public enum Engine {
                 }
             }
 
-            // An edit nothing on this screen can see needs no cover on it. The viewport is asked
-            // separately because closing the strip's *last* column displaces nobody, and the crossing
-            // separately again because it is the one travel not in `moves` — a window arriving on an
-            // otherwise-still screen is the whole of what that display has to animate.
+            // The viewport is asked separately because closing the strip's last column displaces nobody,
+            // the crossing because it isn't in `moves`, and the pins because pinning a strip's only
+            // window leaves nothing behind to displace.
             let carries = crossed.map { scope.contains($0.window) } ?? false
             let scrolls = !approximatelyEqualScalar(end, start)
-            // The pins are asked separately for the viewport's reason: pinning the only window on a
-            // strip leaves nothing behind to displace, and the band travelling is the whole of what
-            // that screen has to animate.
             guard !moves.isEmpty || !movingPins.isEmpty || carries || scrolls
                     || s.motion.isTransitioning(on: monitor) else {
                 s.motion.snapViewport(to: end, on: monitor)
@@ -1859,41 +1427,30 @@ public enum Engine {
                                     width: metrics.workingArea.width, settings: s.config.pinch,
                                     on: monitor)
             }
-            // After `driveTransition`: `elevate` no-ops without a session, and that is where one is
-            // born. Named on every cover that draws it — a window crossing displays is on two.
+            // After `driveTransition`, which is where the session is born.
             if let mover { s.motion.elevate(mover, on: monitor) }
-            // The display it *left* cannot place it from its own strips; the one it reached can, and
-            // marking both costs nothing (`emitLayerFrames` prefers its own geometry).
+            // The display it left can't place it from its own strips; marking both costs nothing.
             if carries, let crossed { s.motion.carry(crossed.window, on: monitor) }
             // Emits nothing for a session still capturing, nor for a mover just pulled into scope.
             effects += elevationEffects(s, on: monitor)
-            // **The edit owes this display a frame**: ticks skip a settled display, and an edit can
-            // change what a raised cover draws while leaving that screen nothing to animate. Last in the
-            // pass, so it reads the elevation and the carry above; idempotent where a tick does follow.
+            // Ticks skip a settled display, and an edit can change what a raised cover draws without
+            // animating anything. Last, so it reads the elevation and the carry.
             effects += emitLayerFrames(s, on: monitor)
         }
-        // One pass for however many displays landed their share at once; a display that opened a cover
-        // is held back by the gate inside it and teleports at `coverOnScreen` instead.
+        // A display that opened a cover is held back by its gate and teleports at `coverOnScreen`.
         return snapped ? effects + reassertTruthPlane(&s) : effects
     }
 
-    /// Where one display's viewport comes to rest after an edit: the offset revealing `focused` on the
-    /// strip that display is showing, or — for a display whose strip does not hold it — where it
-    /// already is, and on a display the user is not on, inside its strip. No `end == start ⇒ snap`
-    /// guard: a swap in full view moves the viewport not at all.
-    ///
-    /// `framedAt` is the acting monitor's alone: it restores a viewport this verb remembered, and only
-    /// one display can be the subject of that.
+    /// `framedAt` is the acting display's alone: only one display can be restoring a viewport the verb
+    /// remembered.
     private static func restingOffset(_ s: State, on monitor: MonitorId, focused: WindowId?,
                                       framedAt: Double?) -> Double? {
         guard let metrics = s.metrics(of: monitor),
               let shown = s.monitors.shown(on: monitor) else { return nil }
         let strip = s.workspaces[shown]
         let start = s.motion.offset(of: monitor).current
-        // A **pin** holds focus without holding a column, so it frames nothing — and the place it
-        // vacated is where `focus-pinned` hands focus back. Framing that place now is the whole of what
-        // makes the return not a scroll. A float is deliberately not this: emira does not place one, so
-        // re-framing would slide the strip under a window standing still.
+        // A focused pin frames the place `focus-pinned` returns to, so coming back doesn't scroll. A
+        // float frames nothing: re-framing would slide the strip under a window standing still.
         let subject = focused.flatMap { strip.columnIndex(ofWindow: $0) != nil ? $0 : nil }
             ?? focused.flatMap { s.world.pins[$0]?.side }
                 .flatMap { layoutReentry(s, on: strip, from: $0) }
@@ -1903,16 +1460,14 @@ public enum Engine {
                 : strip.scrollOffsetToReveal(window: $0, from: start, metrics: metrics)
         }
         guard monitor != s.monitors.focused else { return framedAt ?? revealed ?? start }
-        // Framing nothing, a display the user is not on stays where it is — inside its strip, which the
-        // edit may have shrunk: the screen a window was sent away from would otherwise come to rest
-        // scrolled past its last column, and with the reals placed there.
+        // Framing nothing, another display stays put, but inside its strip, which the edit may have
+        // shrunk.
         return revealed ?? (s.config.centerFocusedColumn
             ? start : strip.clampScrollOffset(start, metrics: metrics))
     }
 
-    /// `Effect.elevateLayer`s for the z-order the bindings cannot express, bottom to top: a pinching cover's
-    /// arriving workspace over every one leaving, then the elevated window over all. Total, so it is
-    /// appended wherever the order can change — the raise, each `extendCover`, each `beginPinch`.
+    /// Bottom to top: a pinch's arriving workspace over the leaving one, then the elevated window.
+    /// Appended wherever the order can change.
     private static func elevationEffects(_ s: State, on monitor: MonitorId) -> [Effect] {
         guard let session = s.motion.transition(of: monitor) else { return [] }
         let top = session.elevatedLayer
@@ -1926,42 +1481,31 @@ public enum Engine {
         return layers.map(Effect.elevateLayer)
     }
 
-    // Workspaces (the second axis)
-    //
-    // A workspace switch is a structural edit in `finishStructuralEdit`'s sense: one geometric term
-    // (`Workspaces.verticalOffset`) plus the call `move-window` makes.
+    // Workspaces
 
-    /// Switch to a workspace, **wherever it lives** (D1). Resolving to the one the acting monitor is
-    /// already showing is a silent no-op, which is also how `next` at the top of the monitor's own set
-    /// comes out — `State.resolve` clamps rather than wrapping.
     private static func handleFocusWorkspace(_ s: inout State, _ ref: WorkspaceRef) -> [Effect] {
         let destination = s.resolve(ref)
         guard destination != s.monitors.shown else { return [] }
-        // Read before anything moves: the geometry the switch is about to stop being true, on the
-        // display that is going to do the switching.
         return switchWorkspace(&s, to: destination, animatingFrom: snapshots(s, of: [host(s, destination)]))
     }
 
-    /// Move the user to another display, whatever it is showing — the one verb that rearranges no
-    /// strip at all. Focus lands on that address's remembered window, or on nothing, which is exactly
-    /// what invariant 3 buys: an empty display can hold emira's focus, and the next window opens there.
+    /// Focus lands on the address's remembered window or on nothing: an empty display can hold focus,
+    /// and the next window opens there.
     private static func handleFocusMonitor(_ s: inout State, _ ref: MonitorRef) -> [Effect] {
         guard let target = s.resolve(ref), target != s.monitors.focused,
               let destination = s.monitors.shown(on: target) else { return [] }
         return switchWorkspace(&s, to: destination, animatingFrom: snapshots(s, of: [target]))
     }
 
-    /// Move the focused window to another workspace, optionally following it there. A window, not its
-    /// column: one with stackmates leaves them behind. It opens beside whatever the destination was last
-    /// focused on and becomes its remembered focus, so a run of moves builds a group.
+    /// A window, not its column. It opens beside the destination's remembered focus and becomes it, so a
+    /// run of moves builds a group.
     private static func handleMoveToWorkspace(_ s: inout State, _ ref: WorkspaceRef,
                                               follow: Bool) -> [Effect] {
         return moveToWorkspace(&s, s.resolve(ref), follow: follow)
     }
 
-    /// `debug move`: put windows on `destination` the way launch puts one a rule sends elsewhere — no
-    /// cover and no switch. Focus stays, unless the window holding it leaves the strip in view; then it
-    /// goes where `move-to-workspace` sends it, the neighbour.
+    /// As launch places a window a rule sends elsewhere: no cover and no switch. Focus stays unless its
+    /// window leaves the strip in view.
     private static func handleDebugMove(_ s: inout State, _ selector: WindowSelector,
                                         to destination: WorkspaceName) -> [Effect] {
         // Strip order across the workspaces, so an app's windows keep their order where they land.
@@ -1974,7 +1518,6 @@ public enum Engine {
         }
         guard !moving.isEmpty else { return [] }
 
-        // Read before anything moves: whether focus is leaving the strip in view, and if so for where.
         let focused = s.world.focusedWindow
         let leaving = focused.map(moving.contains) == true && destination != s.monitors.shown
         let index = focused.flatMap { s.layout.columnIndex(ofWindow: $0) }
@@ -2002,8 +1545,6 @@ public enum Engine {
         return effects + [.focus(heir)]
     }
 
-    /// Move the focused window to whatever `<mon>` is showing — `move-to-workspace` with the address
-    /// named by the display holding it rather than by its own letter.
     private static func handleMoveToMonitor(_ s: inout State, _ ref: MonitorRef,
                                             follow: Bool) -> [Effect] {
         guard let target = s.resolve(ref), target != s.monitors.focused,
@@ -2011,23 +1552,14 @@ public enum Engine {
         return moveToWorkspace(&s, destination, follow: follow)
     }
 
-    /// The body both move-a-window verbs share.
-    ///
-    /// **The destination decides how many screens change**, and nothing here has to branch on it: an
-    /// address another display holds carries the window there, so both that display's geometry and this
-    /// one's are snapshotted and `finishStructuralEdit` gives each the cover it turns out to need. An
-    /// address nobody is showing takes the window straight to a parking lot, where there is nothing to
-    /// animate and that display lands its share at once.
     private static func moveToWorkspace(_ s: inout State, _ destination: WorkspaceName,
                                         follow: Bool, droppedAt dropped: Rect? = nil) -> [Effect] {
         guard destination != s.monitors.shown,
               let moved = s.world.focusedWindow,
               let index = s.layout.columnIndex(ofWindow: moved) else { return [] }
 
-        // Read before the edit: the geometry it invalidates on both displays, the column's id (to tell
-        // afterwards whether the departure emptied it), and its index, where focus falls back to if so.
-        // The destination's owner is read before `State.move`, which is what *gives* an unassigned
-        // address an owner — after it, every move would look like a same-display one.
+        // The destination's owner is read before `State.move` assigns one, or every move would look like
+        // a same-display one.
         let old = snapshots(s, of: [s.monitors.focused, s.monitors.monitor(of: destination)]).map {
             // A window a hand put down travels from there, which is also where the cover films it.
             guard let dropped, $0.frames[moved] != nil else { return $0 }
@@ -2047,11 +1579,8 @@ public enum Engine {
                                    animatingFrom: old, travelling: moved)
         }
 
-        // Staying: focus left with the window, so it lands on the neighbour — or, on an emptied strip, off
-        // the strip entirely, which `handleFocus`'s entry condition recovers from.
-        //
-        // No stack to consult: the placement pass below is what retires the moved window from
-        // `placedOnScreen`, so until it runs the newest thing on screen is the window we just sent away.
+        // `recent: nil`: until the placement pass below runs, the newest window on screen is the one just
+        // sent away.
         let heir = successor(s.layout, column: column, at: index, recent: nil, anchor: tiledAnchor(s))
         s.world.setFocus(heir)
         let effects = finishStructuralEdit(&s, edit, focused: heir, mover: moved, animatingFrom: old,
@@ -2059,43 +1588,29 @@ public enum Engine {
         return heir.map { effects + [.focus($0)] } ?? effects
     }
 
-    /// Hand the acting monitor's workspace to another display, which shows it (D3). No window changes
-    /// strips: what travels is the **address**, so both screens switch — the destination to the
-    /// arriving workspace, the source to whatever `Monitors` falls it back to.
-    ///
-    /// Invariant 4 is why this is two independent switches rather than one animation: no workspace ever
-    /// travels *between* displays, so each screen runs the vertical slide it already has.
+    /// No window changes strips: the address travels, and each screen runs its own workspace switch.
     private static func handleMoveWorkspaceToMonitor(_ s: inout State, _ ref: MonitorRef,
                                                      follow: Bool) -> [Effect] {
         guard let source = s.monitors.focused, let target = s.resolve(ref),
               target != source else { return [] }
         let travelling = s.monitors.shown
 
-        // The live authority for the travelling address is the source's viewport, and the destination
-        // reads it back out of the strip's own memory — which is how a workspace keeps its scroll and
-        // its focus across the desktop (§8).
-        //
-        // **Before the snapshot**, which places the arriving address at its *remembered* scroll: written
-        // a beat later, the difference against the live number becomes a sideways term in a slide that
-        // is vertical.
+        // Banked before the snapshot, which places the arriving address at its remembered scroll: later,
+        // the difference would add a sideways term to a vertical slide.
         s.workspaces[scrollOffsetOf: travelling] = s.motion.offset(of: source).current
         s.workspaces[lastFocusOf: travelling] = s.world.focusedWindow.flatMap {
             s.workspaces[travelling].columnIndex(ofWindow: $0) == nil ? nil : $0
         }
         let old = snapshots(s, of: [source, target], travelling: travelling)
-        // One call for both halves: the claim moves `owned` with `shown`, and the source falls back to
-        // an address it can have — which may be one nothing has ever materialized, hence `State.show`.
         s.show(travelling, on: target)
 
-        // Each display now shows its own address and needs its viewport at that address's memory.
         if let landed = s.monitors.shown(on: source) {
             s.motion.snapViewport(to: s.workspaces[scrollOffsetOf: landed], on: source)
         }
         s.motion.snapViewport(to: s.workspaces[scrollOffsetOf: travelling], on: target)
 
         if follow { s.monitors.focus(target) }
-        // Focus follows the screen the user is on, not the workspace: staying means picking up whatever
-        // the source's fallback address remembers, which is the same rule `focus-monitor` runs on.
+        // Focus follows the screen the user is on, not the workspace.
         let landing = s.monitors.shown
         let wanted = s.workspaces[lastFocusOf: landing] ?? s.workspaces[landing].allWindowIds.first
         s.world.setFocus(wanted)
@@ -2107,55 +1622,32 @@ public enum Engine {
         return effects
     }
 
-    /// The display a destination address switches on: the one holding it, or the acting monitor for an
-    /// address nobody holds yet. The whole of D1 in one line — an absolute reference goes wherever the
-    /// workspace lives, and the user goes with it.
     private static func host(_ s: State, _ destination: WorkspaceName) -> MonitorId? {
         s.monitors.monitor(of: destination) ?? s.monitors.focused
     }
 
-    /// Whether the workspace holding `id` is a cascade — the guard the two pointer dials share. A
-    /// window on no workspace (a float, a pin) is on no cascade either.
     private static func isCascade(_ s: State, holding id: WindowId) -> Bool {
         s.workspaces.workspace(of: id).map { s.workspaces[$0].kind == .stack } ?? false
     }
 
-    /// Which display holds `id`: the one it is pinned to, the one showing its workspace, or — for a
-    /// window on no workspace — the one the user is on, which is the same fallback `acting` makes.
+    /// A window on no workspace is held by the acting display.
     private static func host(_ s: State, holding id: WindowId) -> MonitorId? {
         if let pin = s.world.pins[id] { return pin.monitor }
         guard let name = s.workspaces.workspace(of: id) else { return s.monitors.focused }
         return host(s, name)
     }
 
-    /// The body of a workspace switch — shared by `focus-workspace`, `focus-monitor`,
-    /// `move-to-workspace-and-focus`, and the cross-workspace `focusChanged`. Store the live offset and
-    /// strip focus into the outgoing record, move `focused`, snap the viewport to the incoming record,
-    /// pick the window to focus, then place through `finishStructuralEdit` — between whose two
-    /// `naturalFrames` reads those steps sit, making the seed purely vertical.
-    ///
-    /// **Which display switches is the address's to decide (D1).** An address another display holds is
-    /// reached by going *there*: the user moves first, that display switches, and the display being left
-    /// keeps showing what it was showing. An address the acting monitor holds — or one nobody holds —
-    /// switches here, which is single-display behaviour to the letter.
-    ///
-    /// - Parameter mover: the window drawn on top; `nil` for a plain `focus-workspace`, whose strips never
-    ///   overlap.
-    /// - Parameter old: the geometry being left, or empty to snap (see `finishStructuralEdit`).
-    /// - Parameter travelling: a window this switch carries **across displays** — `move-to-workspace-and-focus`
-    ///   onto an address another screen holds, and nothing else.
-    /// - Parameter announcingFocus: whether to emit `.focus`. `false` on the `focusChanged` path, where
-    ///   the shell already moved focus — asking again is a redundant AX set and an echo to absorb.
+    /// An address another display holds is reached by going there: the user moves first, that display
+    /// switches, and the one left keeps what it shows. `announcingFocus` is false where the shell already
+    /// moved focus.
     private static func switchWorkspace(_ s: inout State, to destination: WorkspaceName,
                                         focusing wanted: WindowId? = nil,
                                         mover: WindowId? = nil,
                                         animatingFrom old: [StructuralSnapshot],
                                         travelling: WindowId? = nil,
                                         announcingFocus: Bool = true) -> [Effect] {
-        // Focus is leaving the address the user is on, whichever display ends up switching — and on a
-        // cross-display switch that is *not* the address going off screen, so it is remembered here
-        // rather than beside the outgoing strip's scroll below. Only a window on that strip is worth
-        // remembering: a float has no column to return to.
+        // Remembered here, not with the outgoing scroll below: on a cross-display switch the address the
+        // user leaves isn't the one going off screen. A float has no column to return to.
         let here = s.monitors.shown
         s.workspaces[lastFocusOf: here] = s.world.focusedWindow.flatMap {
             s.workspaces[here].columnIndex(ofWindow: $0) == nil ? nil : $0
@@ -2163,22 +1655,18 @@ public enum Engine {
         // The user moves first, so every read below is the switching display's own.
         if let owner = s.monitors.monitor(of: destination) { s.monitors.focus(owner) }
 
-        // An unanimated switch must not leave a cover over a desktop it no longer pictures — asked of
-        // the display that is about to change, which is why it follows the move.
+        // After the move, so it's asked of the display about to change: an unanimated switch mustn't
+        // leave a cover over a desktop it no longer pictures.
         var effects = old.isEmpty ? abandonTransition(&s) : []
 
         let outgoing = s.monitors.shown
         s.workspaces[scrollOffsetOf: outgoing] = s.viewport.offset.current
 
-        // The two halves of a switch: the monitor shows the new address (which claims it), and every
-        // address left on a screen gets a strip. Neither container can do the other's half, which is
-        // the join working — and the claim can re-home another display, so the halves are not 1:1.
         s.show(destination)
         s.motion.snapViewport(to: s.workspaces[scrollOffsetOf: destination], on: s.monitors.focused)
 
-        // An empty workspace focuses nothing, written rather than skipped: focus is every verb's subject,
-        // so leaving it on the strip being left aims them at a window the user cannot see. `handleFocus`
-        // treats the `nil` as an entry condition.
+        // An empty workspace focuses nothing, written rather than skipped: left on the old strip, focus
+        // would aim every verb at a window the user can't see.
         let target = wanted ?? s.workspaces[lastFocusOf: destination] ?? s.layout.allWindowIds.first
         s.world.setFocus(target)
         if let target { s.workspaces[lastFocusOf: destination] = target }
@@ -2192,49 +1680,25 @@ public enum Engine {
 
     // The focus we did not ask for (`[focus] system-events`)
 
-    /// Whether `[focus] system-events` refuses this focus report — and if so, the whole of the response.
-    ///
-    /// `nil` admits, and the caller carries on as if the policy did not exist. A refusal is one
-    /// `.restoreFocus` (or `.focusNothing`) and **no state change at all** — which the signature says,
-    /// taking `State` by value: the core's belief about focus never moved, so re-asserting it is the
-    /// entire undo. Nothing reveals, no workspace switches, no cover goes up — which is the point, since
-    /// the transition is exactly what the user did not want to watch.
-    ///
-    /// **Our own echo** is always admitted, in every mode, because the reducer wrote that focus
-    /// optimistically when it emitted the effect, so refusing it would leave the core arguing with itself.
-    /// Before the first `screensChanged` there is no geometry to judge against either, and no grounds to
-    /// refuse is not a refusal.
-    ///
-    /// **Having nothing to restore to is not consent.** With no anchor — an empty workspace — the belief
-    /// restored is focus on nothing, so the refusal is `.focusNothing`; admitting would switch the desktop
-    /// to a workspace nobody asked for.
-    ///
-    /// The anchor is `tiledAnchor`'s and not `World.focusedWindow` alone, because this asks *where the
-    /// user would be if this report had not arrived* and focus is only a proxy for that.
+    /// `nil` admits. With nothing to restore to, the refusal is `.focusNothing`: admitting would switch
+    /// the desktop to a workspace nobody asked for.
     private static func refuseSystemFocusEvent(_ s: State, _ id: WindowId,
                                                _ origin: FocusOrigin) -> [Effect]? {
-        // `.respect` is redundant with `admitsSystemFocusEvent` and tested here anyway, so the default
-        // policy pays nothing below. `metrics` is the witness that a placement has ever run — nothing can
-        // be placed without it, and the first `screensChanged` places — so there is no record to judge a
-        // boot-time report against, and no grounds to refuse is not a refusal.
+        // `metrics` witnesses that a placement has ever run; before that there's nothing to judge a
+        // report against.
         guard origin == .system, s.config.systemFocusEvents != .respect,
               s.metrics() != nil else { return nil }
         guard !admitsSystemFocusEvent(s, id) else { return nil }
-        // Focus first when there is one — a float holds focus and has no column, so `tiledAnchor`
-        // declines it, and it is still plainly what the user was looking at.
+        // Focus first: a float has no column, so `tiledAnchor` declines it, but it's what the user was
+        // looking at.
         guard let restore = s.world.focusedWindow ?? tiledAnchor(s) else {
             return s.monitors.focused.map { [.focusNothing($0)] } ?? []
         }
-        // Already ours: nothing to undo, and the reveal is the promise that a focused window is one the
-        // user can see. Never reached from another workspace, where focus is `nil` rather than stale.
+        // Already ours: admitted, and the reveal keeps the promise that focus is on something visible.
         guard restore != id else { return nil }
         return [.restoreFocus(restore)]
     }
 
-    /// Whether the policy lets a focus emira did not cause land on `id`.
-    ///
-    /// The ladder is monotone by construction rather than by three separate tests: `ignore` is
-    /// `onScreen` minus the windows emira places, and `respect` admits without asking.
     private static func admitsSystemFocusEvent(_ s: State, _ id: WindowId) -> Bool {
         switch s.config.systemFocusEvents {
         case .respect:
@@ -2246,41 +1710,26 @@ public enum Engine {
         }
     }
 
-    /// Move focus because the pointer crossed into a window.
-    ///
-    /// Reduces into the same tail as `focus(Direction)` — reveal plus `.focus` — so the echo comes back
-    /// marked `.ours` through `FocusIntent` and nothing new is needed on the way home. The termination
-    /// argument is not here but in the shell: this fires on **pointer** motion only, so a window sliding
-    /// under a stationary pointer changes nothing and a reveal cannot chase itself across the desktop.
     private static func handlePointerEntered(_ s: inout State, _ id: WindowId) -> [Effect] {
         guard s.config.focusFollowsMouse, s.world.focusedWindow != id,
               s.world.windows[id] != nil else { return [] }
-        // **A cascade has no window that is somewhere distinct**: every tile is in one region with thin
-        // exposed bands, so hovering would thrash focus across them. The guard is the reducer's — a
-        // layout is per-workspace and moves under the pointer, so the shell keeps its motion monitor
-        // installed and keeps reporting crossings, and the core drops them.
+        // On a cascade hovering would thrash focus across the overlapping tiles.
         guard !isCascade(s, holding: id) else { return [] }
-        // **The pointer crossing onto another screen is the user moving to it** — otherwise focus lands
-        // on the far screen while the acting monitor stays behind, and the window is read against the
-        // wrong strip. Only onto a display already *showing* that strip: the pointer had to get there.
+        // Only onto a display already showing the window's strip: the pointer had to get there.
         if let home = s.workspaces.workspace(of: id), let owner = s.monitors.monitor(of: home),
            s.monitors.shown(on: owner) == home {
             s.monitors.focus(owner)
         }
         s.world.setFocus(id)
-        // Off the strip — a float, a dialog, a sheet — there is no column to frame on and nothing to
-        // scroll: the window is already exactly where its app put it.
         guard s.layout.columnIndex(ofWindow: id) != nil else { return [.focus(id)] }
         return scrollReveal(&s, to: id, center: s.config.centerFocusedColumn) + [.focus(id)]
     }
 
-    /// A reconfiguration's answer to a focused window whose strip nobody is showing: the display that
-    /// holds that strip shows it, and the acting monitor moves there — the same switch a Cmd-Tab onto
-    /// another workspace gets, snapped via the empty before-geometry. `nil` when there is nothing to
-    /// do, which is every ordinary report and leaves `reveal`'s bare snap as the whole response.
+    /// `nil` when the focused window's strip is on screen, which leaves `reveal`'s snap as the whole
+    /// response.
     private static func revealAcrossDisplays(_ s: inout State, _ focused: WindowId) -> [Effect]? {
-        // No screen for a reveal to happen on, and `unattached` is the sole authority on what the
-        // desktop shows while nothing is attached — a switch here would overwrite it.
+        // With nothing attached, `Monitors` alone knows what the desktop shows, and a switch would
+        // overwrite it.
         guard !s.monitors.ids.isEmpty else { return nil }
         guard let home = s.workspaces.workspace(of: focused),
               !s.monitors.shownWorkspaces.contains(home) else { return nil }
@@ -2288,71 +1737,39 @@ public enum Engine {
                                announcingFocus: false)
     }
 
-    /// Reveal an externally-focused window (Cmd-Tab, a Dock click, an app raising itself), switching
-    /// workspaces first if it lives on another one. Focus must be recorded *inside* the switch, which
-    /// stores the outgoing workspace's remembered focus — setting `World.focusedWindow` to a window on
-    /// another strip first would make that read `nil` and wipe it. No `.focus` effect is emitted, which
-    /// makes a feedback loop unrepresentable.
-    ///
-    /// Both axes animate, and for one reason: a reveal is a move of the strip whoever asked for it. On one
-    /// strip that is `scrollReveal`'s cover, and across two it is the *same* switch `focus-workspace`
-    /// performs — handed the same before-geometry, since a span emira animates on demand cannot become a
-    /// cut for arriving at it by Cmd-Tab. An app also hands key status to a survivor *before* it destroys
-    /// the window it is closing, so a focus report is routinely the first half of a structural edit — and
-    /// a transition is what the second half can ride.
+    /// Focus is recorded inside the switch, which remembers the outgoing workspace's focus: set first,
+    /// it would read `nil` and wipe that. No `.focus` goes out, so a feedback loop can't be represented.
     private static func revealAcrossWorkspaces(_ s: inout State, _ id: WindowId) -> [Effect] {
         if let home = s.workspaces.workspace(of: id), home != s.monitors.shown {
-            // Read before `focused` moves, exactly as `handleFocusWorkspace` does: the geometry the
-            // switch is about to stop being true, on the display that is going to do the switching.
             return switchWorkspace(&s, to: home, focusing: id,
                                    animatingFrom: snapshots(s, of: [host(s, home)]),
                                    announcingFocus: false)
         }
         s.world.setFocus(id)
-        // Off the strip — a float, a dialog, a sheet — there is no column to frame on and nowhere to
-        // scroll, so the placement pass is the whole answer.
         guard s.layout.columnIndex(ofWindow: id) != nil else {
             return reveal(&s, id, center: s.config.centerFocusedColumn)
         }
         return scrollReveal(&s, to: id, center: s.config.centerFocusedColumn)
     }
 
-    /// Drop an in-flight transition before something rearranges the world it pictures — one caller, the
-    /// snapped cross-workspace switch. `closeTransition` snaps the viewport to where the abandoned scroll
-    /// would have come to rest, which is what the outgoing workspace then remembers.
+    /// Closing snaps the viewport to where the abandoned scroll would have rested, which the outgoing
+    /// workspace then remembers.
     private static func abandonTransition(_ s: inout State) -> [Effect] {
         guard let monitor = s.monitors.focused, s.motion.isTransitioning(on: monitor) else { return [] }
         s.closeTransition(on: monitor)
         return [.endTransition(monitor)]
     }
 
-    // Floating (leaving the strip on purpose)
+    // Floating
 
-    /// Float or tile the focused window. It is the *same* pair of paths a minimize and a restore take —
-    /// a departure and an arrival — so the strip closes and opens ranks in motion, and this handler owns
-    /// no geometry of its own.
-    ///
-    /// Two things are decided here. **The override is tri-state**, so `float off` on a dialog *tiles* it
-    /// rather than merely clearing a flag back to a role that says float; without that, half the verb
-    /// does nothing and there is no way to tile a window macOS classed as a panel. And **it is stored
-    /// even when it agrees with the role**, because an AX subrole describes presentation rather than
-    /// identity and does change under us (§10's full-screen Safari window reporting `AXDialog`) — the
-    /// user's answer has to outrank a role that moves.
-    ///
-    /// A floated window keeps the frame it had. We stop placing it; we don't get an opinion about where
-    /// it should sit instead.
+    /// The override is tri-state, so `float off` tiles a window macOS classed as a dialog or panel. A
+    /// floated window keeps the frame it had.
     private static func handleFloat(_ s: inout State, _ toggle: Toggle) -> [Effect] {
         guard let focused = s.world.focusedWindow, s.world.windows[focused] != nil else { return [] }
         let current = s.world.isFloating(focused)
         guard toggle.resolved(current: current) != current else {
-            // Nothing moves — but `float on` over a window the *taxonomy* floated is still an answer,
-            // and until hoisting there was nowhere for it to land: a dialog already reads as floating,
-            // so the verb did nothing at all. `World.isFloatedByChoice` is the reader that makes the
-            // difference visible, and this is the only way to say it.
-            //
-            // One direction only. `float off` over a tiled window records nothing, because nothing
-            // reads "explicitly tiled" differently from "tiled by role" — a role is read once, at
-            // adoption, so it cannot move under a live window and there is no answer to outrank.
+            // `float on` over a window macOS floated is still a choice, which `isFloatedByChoice` reads.
+            // `float off` over a tiled window records nothing: nothing would read it differently.
             if current { s.world.setFloating(focused, true) }
             return []
         }
@@ -2365,20 +1782,15 @@ public enum Engine {
             guard s.world.participatesInTiling(focused), !before.isEmpty else {
                 return reassertTruthPlane(&s)
             }
-            // No `.focus`: it already holds focus, and re-asserting it is an AX set that can make an
-            // app raise a *different* window forward.
+            // No `.focus`: it already holds focus, and re-asserting it can make an app raise a different
+            // window.
             return arriveOnLayout(&s, focused, beside: beside, old: before, announcingFocus: false)
         }
 
-        // Tiled → floating: a departure, like a minimize — except focus stays put, because the window is
-        // still there. What moves instead is the strip memory, onto the place being vacated, so closing
-        // the float later has somewhere to come back to. The viewport holds: no column reveals to nowhere.
+        // Tiled to floating: a departure, but focus stays on the window.
         return departFromLayout(&s, focused) { $0.world.setFloating(focused, true) }
     }
 
-    /// A click on a hoisted float's picture: `focus` and `raise` the real window, written ahead of the
-    /// echo as every focus verb is, since an app need not post one. The shell holds the picture until
-    /// the window server shows the window in front. Refused for a window no longer floating or there.
     private static func handleHoistClicked(_ s: inout State, _ id: WindowId) -> [Effect] {
         guard s.world.isFloatedByChoice(id), s.world.isOnScreen(id) else { return [] }
         let moved = s.world.focusedWindow != id
@@ -2389,9 +1801,8 @@ public enum Engine {
         return [.focus(id), .raise(id)]
     }
 
-    /// The window server's answer to "what is over this float", where it disagrees with the order
-    /// reconstructed from focus reports. Only the stacking half is written, and only on the side that is
-    /// wrong: the float, when nothing emira placed is drawn over it; or the placed window that is.
+    /// Only the stacking is written, and only on the wrong side: the float, when nothing emira placed is
+    /// over it, or the placed window that is.
     private static func foldStackRead(_ s: inout State, _ id: WindowId, over: [WindowId]) {
         guard s.world.isFloatedByChoice(id), s.world.isOnScreen(id),
               let frame = s.world.windows[id]?.frame else { return }
@@ -2408,22 +1819,16 @@ public enum Engine {
         }
     }
 
-    /// A click on a peek: focus its window and reveal its column, which is what a click on the window
-    /// itself would have done — on whichever display the peek is, as a Dock click would. The reveal is
-    /// the one a focus macOS moved gets, so the focus is ours to emit; nothing moved it for us.
+    /// The reveal a Dock click gets, but nothing moved focus for us, so the `.focus` is ours.
     private static func handlePeekClicked(_ s: inout State, _ id: WindowId) -> [Effect] {
         guard s.peeks.contains(where: { $0.window == id }) else { return [] }
         return revealAcrossWorkspaces(&s, id) + [.focus(id)]
     }
 
-    // Placement (the instant-correct core)
+    // Placement
 
-    /// Snap the viewport to reveal `id`'s column (centered, or minimally revealed per config) and re-place
-    /// every window — the no-animation reveal: a display change, a config reload, a focus landing off the
-    /// strip. The geometry changed under the strip with nothing travelling anywhere, so there is no motion
-    /// to make. Reconciles first, so the strip accounts for every window before an offset is computed
-    /// against it. A snap-path event arriving mid-scroll is redirected through `driveTransition`, so it
-    /// cannot snap the viewport out from under a raised cover.
+    /// The reveal with nothing travelling: a display change, a config reload, a focus landing off the
+    /// strip.
     private static func reveal(_ s: inout State, _ id: WindowId, center: Bool) -> [Effect] {
         guard let (monitor, metrics) = s.acting() else { return [] }
         let start = s.viewport.offset.current
@@ -2440,23 +1845,15 @@ public enum Engine {
         return reassertTruthPlane(&s)
     }
 
-    // The animated scroll (the transition session)
+    // The animated scroll
 
-    /// Reveal `id`'s column with a transition under a layered cover — the counterpart to `reveal`'s bare
-    /// snap, and where every scroll of the strip goes: the focus commands, and the focus reports emira did
-    /// not cause. An open transition is retargeted; no motion, or no cover to make (`transition = off`,
-    /// which a missing Screen Recording grant forces), degrades to a snap-place; otherwise a fresh session
-    /// is scoped to every window the viewport sweeps between start and end.
     private static func scrollReveal(_ s: inout State, to id: WindowId, center: Bool) -> [Effect] {
         guard let (monitor, metrics) = s.acting() else { return [] }
         let start = s.viewport.offset.current
 
         if s.motion.isTransitioning(on: monitor) {
-            // **Asked at the destination**, not at a position the strip is only passing through — and a
-            // column already framed there re-aims nothing. Every other aim in emira is itself a minimal
-            // reveal, so re-deriving one from the live offset is idempotent; a magnetized rest is the
-            // first that is not, and left alone each one would be undone a few milliseconds later by
-            // the echo of the very focus its settle emitted.
+            // Asked at the destination, so a column already framed there re-aims nothing: a magnetized
+            // rest isn't a minimal reveal, and the echo of the focus its settle emitted would undo it.
             let destination = s.viewport.offset.target
             guard let framed = revealedOffset(s, of: id, from: destination, metrics: metrics,
                                               center: center),
@@ -2473,7 +1870,6 @@ public enum Engine {
             return reassertTruthPlane(&s)               // already in view → snap, no cover
         }
 
-        // No capture capability ⇒ no cover worth raising. Checked *before* the scope is computed.
         guard s.config.transitionMode.covers else {
             s.motion.snapViewport(to: end, on: monitor)
             return reassertTruthPlane(&s)
@@ -2487,10 +1883,7 @@ public enum Engine {
         return driveTransition(&s, on: monitor, to: end, scope: scope)
     }
 
-    /// Open a transition on `monitor` aimed at `end` over `scope`, or redirect a running one there. The
-    /// single place a session is opened or re-aimed; the caller owns the snap decisions. On a redirect
-    /// the scope is widened, never replaced — a window the old destination swept is already mid-flight on
-    /// the presentation plane and mid-teleport on the truth plane — and each newcomer owes a `capture`.
+    /// The one place a session is opened or re-aimed; the caller decides whether to snap instead.
     private static func driveTransition(_ s: inout State, on monitor: MonitorId, to end: Double,
                                         scope: [WindowId]) -> [Effect] {
         guard s.motion.isTransitioning(on: monitor) else {
@@ -2504,33 +1897,21 @@ public enum Engine {
         return growTransition(&s, on: monitor, scope: scope)
     }
 
-    /// Widen `monitor`'s open session to `scope`, ask for the stills the newcomers owe, and — behind a
-    /// cover that is already up — re-teleport the reals at the destination. The tail every re-aim of a
-    /// running session shares; the aim itself is the caller's, because a lift aims a viewport
-    /// differently than a command does and a drained sample does not aim it at all.
+    /// The aim is the caller's: a lift aims differently from a command, and a drained sample doesn't aim
+    /// at all.
     private static func growTransition(_ s: inout State, on monitor: MonitorId,
                                        scope: [WindowId]) -> [Effect] {
         let newcomers = s.motion.extendTransition(scope: scope, on: monitor)
         var effects: [Effect] = captures(s, newcomers, on: monitor)
-        // Before the re-teleport, not after: a retarget can sweep in a window standing over a band
-        // nothing was going to move across, and moving it first is the thing the fence exists to stop.
+        // Before the re-teleport: a retarget can sweep in a window over a pin, and moving it first is
+        // what the fence exists to stop.
         effects += guardPins(&s, on: monitor)
         if s.motion.mayPlace(on: monitor) { effects += teleportBehindCover(&s, on: monitor) }
         return effects
     }
 
-    /// Ask the window server to put this display's live pins on top, and note what they must be on top
-    /// *of* — the second half of the teleport gate.
-    ///
-    /// **A window is at risk where it is *or* where the teleport is about to put it.** Both halves are
-    /// needed and the second is the commoner: a column scrolling off the strip's near end is still in
-    /// the clear area when the command lands, and only reaches the band once the reals move. Read at the
-    /// aimed offset rather than through `placements()`, which answers at the *live* one until a cover is
-    /// up — which is precisely the moment this has to decide.
-    ///
-    /// Empty on the ordinary desktop and on every scroll past a pin nothing reaches, which is what keeps
-    /// the fence off the path of the commonest thing a keyboard user does. A pin the session is
-    /// *drawing* is not live: its band is covered.
+    /// A window is at risk where it is or where the teleport will put it, so the landing is read at the
+    /// aimed offset: `placements()` answers at the live one until the cover is up.
     private static func guardPins(_ s: inout State, on monitor: MonitorId) -> [Effect] {
         guard let metrics = s.metrics(of: monitor), !metrics.pins.isEmpty,
               let shown = s.monitors.shown(on: monitor),
@@ -2550,32 +1931,26 @@ public enum Engine {
         return askNextPin(&s, on: monitor)
     }
 
-    /// The one place a `confirmFocus` is emitted — **one pin at a time**, since two focus requests in
-    /// flight supersede each other on the shell's record and the second would drop the first's
-    /// activation.
+    /// One pin at a time: two focus requests in flight supersede each other on the shell's record.
     private static func askNextPin(_ s: inout State, on monitor: MonitorId) -> [Effect] {
-        // A pin released while its own confirmation was being taken has no band to ask about, and a
-        // queue holding one nothing can answer would hold the teleport until `holdTimeout`. Answered
-        // here instead, which is the same thing the shell does for a window the registry has lost.
+        // A pin released meanwhile has no band; left queued, it would hold the teleport until
+        // `holdTimeout`.
         while let (next, over) = s.motion.nextPinToConfirm(on: monitor) {
             guard let side = s.world.pins[next]?.side,
                   let band = s.metrics(of: monitor)?.pinFrame(side) else {
                 s.motion.confirmPin(next, on: monitor)
                 continue
             }
-            // The stacking record is written where the order is decided, not when the echo happens to
-            // arrive: this activation and the one that pays the debt are two halves of one sequence,
-            // and two apps' notifications have no order between them.
+            // Recorded where the order is decided, not at the echo: two apps' notifications have no
+            // order between them.
             s.world.noteActivation(next)
             return [.confirmFocus(next, over: over, within: band)]
         }
         return []
     }
 
-    /// Aim `monitor`'s scroll at `end` — in motion under `smooth`, already arrived under `snap`, which is
-    /// what puts a snapped cover's first blit at the finished geometry (`emitLayerFrames` reads
-    /// `.current`). Both paths bump that display's `retargetGeneration`, so a redirect re-arms its hold
-    /// timer under either.
+    /// Both paths bump the display's `retargetGeneration`, so a redirect re-arms its hold timer either
+    /// way.
     private static func aimViewport(_ s: inout State, at end: Double, on monitor: MonitorId) {
         if s.config.transitionMode.animates {
             s.motion.retargetViewport(to: end, on: monitor)
@@ -2584,16 +1959,13 @@ public enum Engine {
         }
     }
 
-    /// Ask the capture plane for each of `ids`, naming the cover the pixels are for and carrying the size
-    /// the world currently records — the one fact that decides whether a kept still may stand in for a
-    /// fresh capture (`Effect.capture`).
+    /// The recorded size decides whether a kept still may stand in.
     private static func captures(_ s: State, _ ids: [WindowId], on monitor: MonitorId) -> [Effect] {
         ids.map { .capture(monitor, $0, size: s.world.windows[$0]?.frame.size ?? .zero) }
     }
 
-    /// What `monitor`'s next cover most likely scopes, at the sizes the world records: its glass and a
-    /// shoulder column either side (`Effect.keepStills`). Named after every cover, because a head batch
-    /// films a window at its size *before* the transition and one it resized would have no stand-in.
+    /// Named after every cover: a window the transition resized no longer fits the still its head batch
+    /// filmed.
     private static func keptStills(_ s: State, on monitor: MonitorId) -> [Effect] {
         guard s.config.coverMode.standsIn else { return [] }
         var kept: [WindowId: Size] = [:]
@@ -2607,112 +1979,64 @@ public enum Engine {
         return [.keepStills(monitor, kept)]
     }
 
-    /// The offset that frames `id`'s column, from `offset` — centred, or the minimal reveal. `nil` for a
-    /// window with no column. In one place so that "where would this come to rest" and "is it already
-    /// there" cannot answer differently.
+    /// One place, so "where will this rest" and "is it already there" can't answer differently.
     private static func revealedOffset(_ s: State, of id: WindowId, from offset: Double,
                                        metrics: LayoutMetrics, center: Bool) -> Double? {
         s.layout.scrollOffsetToFrame(window: id, from: offset, metrics: metrics, center: center)
     }
 
-    // The trackpad scroll (the strip under the hand)
-    //
-    // **A window cannot be moved at 120 Hz**, so a finger-driven scroll is not a new kind of motion —
-    // it is the transition machinery with the spring replaced by a hand: cover up, layers slide every
-    // frame, reals teleported once. The offset was already "one number with every frame derived from
-    // it", and this takes it.
-    //
-    // The three events split the way the machinery does. The two edges are real events because they
-    // open and close a session, and opening one is what starts the clock. Between them nothing is
-    // dispatched per sample: the shell accumulates travel and drains it on the frame boundary, so the
-    // stream writes one number per painted frame and emits no effect but a capture.
+    // The trackpad scroll
 
-    /// How far a full sweep of the pad carries the strip, in screens — roughly the ratio macOS's own
-    /// three-finger swipe uses. A constant rather than a key: it wants a hand on a trackpad before it
-    /// earns config.
+    /// Screens of strip per full sweep of the pad, roughly what macOS's own three-finger swipe moves.
     static let trackpadGain: Double = 3
 
-    /// `travel` normalized pad units as points of strip on `metrics`' display. Scaling by the **content
-    /// area** rather than by a fixed points-per-unit gain is the same choice the width presets make: a
-    /// full pad sweep moves the same amount of *strip you can see* on a laptop and on a 6K panel, so the
-    /// gesture stays proportional to the thing it manipulates.
-    ///
-    /// **The one conversion the gesture has**, and the reason there is nowhere else for the direction
-    /// to be applied: a distance and a velocity that disagreed about which way is forward would send a
-    /// lift's projection off the wrong end of the strip. The event itself stays what the pad said —
-    /// `+x` toward the right of the pad — because that is a fact about the hardware, and what a
-    /// fraction of the pad *means* is the core's.
+    /// Scaled by the content area, so a sweep moves the same share of visible strip on any display. The
+    /// one place the direction applies, so a distance and a velocity can't disagree about which way is
+    /// forward.
     private static func trackpadPoints(_ travel: Double, _ metrics: LayoutMetrics,
                                        _ direction: TrackpadScrollDirection) -> Double {
         travel * direction.sign * metrics.contentArea.width * trackpadGain
     }
 
-    /// Three fingers committed to a horizontal swipe: latch the display and open the cover the drag runs
-    /// under. Nothing has moved yet, so the scope is the sweep from the current offset to itself — one
-    /// viewport plus a shoulder each side. The capture head overlaps the first ~100 ms of finger travel
-    /// and nothing is lost by that: when the cover reaches the glass its first blit is wherever the
-    /// fingers have got to, which is precisely what `snap` mode does today.
+    /// The capture head overlaps the first finger travel at no cost: the cover's first blit is wherever
+    /// the fingers have got to.
     private static func beginTrackpadScroll(_ s: inout State) -> [Effect] {
-        // Off, or a hand already on it. Total in both orders, and the whole cost is one guard.
         guard s.config.trackpadScroll.isLive, case .idle = s.trackpadScroll else { return [] }
-        // The cover is the presentation plane a 120 Hz scroll happens on. `applyEnvironment` clamps the
-        // setting off without one, so this is the reducer declining to be a second opinion about it.
         guard s.config.transitionMode.covers else { return [] }
-        // The strip the user is working on, not the one the cursor happens to sit over: the fingers are
-        // not on a screen, and the focused monitor is the only thing that can answer.
+        // The acting display, not the one under the cursor: the fingers aren't on a screen.
         guard let (monitor, metrics) = s.acting() else { return [] }
-        // Nothing on a cascade scrolls, so the hand has nothing to drive — and a cover raised over a
-        // gesture that cannot move anything is exactly the "something surprising" an inert verb owes
-        // not to do. The only branch the gesture path needs; the rest is the constant-`0` arithmetic.
         guard s.layout.kind == .strip else { return [] }
         let start = s.motion.offset(of: monitor).current
         let scope = s.layout.sweptWindowIds(from: start, to: start, metrics: metrics)
-        // Nothing on screen to cover, so nothing to scroll — and a session with no capture to wait on
-        // would never raise, with the hold deadline suspended under the hand and nothing to end it.
+        // A session with nothing to capture would never raise, and under the hand no deadline would
+        // end it.
         guard !scope.isEmpty else { return [] }
         s.trackpadScroll = .dragging(monitor)
         return driveTransition(&s, on: monitor, to: start, scope: scope)
     }
 
-    /// One drained sample: write the offset the hand has taken the strip to, and buy the stills for
-    /// whatever that brought into view.
-    ///
-    /// **No teleport, and no aim.** The reals stay where the opening pass put them for the whole drag,
-    /// hundreds of points from where the cover draws them — safe for the reason the phase machine
-    /// already gives, that every exit owes a placement, and the lift is what pays. So a sample emits
-    /// captures and nothing else; the tick behind it blits the number this wrote.
+    /// No teleport and no aim: the reals stay put for the whole drag, and the lift pays the placement.
     private static func driveTrackpadScroll(_ s: inout State, by travel: Double) -> [Effect] {
-        // A command mid-gesture already took the viewport and dropped the latch, so this is total.
         guard case .dragging(let monitor) = s.trackpadScroll,
               let metrics = s.metrics(of: monitor),
               let shown = s.monitors.shown(on: monitor) else { return [] }
         let strip = s.workspaces[shown]
         let start = s.motion.offset(of: monitor).current
-        // The clamp is the whole of the end-of-strip behaviour. The strip's ends are hard everywhere
-        // else in emira, and a rubber band would need an out-of-range regime plus a return spring for
-        // no fact anyone needs.
+        // Hard ends, as everywhere else in emira: no rubber band.
         let points = trackpadPoints(travel, metrics, s.config.trackpadScrollDirection)
         let end = strip.clampScrollOffset(start + points, metrics: metrics)
         s.motion.driveViewport(to: end, on: monitor)
-        // A column entering scope owes a capture, which is what the shoulder is the lookahead for: a
-        // finger crossing a 600 pt column at even 3000 pt/s spends 200 ms in it against a ~10 ms
-        // capture.
+        // The shoulder is the lookahead: a finger takes far longer to cross a column than a capture.
         let newcomers = s.motion.extendTransition(
             scope: strip.sweptWindowIds(from: start, to: end, metrics: metrics), on: monitor)
         return captures(s, newcomers, on: monitor)
     }
 
-    /// The fingers lifted: project where the momentum was going, choose the rest, hand the offset back
-    /// to a spring seeded with the hand's velocity, and pay for the whole travel in one batch.
-    ///
-    /// **A glide is not a new solver — it is a spring aimed at the one place it would have coasted to
-    /// anyway.** A critically damped spring aimed exactly `v/ω` ahead decays as `e^(−ωt)` with no
-    /// overshoot, so the throw distance is not a second tunable: it *is* `1/ω` of the configured spring.
+    /// A glide is a critically damped spring aimed `v/ω` ahead, which decays as `e^(−ωt)` with no
+    /// overshoot, so the throw isn't a second tunable.
     private static func endTrackpadScroll(_ s: inout State, velocity: Double) -> [Effect] {
         guard case .dragging(let monitor) = s.trackpadScroll else { return [] }
-        // Dropped first, and it is what un-suspends this display's hold deadline: the aim below bumps
-        // `retargetGeneration` for the first time this gesture, so the deadline arms fresh from the
-        // moment the placement pass is actually issued — exactly the interval it was written to bound.
+        // Dropped first: it un-suspends the hold deadline, which the aim below then arms fresh.
         s.trackpadScroll = .idle
         guard let metrics = s.metrics(of: monitor),
               let shown = s.monitors.shown(on: monitor) else { return [] }
@@ -2720,8 +2044,7 @@ public enum Engine {
         let start = s.motion.offset(of: monitor).current
         let speed = trackpadPoints(velocity, metrics, s.config.trackpadScrollDirection)
 
-        // Under `snap` there is no motion to inherit the hand's momentum, so inventing a throw would be
-        // the one thing that mode exists to refuse. Direct manipulation is not animation.
+        // Under `snap` there's no motion to inherit the hand's momentum.
         let projected = s.config.transitionMode.animates
             ? start + speed / s.config.glideSpring.naturalFrequency
             : start
@@ -2730,9 +2053,8 @@ public enum Engine {
         let spring: SpringParams
         switch s.config.trackpadScroll {
         case .magnet:
-            // The projection is used only to *choose*. The destination is a column exactly as
-            // `focus left`'s is, so it travels under the scroll spring and arrives with the feel every
-            // other column arrival has.
+            // The projection only chooses the column, which then arrives under the scroll spring like
+            // any other.
             rest = strip.magnetScrollOffset(nearest: projected, metrics: metrics,
                                             centered: s.config.centerFocusedColumn)
             spring = s.config.scrollSpring
@@ -2747,10 +2069,8 @@ public enum Engine {
             s.motion.snapViewport(to: rest, on: monitor)
         }
 
-        // The rest is known, so the whole remaining travel is extended and captured **in one batch** —
-        // a flick costs one round of captures issued together rather than a trickle chasing the glide,
-        // which is the property that makes inertia affordable. The teleport inside rides at
-        // `offset.target` and arms the landing wait the close gate reads.
+        // The rest is known, so the whole remaining travel is captured in one batch rather than a
+        // trickle chasing the glide.
         var effects = growTransition(&s, on: monitor,
                                        scope: strip.sweptWindowIds(from: start, to: rest,
                                                                    metrics: metrics))
@@ -2758,17 +2078,8 @@ public enum Engine {
         return effects
     }
 
-    /// Move focus to what the strip actually came to rest on, and only when it has to.
-    ///
-    /// The strip landing somewhere else with focus left behind breaks *"you are never focused on
-    /// something you cannot see"* by the user's own hand, and leaves the next `focus left` yanking the
-    /// strip back to a column they deliberately scrolled away from. So: **if the focused window's column
-    /// is still on screen at the rest offset, focus does not move at all**; otherwise it goes to the
-    /// topmost window of the column nearest the viewport's centre — topmost because that is what
-    /// `handleFocus` already picks when crossing columns, and most-central because the leading edge can
-    /// be a five-percent sliver of a column the user is not looking at.
-    ///
-    /// Read at the destination, never at the live offset the strip is only passing through.
+    /// Focus moves only if its column is off screen at the rest, to the top window of the column
+    /// nearest the centre: the leading edge can be a sliver the user isn't looking at.
     private static func focusAfterTrackpadScroll(_ s: inout State, on monitor: MonitorId,
                                                  restingAt rest: Double) -> [Effect] {
         guard let metrics = s.metrics(of: monitor),
@@ -2789,27 +2100,22 @@ public enum Engine {
               let window = layout.columns[target].windowIds.first,
               window != s.world.focusedWindow else { return [] }
         s.world.setFocus(window)
-        // No `.raise`: the horizontal branch of `handleFocus` does not emit one either, and the reveal
-        // that follows does the stacking.
+        // No `.raise`, as across columns in `handleFocus`.
         return [.focus(window)]
     }
 
-    // The animated resize (the strip's own geometry in motion)
+    // The animated resize
 
-    /// Cycle the focused column to its next preset width — the ladder, as against `grow`/`shrink`'s
-    /// continuous knob.
     private static func handleCycleWidth(_ s: inout State) -> [Effect] {
         if let pinned = focusedPin(s) {
             return resizePin(&s, pinned) { pin, metrics, _ in
                 (metrics.widthPresets.nextIndex(after: pin.widthPreset), nil)
             }
         }
-        // Inert on a cascade — **after** the pin branch, because a pin is on no workspace at all and
-        // its band still walks the same two rungs whatever the layout underneath is doing.
+        // Inert on a cascade, but after the pin branch: a pin is on no workspace.
         guard s.layout.kind == .strip else { return [] }
         return resizeFocusedColumn(&s) { layout, column, metrics, from in
-            // Also clears any `grow`/`shrink` override, putting the column back on the ladder. Rungs a
-            // pin squeezes to the width the column already has are passed over: a press always shows.
+            // Rungs a pin squeezes to the column's current width are passed over: a press always shows.
             let next = metrics.widthPresets.nextIndex(after: column.widthPreset, unlike: from) {
                 metrics.squeezed(metrics.widthExtent.resolve($0))
             }
@@ -2817,19 +2123,10 @@ public enum Engine {
         }
     }
 
-    /// Step the focused window to the next height preset inside its column.
-    ///
-    /// Unlike `cycleWidth` this animates **no new quantity**. A height change moves and resizes the
-    /// windows of one column and touches nothing else on the strip — which is exactly the per-window
-    /// *displacement* a structural edit already animates, because `Rect.delta` carries size as well as
-    /// origin. So a window that only got shorter is a displacement whose origin term happens to be zero,
-    /// and the third animated quantity absorbs a fourth for free.
-    ///
-    /// The whole column re-divides — the water-fill hands back what a pinned window gives up — so every
-    /// window in it forgets what it last answered about its size. The user asked again; a bound learned
-    /// against the old share would hold the column at the shape it is trying to leave.
+    /// A structural edit: `Rect.delta` carries size as well as origin, so a height change is a
+    /// displacement. The whole column re-divides, so every window in it forgets its corrections: a bound
+    /// learned against the old share would hold the column at the shape it's leaving.
     private static func handleCycleHeight(_ s: inout State) -> [Effect] {
-        // Inert on a cascade: tile size is a function of `n` and there is no height stack to step.
         guard s.layout.kind == .strip else { return [] }
         guard s.metrics() != nil,
               let focused = s.world.focusedWindow,
@@ -2841,27 +2138,18 @@ public enum Engine {
         s.workspaces.cycleHeight(of: focused, through: s.config.heightPresets)
         s.world.forgetCorrections(of: windowIds)
 
-        // A cycle that resolves to the height it was already at displaces nobody, and
-        // `finishStructuralEdit` is silent in exactly that case — the stored selection still moved, so
-        // the next press acts at once. Same contract `resizeFocusedColumn` keeps for widths.
+        // A cycle landing on the same height is silent but still stores the selection, so the next
+        // press acts at once.
         return finishStructuralEdit(&s, LayoutEdit(moved: true, destroyedColumn: nil),
                                     focused: focused, mover: focused, animatingFrom: old)
     }
 
-    /// The narrowest an explicit `shrink` may leave a column — a backstop for apps that accept any size,
-    /// not the real bound, which is whatever the app answers as a `SizeCorrection`. The number itself is
-    /// `LayoutMetrics`', which clamps a pin against the same floor: one bound, under two names.
+    /// A backstop for apps that accept any size; the real bound is what the app answers.
     public static let minimumColumnWidth: Double = LayoutMetrics.minimumColumnWidth
 
-    /// Widen or narrow the focused column by an explicit delta — `grow`/`shrink`, the continuous
-    /// alternative to `cycleWidth`'s ladder. The delta comes off the column's *resolved* width, not its
-    /// stored intent: measuring from the intent opens a dead zone wherever an app refused to be as narrow
-    /// as we asked. The clamp (content width, `minimumColumnWidth`) can stop a resize but never reverses
-    /// one — each bound widens to the current width when the column is already outside it.
-    ///
-    /// Under `resizeDetent` the delta is cut short where the strip goes flush with a viewport edge
-    /// (`Strip.resizeDetent`), and a press made *from* that notch takes the delta it asked for. The
-    /// ladder is deliberately exempt: a preset is an exact intent, and ½ has to stay ½.
+    /// The delta comes off the resolved width, not the stored intent, which would open a dead zone
+    /// wherever an app refused a size. The clamp can stop a resize but never reverse one. Only this verb
+    /// has the detent: a preset is an exact intent, and ½ has to stay ½.
     private static func handleResizeColumn(_ s: inout State, by delta: SizeDelta,
                                            sign: Double) -> [Effect] {
         if let pinned = focusedPin(s) {
@@ -2876,7 +2164,6 @@ public enum Engine {
                 }
             }
         }
-        // Inert on a cascade, for `cycle-width`'s reason and in its place: after the pin branch.
         guard s.layout.kind == .strip else { return [] }
         // The resting offset, to pair with the resting widths `layout` still holds: mid-flight the two
         // describe different strips, and the notch is a fact about the one being left.
@@ -2884,9 +2171,8 @@ public enum Engine {
         let detent = s.config.resizeDetent
         let centered = s.config.centerFocusedColumn
         return resizeFocusedColumn(&s) { layout, column, metrics, from in
-            // Two widths, on the split a pin opens: a percentage is a share of the **nominal** area, so
-            // `grow 10%` is the same step pinned or not, while the ceiling and the notch are about the
-            // room actually left. Equal with nothing pinned, which is every other display.
+            // A step is a share of the nominal area, the same pinned or not; the ceiling and the notch
+            // are about the room left.
             let usable = metrics.contentArea.width
             let ceiling = Swift.max(usable, from)
             let floor = Swift.min(minimumColumnWidth, from)
@@ -2897,8 +2183,7 @@ public enum Engine {
                 travel = Swift.min(travel, notch)     // only ever shorter: a detent catches, it never pulls
             }
             let shown = Swift.min(Swift.max(from + sign * travel, floor), ceiling)
-            // Stored unsqueezed, so a squeezed column grown against the clear width keeps the width it
-            // gets back on release — and in the unit the user typed: a percentage leaves a proportion.
+            // Stored unsqueezed, and in the unit the user typed.
             let width = metrics.unsqueezed(shown, keeping: layout.nominalWidth(of: column, metrics: metrics))
             let intent: PresetSize
             switch delta {
@@ -2909,20 +2194,16 @@ public enum Engine {
         }
     }
 
-    /// Take the focused **window** to the strip's full width, and put it back. The strip's fullscreen,
-    /// not macOS's: no native Space, just a column at 100% of the content area with its neighbours
-    /// parked at slivers. A window rather than a column, so one with stackmates is expelled into a
-    /// column of its own — the branch `move-window` and `consume-or-expel` make — and the `Fullscreen`
-    /// record it carries is what puts it back.
+    /// The strip's fullscreen, not macOS's. A window rather than a column: one with stackmates is
+    /// expelled into its own, and its `Fullscreen` record puts it back.
     private static func handleFullscreen(_ s: inout State, _ toggle: Toggle) -> [Effect] {
         guard let metrics = s.metrics(),
               let focused = s.world.focusedWindow,
               let index = s.layout.columnIndex(ofWindow: focused) else { return [] }
 
         let column = s.layout.columns[index]      // a copy; never re-read after a mutation
-        // `fullscreen on` over the strip's own rule is the user adopting it: nothing moves, because the
-        // column is already full, but the record stops being the rule's and the next window opened
-        // leaves it alone. Without this there is no way to say it about a window that is already full.
+        // `fullscreen on` over the solo rule adopts it: nothing moves, but the next window opened leaves
+        // it alone.
         if column.fullscreen?.origin == .solo, toggle.resolved(current: true) {
             var record = column.fullscreen ?? .plain
             record.origin = .asked
@@ -2933,10 +2214,8 @@ public enum Engine {
         // arrangement fullscreen itself created.
         guard toggle.resolved(current: column.isFullscreen) != column.isFullscreen else { return [] }
 
-        // **The one size-changing verb a cascade keeps**, and the gesture it wants most: zoom in on
-        // this one. No expel — a cascade's slots hold one window each — and no anchor, since nothing
-        // scrolls, so the record is `Fullscreen.plain` and the undo is un-shadowing it. The growth
-        // rides the displacement every structural edit already animates.
+        // The one size-changing verb a cascade keeps: no expel and no anchor, since its slots hold one
+        // window each and nothing scrolls.
         if s.layout.kind == .stack {
             let old = actingSnapshot(s)
             s.layout.setFullscreen(column.isFullscreen ? nil : .plain, ofColumn: column.id)
@@ -2949,9 +2228,7 @@ public enum Engine {
             : enterFullscreen(&s, focused, column, at: index, metrics)
     }
 
-    /// Fullscreen on. The anchor names the window's *current* column, the one certain to survive an
-    /// expel, and is read at `viewportOffset.target` — a press landing mid-scroll remembers where that
-    /// scroll is coming to rest.
+    /// The anchor names the current column, which survives an expel, at the scroll's target.
     private static func enterFullscreen(_ s: inout State, _ focused: WindowId, _ column: ColumnLayout,
                                         at index: Int, _ metrics: LayoutMetrics) -> [Effect] {
         let anchor = Fullscreen.Anchor(
@@ -2977,9 +2254,7 @@ public enum Engine {
         return finishStructuralEdit(&s, edit, focused: focused, mover: focused, animatingFrom: old)
     }
 
-    /// Fullscreen off. Each half of the record is applied only if its column is still on the strip;
-    /// a half whose column has gone leaves the window where it is, or the strip revealing it the
-    /// ordinary way. `ColumnId`s are never re-issued, so a surviving match is that column.
+    /// Each half of the record applies only if its column is still on the strip.
     private static func leaveFullscreen(_ s: inout State, _ focused: WindowId, _ column: ColumnLayout,
                                         _ metrics: LayoutMetrics) -> [Effect] {
         let record = column.fullscreen ?? .plain
@@ -3001,11 +2276,8 @@ public enum Engine {
                                     framedAt: restoredOffset(s, record.anchor, metrics))
     }
 
-    /// The offset that puts `anchor`'s column back the same distance from the content area's left edge —
-    /// or `nil` if that column has gone, which leaves the caller's ordinary reveal in charge. Clamped
-    /// here and not by `reassertTruthPlane`, which the animated path never reaches: with what the distance
-    /// was measured across now gone it asks to look past the strip's origin, and a scroll aimed there
-    /// travels there.
+    /// `nil` if the column has gone. Clamped here because the animated path never reaches
+    /// `reassertTruthPlane`'s clamp, and the distance can point past the strip's origin.
     private static func restoredOffset(_ s: State, _ anchor: Fullscreen.Anchor?,
                                        _ metrics: LayoutMetrics) -> Double? {
         guard let anchor, let i = s.layout.columnIndex(withId: anchor.column) else { return nil }
@@ -3013,16 +2285,9 @@ public enum Engine {
                                           metrics: metrics)
     }
 
-    /// The shared body of every column resize: read the width being left, let `retarget` write the new
-    /// width intent, then animate from one to the other. This animates a second quantity — the column's
-    /// resolved width goes under a spring, and the presentation plane re-resolves the strip against it —
-    /// and warrants a transition even when the viewport does not move, so the `end == start` guard is
-    /// deliberately absent. The reals teleport to their final size behind the cover.
-    ///
-    /// - Parameter framedAt: an offset to come to rest at instead of the reveal the resize would compute —
-    ///   an un-fullscreen whose window never left its column, restoring a remembered viewport.
-    /// - Parameter retarget: given the layout, the focused column as it was, the metrics, and its current
-    ///   resolved width, records the new intent. Called once, between the two reads.
+    /// Opens a transition even when the viewport doesn't move, since the width itself animates.
+    /// `retarget` writes the new intent, given the column as it was and its resolved width; `framedAt`
+    /// is a resting offset to use instead of the reveal.
     private static func resizeFocusedColumn(
         _ s: inout State,
         framedAt: Double? = nil,
@@ -3045,10 +2310,8 @@ public enum Engine {
         // The question, not the answer: `metrics.uncorrected` is what a `SizeCorrection` is keyed on.
         let toWidth = s.layout.resolvedWidth(ofColumn: column.id, metrics: metrics.uncorrected) ?? fromWidth
 
-        // Nothing to look at: a ladder whose every rung resolves alike, or a clamp that left the intent
-        // where it was. The stored intent still moved, so a later press acts at once. `framedAt`
-        // is skipped with it: a column reaching here at one width is already at 100%, and a content-width
-        // column rests flush under both reveal and center, so its anchor is the offset it already has.
+        // The stored intent still moved, so a later press acts at once. `framedAt` can be skipped: a
+        // full-width column already rests at its anchor.
         guard !approximatelyEqualScalar(fromWidth, toWidth) else { return reassertTruthPlane(&s) }
 
         // The user asked again, so ask the app again: limits track what a window is currently showing.
@@ -3072,8 +2335,7 @@ public enum Engine {
             return reassertTruthPlane(&s)
         }
 
-        // Under `snap` the width is left out of `Motion` entirely, and an absent animator resolves to the
-        // preset the layout now holds — the finished width, from the cover's first frame.
+        // Under `snap` there's no animator, so the cover's first frame resolves to the finished width.
         if s.config.transitionMode.animates {
             s.motion.animateColumnWidth(column.id, from: fromWidth, to: toWidth,
                                         params: s.config.resizeSpring, on: monitor)
@@ -3081,24 +2343,10 @@ public enum Engine {
         return driveTransition(&s, on: monitor, to: end, scope: scope)
     }
 
-    /// Two scoped window sets merged and ordered bottom→top — **the cover's z-order, and the one place
-    /// it is decided.** Across the whole set rather than one workspace, so a scope spanning two keeps
-    /// every member — a switch's outgoing set is on a layout `layout` no longer projects — and in
-    /// *placement* order, so the workspaces on screen sit under the parked ones sliding away.
-    ///
-    /// **Inside one workspace the order is the desktop's, not the layout's.** A `strip` never overlaps,
-    /// so its layout order produces the same pixels and is taken verbatim; a `stack` cascades, and its
-    /// run is ordered by `State.stackingOrder` — a **read** of the desktop's own order, never an
-    /// assertion of one.
-    ///
-    /// **A cover scopes only what its display can draw** — `monitor`'s own workspaces, which are exactly
-    /// what `emitLayerFrames` derives frames from. Anything outside them would be filmed for a cover that
-    /// can only hide it, and would hold this session's landing wait on sets another screen is writing.
-    /// `carrying` is the exception: a window handed across the desktop is drawn by the display it left,
-    /// from the geometry of the one it reached.
-    /// `including` is the other exception, and a different one: a pinned window is on no workspace at
-    /// all, so the placement order has no answer for it. Appended, and the end of the list is the top of
-    /// the cover's z-order — where a pin belongs.
+    /// The cover's z-order, bottom to top, and the one place it's decided: placement order across
+    /// workspaces, and the desktop's own order within a cascade. Only what `monitor` can draw, besides
+    /// `carrying`, which it draws from the geometry of the display it reached, and `including` (pins),
+    /// which go on top.
     private static func scopeUnion(_ s: State, _ a: [WindowId], _ b: [WindowId],
                                    drawnBy monitor: MonitorId,
                                    carrying crossing: WindowId? = nil,
@@ -3116,24 +2364,13 @@ public enum Engine {
         return placed + extras.filter { !placed.contains($0) }
     }
 
-    /// Teleport the real windows behind `monitor`'s newly-raised cover, *replacing* that session's
-    /// scope-wide landing wait with the windows the pass actually moved. The pass itself is the whole
-    /// desktop's — every display writes what its own phase entitles it to — but the wait it replaces is
-    /// this one session's, and only scoped moves are waited on, park→park motion being invisible.
+    /// Replaces the session's landing wait with the scoped windows the pass moved.
     private static func teleportBehindCover(_ s: inout State, on monitor: MonitorId) -> [Effect] {
         return placeTruthPlane(&s, replacingFor: monitor)
     }
 
-    /// Blit one `setLayerFrame` per reconstruction layer on `monitor` this frame — that cover's stand-ins
-    /// sliding to their *natural* (un-parked) positions at its current scroll offset, so a window
-    /// scrolling off-view glides off the screen edge here while its real counterpart sits at a corner
-    /// sliver. A pure read, in z-order, over the strips this display holds. Each frame is one derived
-    /// rect plus three independent animated quantities: scroll offset, column widths (resize only),
-    /// displacement (structural edit) — and, on a pinching cover, a scale and each layer's opacity.
-    ///
-    /// **A frame for every binding, always** — the invariant `Effect.extendCover` asserts. A scope is
-    /// fixed when its session opens and ownership can move underneath it, so a binding this display has
-    /// no geometry for is hidden, never skipped.
+    /// A frame for every binding, as `Effect.extendCover` requires: ownership can move under a fixed
+    /// scope, so a binding with no geometry here is hidden, never skipped.
     private static func emitLayerFrames(_ s: State, on monitor: MonitorId) -> [Effect] {
         guard let metrics = s.metrics(of: monitor), let shown = s.monitors.shown(on: monitor),
               let session = s.motion.transition(of: monitor) else { return [] }
@@ -3141,13 +2378,9 @@ public enum Engine {
                                                 scrollOffset: s.motion.offset(of: monitor).current,
                                                 metrics: metrics,
                                                 widths: s.motion.currentColumnWidths)
-        // A pin is on no strip, so the strips cannot place it, and it is on this screen all the same.
-        // Only ever reached by one a session scoped, which is one whose own frame moved.
         for pin in metrics.pinFrames { frames[pin.window] = pin.frame }
-        // A window handed to another display is still this cover's to draw: it is travelling *off* this
-        // screen, and nothing here can say where to. Asked of the display that holds it now, in the same
-        // global space and against the same shared displacement, so both covers draw the identical
-        // journey and it reads as one window crossing rather than two cutting.
+        // A window handed to another display is still this cover's to draw, at the frame the display
+        // holding it gives, so both covers draw one journey.
         for id in session.carried where frames[id] == nil {
             guard let home = s.monitors.monitor(of: s.workspaces.workspace(of: id) ?? shown),
                   let frame = naturalFrame(s, of: id, on: home,
@@ -3190,9 +2423,6 @@ public enum Engine {
         return effects
     }
 
-    /// Cross-fade `monitor`'s cover out iff its transition is fully done — cover raised, every scoped AX
-    /// set landed, every animator *it* is waiting on settled. Snaps that viewport to its target so
-    /// resting state matches the reveal.
     private static func maybeCloseTransition(_ s: inout State, on monitor: MonitorId,
                                              holding contents: MonitorContents) -> [Effect] {
         guard s.motion.isReadyToClose(on: monitor, holding: contents,
@@ -3201,8 +2431,6 @@ public enum Engine {
         return [.endTransition(monitor)]
     }
 
-    /// Try to close every open cover — what an untagged `axLanded` owes, since the window it names may
-    /// have been the last one any number of sessions were waiting on.
     private static func closeSettledTransitions(_ s: inout State) -> [Effect] {
         var effects: [Effect] = []
         for monitor in s.motion.transitioningMonitors {
@@ -3211,29 +2439,14 @@ public enum Engine {
         return effects
     }
 
-    /// The window on the focused workspace a decision falls back to when focus is on nothing that has a
-    /// column: whatever holds focus if it has one, else the last tiled window that did.
-    ///
-    /// **Focus on nothing is a legitimate resting state, not a gap** — an empty workspace focuses none,
-    /// an unmanaged panel taking a keystroke focuses nothing, and every verb in the reducer reads that
-    /// `nil` correctly and declines to act. What is *not* legitimate is a decision that needs a **place
-    /// on the layout** being defeated by it, and two of them are: an arrival needs a column to sit by,
-    /// and a refused focus report needs somewhere to put focus back. Both meet the same race — an app
-    /// focuses a window before emira adopts it, so `focusChanged(nil)` lands just ahead of the event that
-    /// wanted the answer. Without the fallback every ⌘N appends at the far end of the strip, and every
-    /// report arriving behind a clear is admitted whatever `[focus] system-events` says.
-    ///
-    /// Constrained to the focused workspace both ways, because `lastTiledFocus` outlives its window
-    /// being moved to another workspace: an anchor over there is not a place this workspace can act, and
-    /// restoring focus to it would switch the desktop — the very thing the refusal exists to prevent.
-    /// The focused window if this display holds it pinned — the guard the three width verbs share, so
-    /// each branches on one reader rather than three spellings of the same question.
     private static func focusedPin(_ s: State) -> WindowId? {
         guard let focused = s.world.focusedWindow, let pin = s.world.pins[focused],
               pin.monitor == s.monitors.focused else { return nil }
         return focused
     }
 
+    /// Only a window on the shown strip: an anchor elsewhere is no place this workspace can act, and
+    /// restoring focus to it would switch the desktop.
     private static func tiledAnchor(_ s: State) -> WindowId? {
         for candidate in [s.world.focusedWindow, s.world.lastTiledFocus] {
             if let candidate, s.layout.columnIndex(ofWindow: candidate) != nil { return candidate }
@@ -3241,39 +2454,22 @@ public enum Engine {
         return nil
     }
 
-    /// The window an arrival opened out of — the scale and the app the relational rules read it against
-    /// (`Rules.swift`). `World.lastFocus` rather than `tiledAnchor`: this wants a window on screen, not a
-    /// place on the strip. Nothing at all for the launch scan, whose order is no window a user chose.
-    ///
-    /// **On screen is the whole of the constraint, so it is asked rather than assumed.** `lastFocus`
-    /// outlives its window being minimized, `Cmd-H` hidden, or parked on a workspace the user has since
-    /// left — and in each of those, dividing by its frame measures an arrival against something nobody
-    /// can see. `isOnScreen` is exactly the line the widening was drawn for: it keeps the anchor
-    /// `lastTiledFocus` was losing (a float is unplaced and in view) and drops those three, the last of
-    /// which is the first window on a workspace switched to.
+    /// `lastFocus`, not `tiledAnchor`: the rules want a window on screen, which a float is, not a place
+    /// on the strip. It can outlive its window being minimized, hidden or left on another workspace, so
+    /// on screen is asked.
     private static func arrivalAnchor(_ s: State, of snapshot: WindowSnapshot) -> WindowArrival.Anchor? {
         guard !snapshot.wasAlreadyOpen, let id = s.world.lastFocus, s.world.isOnScreen(id),
               let anchor = s.world.windows[id] else { return nil }
         return WindowArrival.Anchor(bundleId: anchor.bundleId, frame: anchor.frame)
     }
 
-    /// The layout's geometry as it stands right now, reconciled first — what an arrival is about to
-    /// change. Empty with no display known, which is also the caller's signal that nothing can be placed.
+    /// Empty with no display known, which callers read as nothing to place.
     private static func strandedGeometry(_ s: inout State) -> [StructuralSnapshot] {
         return actingSnapshot(s)
     }
 
-    /// A window joining the layout — opened, restored, or unhidden — with the arrangement opening for
-    /// it in motion and the newcomer as `mover`. The mirror of `departFromLayout`, plus one thing a
-    /// departure does not need: an arriving window has no place in the old geometry, so
-    /// `StructuralSnapshot.including` gives it the frame its app opened it at.
-    ///
-    /// - Parameter width: a config rule's `width` for the column this window opens.
-    /// - Parameter keepingWidth: the launch scan's arrival — the column takes the width the window
-    ///   already has rather than the ladder's first rung.
-    /// - Parameter announcingFocus: whether to emit `.focus`. `false` when the window already holds it
-    ///   (`float off`), where asking again is a redundant AX set that can make an app raise.
-    /// - Parameter framingFocus: frame the viewport on whatever holds focus, not on the newcomer.
+    /// `keepingWidth` gives the column the width the window already has rather than the first rung, for
+    /// the launch scan. `framingFocus` frames whatever holds focus rather than the newcomer.
     private static func arriveOnLayout(_ s: inout State, _ id: WindowId, beside anchor: WindowId?,
                                       old: [StructuralSnapshot], width: PresetSize? = nil,
                                       keepingWidth: Bool = false,
@@ -3286,9 +2482,7 @@ public enum Engine {
         // Before the geometry below is read, so an adopted window travels to its place on the strip
         // rather than also resizing on the way.
         seedWidth(&s, id, to: width, keepingExisting: keepingWidth)
-        // After the seed and not before it: a seed chooses the rung, and the rule shadows whatever rung
-        // the column ended up on. Reversed, `setWidthOverride` would clear the shadow and every seeded
-        // column would be exempt — which is a statement about the width stack, not about arriving.
+        // After the seed: reversed, the seed's `setWidthOverride` would clear the rule's shadow.
         s.applySoloFullscreen(on: s.monitors.shown)
 
         let opened = s.world.windows[id]?.frame
@@ -3298,9 +2492,8 @@ public enum Engine {
                                     mover: id, animatingFrom: seeded) + announce
     }
 
-    /// A window back from the Dock or ⌘H, put back where it stood (`Workspaces.awayPlaces`).
-    /// Out of view, the desktop follows it only if it is the window the user is in or `focusing` makes it
-    /// so — `false` for ⌘H undone, whose app's focus report decides, in whichever order the two arrive.
+    /// Out of view, the desktop follows it only if it holds focus or `focusing` is set; ⌘H undone leaves
+    /// that to its app's focus report.
     private static func returnFromAway(_ s: inout State, _ id: WindowId, focusing: Bool,
                                        _ back: (inout State) -> Void) -> [Effect] {
         let before = strandedGeometry(&s)
@@ -3325,12 +2518,7 @@ public enum Engine {
                                announcingFocus: focusing)
     }
 
-    /// Give a just-adopted column the width it should start at. Two sources, and the explicit one
-    /// wins: a config rule is what the user asked for, while `keepingExisting` infers a width from
-    /// whatever happened to be on screen when emira launched.
-    ///
-    /// Both are `widthOverride`s, so the first `cycle-width` clears either and the column rejoins the
-    /// ladder — a rule decides where a window *starts*, the same promise it makes about workspaces.
+    /// A rule's width wins over the one inferred at launch.
     private static func seedWidth(_ s: inout State, _ id: WindowId, to width: PresetSize?,
                                   keepingExisting: Bool) {
         if let width {
@@ -3341,59 +2529,39 @@ public enum Engine {
         }
     }
 
-    /// A window whose arrival a rule sends to another workspace. Deliberately *not* `arriveOnLayout`'s
-    /// path: the window never joins the strip the viewport is looking at, so there is no gap for the
-    /// columns to open around and nothing on screen that moves. It goes straight to its place on a
-    /// parked strip, which is a placement like any other.
-    ///
-    /// **Focus is the one thing the two arrivals disagree about, and `wasAlreadyOpen` is the whole
-    /// rule.** The launch scan is emira sorting a desktop nobody just asked it to sort, so a boot
-    /// adoption is silent — the alternative walks the user through six workspaces on the way to their
-    /// first keystroke. A window opened *now* is one the user opened, and following it there is the
-    /// same thing `focusChanged` already does for a Dock click on an app living elsewhere.
+    /// Not `arriveOnLayout`'s path: the window never joins the strip in view, so nothing on screen
+    /// moves. A window opened now is followed there, as a Dock click is; the launch scan's is silent.
     private static func arriveOnWorkspace(_ s: inout State, _ snapshot: WindowSnapshot,
                                           at destination: WorkspaceName,
                                           width: PresetSize? = nil) -> [Effect] {
-        // `Workspaces.reconcile` admits every newcomer to the *focused* strip, so an assignment is the
-        // move `move-to-workspace` performs, from a column this window has held for one statement. It
-        // is long enough to be given a width, which `move` then carries across.
+        // `reconcile` admits every newcomer to the focused strip, so this is a move from there, after a
+        // width that `move` carries across.
         s.reconcileTiling()
         seedWidth(&s, snapshot.id, to: width, keepingExisting: snapshot.wasAlreadyOpen)
         s.move(window: snapshot.id, to: destination,
                insertingAfter: s.workspaces[lastFocusOf: destination])
-        // The destination alone: the strip in view held this window for one statement and is back to
-        // the population it had, so a pass over it would re-seed a width the user has since chosen.
+        // The destination alone: the strip in view is back to the population it had.
         s.applySoloFullscreen(on: destination)
 
         guard !snapshot.wasAlreadyOpen else { return reassertTruthPlane(&s) }
-        // Focus is set *inside* the switch, never before it: `switchWorkspace` reads the current focus
-        // to record what the outgoing workspace should return to, and a window on another strip reads
-        // as nothing and wipes it.
+        // Focus moves inside the switch, which reads the outgoing strip's focus to remember it.
         return switchWorkspace(&s, to: destination, focusing: snapshot.id, animatingFrom: [])
     }
 
-    /// Seed a just-adopted column with the width its window already has, instead of the ladder's first
-    /// rung — the launch scan's case only, since emira keeps no layout across restarts. A `widthOverride`,
-    /// so `cycle-width` clears it; clamped to the working width and stored as a proportion so the clamp
-    /// survives a display change. No readable width falls back to the preset.
+    /// Stored as a proportion, so the clamp to the working width survives a display change.
     private static func keepExistingWidth(_ s: inout State, _ id: WindowId) {
         guard let metrics = s.metrics(), metrics.nominalArea.width > 0,
               let index = s.layout.columnIndex(ofWindow: id),
               let width = s.world.windows[id]?.frame.width, width > 0 else { return }
-        // `proportion(of:)`, the inverse `resolve` is stated beside, so the window is asked for its own
-        // width back rather than one the gap term moved.
+        // `proportion(of:)` inverts `resolve`, so the window gets its own width back rather than one the
+        // gap term moved.
         let fitted = Swift.min(width, metrics.nominalArea.width)
         s.layout.setWidthOverride(metrics.widthExtent.proportion(of: fitted) ?? .fixed(fitted),
                                   ofColumn: s.layout.columns[index].id)
     }
 
-    /// Where focus lands when the window holding it leaves the strip: a surviving stackmate in the same
-    /// column, else whichever column now occupies the departed one's place, else `recent` — the top of
-    /// the focus stack — and only then `anchor`, the last place focus held on this strip.
-    ///
-    /// The first two clauses are positional, and a window with no place has neither a column nor an
-    /// index, so the rest is the whole of a float's answer.
-    /// `leaving` are passed over, and a column holding nothing else for the nearest beyond it, rightward.
+    /// A float has no column or index, so `recent` and `anchor` are the whole of its answer. `leaving`
+    /// are passed over, and a column holding nothing else for the nearest beyond it, rightward first.
     private static func successor(_ layout: Layout, column: ColumnId?, at index: Int?,
                                   recent: WindowId?, anchor: WindowId?,
                                   passingOver leaving: Set<WindowId> = []) -> WindowId? {
@@ -3411,20 +2579,11 @@ public enum Engine {
         return nearest.lazy.compactMap { $0.windowIds.first(where: stays) }.first
     }
 
-    /// A window leaving the layout — closed, minimized, or hidden — with the survivors closing ranks in
-    /// motion. A structural edit with `move-window`'s shape, minus a `mover`: the window that would ride
-    /// on top has left. Snaps where `finishStructuralEdit` snaps, plus for a window never tiled and
-    /// for a workspace left empty.
-    ///
-    /// - Parameter app: an app whose windows focus is not handed to, since they are leaving with this one.
-    /// - Parameter leave: performs the removal. A closure so the before/after pair cannot come apart — the
-    ///   snapshot must be taken while the window is still tiled, and the reconcile afterwards is
-    ///   what turns "gone from `World`" into "gone from `Layout`".
+    /// `app`'s windows are leaving too, so focus isn't handed to them. `leave` is a closure so the
+    /// snapshot is taken while the window is still tiled.
     private static func departFromLayout(_ s: inout State, _ id: WindowId,
                                         passingOver app: String? = nil,
                                         _ leave: (inout State) -> Void) -> [Effect] {
-        // All three read *before* the removal: the column's id, to tell afterwards whether it died; its
-        // index, so focus can land where the window was; and the geometry we are leaving.
         let index = s.layout.columnIndex(ofWindow: id)
         let column = index.map { s.layout.columns[$0].id }
         let old = actingSnapshot(s)
@@ -3437,8 +2596,7 @@ public enum Engine {
         // departure opens rather than snapping after it.
         s.applySoloFullscreen(on: s.monitors.shown)
 
-        // Focus may have gone with it. Choose the successor *before* framing the strip, since that is
-        // what the viewport aims at, and take the neighbour — the front of the strip would scroll home.
+        // Chosen before framing, since the viewport aims at it.
         var refocus: [Effect] = []
         if let next = successor(s.layout, column: column, at: index,
                                 recent: s.world.lastFocusedOnScreen(on: s.monitors.focused),
@@ -3448,8 +2606,7 @@ public enum Engine {
                 s.world.setFocus(next)
                 refocus = [.focus(next)]
             } else if s.world.lastTiledFocus == nil {
-                // Focus left the layout *with* the window — a float stays focused, so `setFocus` would
-                // be a lie. The memory moves instead, and this is the only moment the vacated place is known.
+                // A float stays focused, so only the memory moves, and only now is the vacated place known.
                 s.world.noteTiledFocus(next)
             }
         }
@@ -3465,68 +2622,40 @@ public enum Engine {
 
     // The window's own resize handle
     //
-    // A drag is adopted rather than reverted, and knowing the user's hand was on the window is the
-    // whole of what makes that safe: AX reports a resize identically whoever asked for it, and our own
-    // placements provoke one every time. `Drag` is that knowledge; these two are what it is for.
-    //
-    // Adoption is on **release**, not live. The truth plane is the app's main thread, so a strip
-    // re-tiling under every intermediate frame would trade writes with the drag at whatever rate the
-    // slowest app in the column allows — and none of it can be masked, since a cover over the window
-    // the user is dragging would hide the one thing they are looking at.
+    // Adopted on release, not live: re-tiling under every frame would trade writes with the drag at the
+    // slowest app's pace, and no cover can hide the window the user is looking at.
 
-    /// The shortest a drag may leave a window — a backstop for apps that accept any size, exactly as
-    /// `minimumColumnWidth` is on the other axis, and not the real bound. That one is whatever the app
-    /// answers, which arrives as a `SizeCorrection` and is honoured by the column's water-fill.
+    /// A backstop, as `minimumColumnWidth` is; the real bound is what the app answers.
     public static let minimumWindowHeight: Double = 80
 
-    /// Whether a frame report is a window moving under the user's hand — the one interval in which it
-    /// is intent rather than an app answering back.
-    ///
-    /// Three conditions, each excluding a different impostor. **A button is down**, which excludes our
-    /// own writes echoing back and an app resizing itself. **Nothing has moved under this press yet**,
-    /// which excludes the stackmates a placement pass shifts mid-drag: a clamp reported by one of those
-    /// is the app answering, not a second drag. And the window **actually moved** — the reducer writes
-    /// its target into `World` optimistically, so a report matching what we already hold says nothing.
+    /// Armed means a button is down and nothing has moved under it yet, which excludes our own echoes,
+    /// an app resizing itself and the stackmates a placement shifts mid-drag. A report matching the
+    /// optimistic frame says nothing.
     private static func driftedUnderHand(_ s: State, _ id: WindowId, _ frame: Rect) -> Bool {
         guard s.drag.isArmed, s.world.isOnScreen(id),
               let known = s.world.windows[id]?.frame else { return false }
         return !approximatelyEqual(known, frame)
     }
 
-    /// Whether a window that placed itself is left there: it is off the strip, or its app already refused
-    /// the frame the strip would write. `windowSelfPlaced` writes nothing for it, and the veil recuts.
     private static func standsWhereItPlacedItself(_ s: State, _ id: WindowId) -> Bool {
         !s.world.participatesInTiling(id) || alreadyRefused(s, id)
     }
 
-    /// Whether the frame this window would be asked for again is the one its app already declined —
-    /// the rule `handleParkCorrected` keeps, for the other refusal an app can make.
     private static func alreadyRefused(_ s: State, _ id: WindowId) -> Bool {
         guard let refused = s.world.refusedFrames[id],
               let target = s.workspaces.targetFrames(s.placements())[id] else { return false }
         return approximatelyEqual(refused, target)
     }
 
-    /// Adopt the size a drag left the subject at as the layout's own intent — the column's width, the
-    /// window's height, or both.
-    ///
-    /// **Silent for a drag that only moved the window.** Dragging a tiled window somewhere else on its
-    /// own display is a different feature (it would have to mean *insert here*, with a drop target and an
-    /// ordering), and until it exists, taking the window back is the honest answer.
-    ///
-    /// The observed size is taken as the intent directly rather than as a delta on the target: the user
-    /// drew a rectangle, and asking the layout for that rectangle is exactly what they asked. It also
-    /// makes the arithmetic total over a window that was already refusing its target size.
-    ///
-    /// **A pin branches first and everything below is the strip's.** A column and a band are the two
-    /// containers a width intent can go in, and a pin is on no strip.
+    /// Silent for a drag that only moved the window: on its own display that would have to mean
+    /// inserting it there. The observed size is the intent, not a delta on the target, which also holds
+    /// for a window already refusing its target.
     private static func adoptDraggedSize(_ s: inout State) {
         guard s.config.interactiveResize, let id = s.drag.subject,
               let observed = s.world.windows[id]?.frame else { return }
         if s.world.isPinned(id) { return adoptPinnedWidth(&s, id, observed) }
 
-        // A cascade has no rung to write a drawn size to, so the next placement pass takes the window
-        // back — which is what a *move* drag already gets, on the other axis.
+        // A cascade has no rung to write a drawn size to, so the window is taken back.
         guard s.world.participatesInTiling(id),
               let (name, column) = s.workspaces.column(containing: id),
               s.workspaces[name].kind == .strip,
@@ -3543,14 +2672,11 @@ public enum Engine {
         if grewWide { adoptWidth(&s, observed.width, of: column, on: name, metrics) }
         if grewTall { adoptHeight(&s, observed, target, id, column, metrics, on: name) }
 
-        // The user asked again, so ask the apps again — a window's limits usually depend on what it is
-        // currently showing. The same cache invalidation every explicit resize verb performs.
+        // The user asked again, so ask the apps again.
         s.world.forgetCorrections(of: column.windowIds)
 
-        // A drag of the **left** edge nails the column's right edge instead. The strip accumulates
-        // left-to-right, so a column grows rightward whichever edge you pull; letting the viewport take
-        // the difference is what puts the moving edge back under the pointer, and it costs nothing —
-        // the offset is already the one authority on where the strip is looked at.
+        // A column grows rightward whichever edge is pulled, so a left-edge drag moves the viewport by
+        // the difference.
         guard grewWide, !approximatelyEqualScalar(observed.minX, target.minX),
               let corrected = s.metrics(of: monitor),
               let to = s.workspaces[name].resolvedWidth(ofColumn: column.id, metrics: corrected)
@@ -3558,9 +2684,8 @@ public enum Engine {
         s.motion.snapViewport(to: s.motion.offset(of: monitor).current + (to - from), on: monitor)
     }
 
-    /// Whether the hand carried the window rather than resizing it: a resize holds an edge, or a corner,
-    /// and moves nothing else. A size that came with the window moving is the system's — macOS fits a
-    /// window put down on a smaller display to that display — and no rectangle anybody drew.
+    /// A resize holds an edge or a corner. A size that came with a move is macOS fitting the window to a
+    /// smaller display.
     private static func carried(_ observed: Rect, from grabbed: Rect) -> Bool {
         func moved(_ low: Double, _ high: Double, from grabbedLow: Double, _ grabbedHigh: Double) -> Bool {
             let lowHeld = approximatelyEqualScalar(low, grabbedLow)
@@ -3572,9 +2697,6 @@ public enum Engine {
             || moved(observed.minY, observed.maxY, from: grabbed.minY, grabbed.maxY)
     }
 
-    /// A tiled window put down on another display goes to it, as `move-to-monitor-and-focus` sends it,
-    /// travelling from where the hand left it: the drop names a display, which is all that verb needs.
-    /// `nil` for every other drop, which the layout answers as it always has.
     private static func dropAcrossDisplays(_ s: inout State) -> [Effect]? {
         guard let id = s.drag.subject, s.world.participatesInTiling(id),
               let dropped = s.world.windows[id]?.frame,
@@ -3590,17 +2712,7 @@ public enum Engine {
         return effects.isEmpty ? nil : effects
     }
 
-    /// Pin the dragged column to the width its window was left at. A `widthOverride` exactly as
-    /// `grow`/`shrink` write, so the first `cycle-width` afterwards puts the column back on the ladder —
-    /// and clamped the same way, which can stop the adoption short but never reverse it.
-    ///
-    /// **Recorded as a proportion of the viewport it was drawn against**: the same rectangle on another
-    /// display is the same share of it. The clamp lands a drag at or past the edge exactly on the content
-    /// width, so full-width is `.proportion(1.0)`.
-    ///
-    /// One width for the whole column, since that is what a column is. A stackmate that will not be
-    /// that wide needs nothing here: `Layout.resolvedWidth` already holds the column at the widest
-    /// width its windows can actually achieve.
+    /// Clamped as `grow` and `shrink` are, which can stop the adoption short but never reverse it.
     private static func adoptWidth(_ s: inout State, _ width: Double, of column: ColumnLayout,
                                    on name: WorkspaceName, _ metrics: LayoutMetrics) {
         let from = s.workspaces[name].resolvedWidth(of: column, metrics: metrics)
@@ -3614,56 +2726,34 @@ public enum Engine {
         s.workspaces[name] = strip
     }
 
-    /// Pin the dragged band to the width its window was left at — `adoptWidth` over a `PinPlacement`,
-    /// which carries the same two rungs a column does, preset kept beneath override so the next
-    /// `cycle-width` puts the band back on the ladder.
-    ///
-    /// **Width only**: a pin is full height by construction, so a drawn height has no rung to be written
-    /// to. **No viewport compensation**: a band is nailed to the display's own edge, so the edge under
-    /// the hand is already where the hand left it.
+    /// Width only, since a pin is full height, and no viewport compensation, since a band is nailed to
+    /// the display's edge.
     private static func adoptPinnedWidth(_ s: inout State, _ id: WindowId, _ observed: Rect) {
         guard let pin = s.world.pins[id], let metrics = s.metrics(of: pin.monitor),
               let from = metrics.pinWidth(pin.side),
               !approximatelyEqualScalar(observed.width, from) else { return }
-        // The floor `grow` and `shrink` hold a band to, relaxed to the width it already has: a clamp
-        // that stops an adoption short but never reverses it. The ceiling is `pinWidth`'s, on every read.
+        // The floor stops an adoption short but never reverses it; `pinWidth` applies the ceiling.
         let width = Swift.max(observed.width, Swift.min(minimumColumnWidth, from))
         s.world.setPinWidth(id, preset: pin.widthPreset,
                             override: metrics.widthExtent.proportion(of: width) ?? .fixed(width))
-        // The user asked again, so ask the app again — the invalidation every resize verb performs.
+        // The user asked again, so ask the app again.
         s.world.forgetCorrections(of: [id])
     }
 
-    /// Pin the dragged window to the height it was left at, and give the column somebody to take the
-    /// difference from.
-    ///
-    /// **The neighbour on the dragged edge goes back to auto**, which is what makes this a divider drag
-    /// rather than a window that grows into its stackmates: an auto window shares the column's leftover
-    /// height, so pinning one window is already an instruction to the rest. Without it a column whose
-    /// windows are every one of them pinned has nothing to absorb the change and over-subscribes its own
-    /// height, and repeated drags walk the last window off the bottom of the screen.
-    ///
-    /// Losing the neighbour's stored height is the point rather than a cost: what the user just drew is
-    /// where that divider goes, and the height it displaces is the thing being replaced.
-    ///
-    /// **Recorded as a proportion of the column box**, for the reason `adoptWidth` records one. The auto
-    /// rung already re-divides the leftover, so this is the only rung that did not follow the display,
-    /// and a whole stack keeps its shares across one once it does.
+    /// The neighbour on the dragged edge goes back to auto, which makes this a divider drag: with every
+    /// height fixed a column over-subscribes, and repeated drags walk the last window off the screen.
     private static func adoptHeight(_ s: inout State, _ observed: Rect, _ target: Rect,
                                     _ id: WindowId, _ column: ColumnLayout,
                                     _ metrics: LayoutMetrics, on name: WorkspaceName) {
         let stack = column.windowIds
-        // Which edge moved names the divider, and so the neighbour: a top-edge drag is the window
-        // above, a bottom-edge drag the one below. A window at either end of the stack has neither, and
-        // the clamp below is what keeps that from overflowing the column.
+        // Which edge moved names the neighbour. A window at the end of the stack has none on that side,
+        // and the clamp below keeps it inside the column.
         let above = !approximatelyEqualScalar(observed.minY, target.minY)
         if let row = stack.firstIndex(of: id) {
             let next = above ? row - 1 : row + 1
             if stack.indices.contains(next) { s.workspaces.clearHeightIntent(of: stack[next]) }
         }
-        // Every other window in the stack keeps at least the backstop, so no drag can subscribe the
-        // column past its own height. Their *real* floors are larger and unknown until asked; those
-        // come back as corrections and the water-fill honours them.
+        // Every other window keeps at least the backstop; their real floors come back as corrections.
         let others = Double(stack.count - 1)
         let room = metrics.contentArea.height - others * (metrics.windowGap + minimumWindowHeight)
         let height = Swift.min(Swift.max(observed.height, minimumWindowHeight),
@@ -3674,21 +2764,14 @@ public enum Engine {
 
     // Windows that refuse the size we ask for
 
-    /// Fold a tiled landing that came back a different size than we asked for: record the truth, remember
-    /// the answer, re-place. The guards below decline to learn from a stale report and from position-only
-    /// drift; staleness is compared on *size* alone, since a resting display writes at its viewport's
-    /// `current` and a covered one at its `target`. Keying the record on the question makes it
-    /// self-invalidating.
-    ///
-    /// **Everything here is asked of the display holding the window, not the acting one**: a window that
-    /// answered back is placed by the screen it is on, whichever screen the user is working from.
+    /// Staleness is compared on size alone: a resting display writes at its viewport's current offset
+    /// and a covered one at its target.
     private static func handlePlacementCorrected(_ s: inout State, _ id: WindowId,
                                                  requested: Rect, actual: Rect) -> [Effect] {
-        s.world.updateFrame(id, to: actual)          // truth first, exactly as `windowFrameChanged` does
+        s.world.updateFrame(id, to: actual)          // truth first
 
-        // The app took the size and not the place. A position teaches the geometry nothing — there is no
-        // bound to record and re-placing asks the identical question — so this is where that answer is
-        // written down instead, and `windowSelfPlaced` is what reads it.
+        // It took the size and not the place: there's no bound to learn, and re-placing would ask the
+        // same question. `windowSelfPlaced` reads the refusal.
         if approximatelyEqualSize(actual.size, requested.size) {
             s.world.noteRefusedFrame(id, requested)
             return []
@@ -3735,22 +2818,13 @@ public enum Engine {
 
     // Windows that refuse the nub we park them behind
 
-    /// Fold a park that landed showing more of its window than the slot asked for: record the truth,
-    /// remember the chrome, re-place. macOS honours a park slot only as far as the app will go, and a
-    /// window whose title bar carries a toolbar keeps more of itself on screen than a bare 40 pt nub —
-    /// so without this the same slot is re-asked on every placement pass for the life of the window.
-    ///
-    /// What is learned is the **chrome**, not the frame: a floor is a fact about the window, so it
-    /// survives the ordinal run renumbering, which happens whenever a column opens or closes. The size
-    /// half of the answer is still discarded (`Effect.park`) — an app refuses a resize at a sliver that
-    /// it accepts back in view, and recording that would freeze the column at its parked width.
+    /// What's learned is the chrome, not the frame, so it survives the park slots renumbering. The size
+    /// half is discarded: an app refuses a resize at a sliver that it accepts in view.
     private static func handleParkCorrected(_ s: inout State, _ id: WindowId,
                                             requested: Rect, actual: Rect) -> [Effect] {
-        s.world.updateFrame(id, to: actual)          // truth first, exactly as `windowFrameChanged` does
+        s.world.updateFrame(id, to: actual)          // truth first
 
-        // An answer about the nub, or a window that isn't at our corner at all? A park writes the slot's
-        // left edge as well, so an app that also moved itself horizontally is refusing to park rather
-        // than stating a floor, and has nothing to teach a lot that only allocates chrome.
+        // An app that also moved horizontally is refusing to park, not stating a floor.
         guard let name = s.workspaces.workspace(of: id),
               let monitor = s.monitors.monitor(of: name), let metrics = s.metrics(of: monitor),
               approximatelyEqualScalar(actual.minX, requested.minX),
@@ -3760,23 +2834,14 @@ public enum Engine {
         // Measured against the lot's own bottom edge, which is the desktop's parking corner rather
         // than this window's display.
         let chrome = metrics.parkingLot.frame.maxY - actual.minY
-        // Nothing new: the floor is already recorded and the slot it produced was refused anyway. Placing
-        // again would ask the identical question, so stop here rather than trade writes with the app.
+        // Nothing new: placing again would ask the same question and trade writes with the app.
         if let known = s.world.parkFloors[id], approximatelyEqualScalar(known, chrome) { return [] }
         s.world.noteParkFloor(id, chrome: chrome)
         return reassertTruthPlane(&s)
     }
 
-    /// Carry a learned *height* across a raised cover, for the reason the width branch below it exists:
-    /// the layers re-derive their frames from the layout every tick, so a column that re-divides between
-    /// two frames jumps. This is the third animated quantity rather than the second, and correctly so —
-    /// a height answer re-runs the water-fill, and before and after are two different divisions of the
-    /// column with no single number to interpolate, exactly like a structural edit. So what springs is
-    /// each window's *displacement* from where the column now says it belongs, decaying to zero.
-    ///
-    /// Vertical components only: `x`/`width` belong to the column-width animator, and the two must not
-    /// both have an opinion about one number. Idle (no session open) there is nothing to smooth — the
-    /// placement snaps, as every uncovered placement does.
+    /// Under a cover a column that re-divides between frames would jump, so the change springs as each
+    /// window's displacement. Vertical only: `x` and `width` are the column-width animator's.
     private static func springHeightChange(_ s: inout State, on name: WorkspaceName,
                                            _ column: ColumnLayout,
                                            from stackedBefore: [WindowId: Rect],
@@ -3791,13 +2856,7 @@ public enum Engine {
         }
     }
 
-    /// Re-derive where `monitor`'s open transition is travelling to, after something changed the geometry
-    /// its destination came from — `resizeFocusedColumn`'s opening arithmetic, applied again when the
-    /// answer changes what the resize meant.
-    ///
-    /// The strip is that display's own, and framing on the focused window is only meaningful while focus
-    /// is on it — a correction arriving for a window on another screen has no column here to frame on,
-    /// so the destination stands and only the truth plane is re-asserted against it.
+    /// With focus off this display's strip, the destination stands.
     private static func reaimViewport(_ s: inout State, on monitor: MonitorId,
                                       _ metrics: LayoutMetrics) -> [Effect] {
         guard let shown = s.monitors.shown(on: monitor) else { return reassertTruthPlane(&s) }
@@ -3813,13 +2872,11 @@ public enum Engine {
                                scope: strip.sweptWindowIds(from: start, to: end, metrics: metrics))
     }
 
-    /// Whether a window needs no set: it is already at its target, or it is at the answer we know it gives
-    /// to the question the layout is asking, and in the right place. The second clause covers the
-    /// direction geometry ignores — a terminal quantizing its width 8 pt *down* leaves a gap, not an
-    /// overlap, so the column never widens for it and every placement would re-issue a known-answer set.
+    /// The known-answer clause covers what geometry ignores: a terminal quantizing its width down leaves
+    /// a gap, so its column never widens and every pass would ask again.
     private static func isAlreadyPlaced(_ world: World, _ id: WindowId,
                                         at target: Rect, question: Size?) -> Bool {
-        // A frame we have been told is a guess is not evidence of anything (`World.unverified`).
+        // A frame known to be a guess is evidence of nothing.
         guard !world.unverified.contains(id) else { return false }
         guard let known = world.windows[id]?.frame else { return false }
         if approximatelyEqual(known, target) { return true }
@@ -3831,25 +2888,14 @@ public enum Engine {
             && approximatelyEqualScalar(known.minY, target.minY)
     }
 
-    /// Re-place every managed window the truth plane currently answers for — the one entry point, since
-    /// a re-place is asked for by events that arrive on their own schedule.
-    ///
-    /// The four phases still decide everything, but **per display** rather than for the desktop: an idle
-    /// screen's windows are written where its viewport rests, a covered one's at the scroll's end its
-    /// cover is travelling to, and a screen mid-capture or mid-raise writes nothing at all, because
-    /// there is nothing on its glass to hide a write and its own teleport will read whatever this would
-    /// have written. `placements()` carries the first two; `writeTruthPlane` holds back the third.
     private static func reassertTruthPlane(_ s: inout State) -> [Effect] {
         s.reconcileTiling()
         clampRestingViewports(&s)
         return placeTruthPlane(&s)
     }
 
-    /// Bring every **resting** viewport back inside a strip that may have shrunk — closing a column left
-    /// of the viewport, minimizing one, narrowing the presets. A display mid-transition is left alone:
-    /// its offset belongs to the spring, and `reassertTruthPlane` is not what tears a session down.
-    ///
-    /// Not when centering: a column in the middle at the strip's end *means* showing space past it.
+    /// A display mid-transition is left to its spring. Not when centring: a centred column at the
+    /// strip's end means showing space past it.
     private static func clampRestingViewports(_ s: inout State) {
         guard !s.config.centerFocusedColumn else { return }
         for id in s.monitors.ids where !s.motion.isTransitioning(on: id) {
@@ -3860,13 +2906,9 @@ public enum Engine {
         }
     }
 
-    /// One placement pass over the whole desktop, and every open landing wait re-armed from what it
-    /// moved. A window a covered session scoped is waited on wherever the pass moved it, which is what
-    /// keeps the close gate honest when two covers are up over one window.
-    ///
-    /// - Parameter replacingFor: the display whose cover has just reached the glass, whose scope-wide
-    ///   wait this pass *replaces*. Every other wait only grows — earlier sets may be in flight, and a
-    ///   re-teleport that moves nothing must not free them.
+    /// `replacingFor` is the display whose cover just reached the glass, whose landing wait this pass
+    /// replaces. Every other wait only grows: earlier sets may be in flight, and a re-teleport that
+    /// moves nothing mustn't free them.
     private static func placeTruthPlane(_ s: inout State, replacingFor: MonitorId? = nil) -> [Effect] {
         let write = writeTruthPlane(&s)
         for monitor in s.motion.coveredMonitors {
@@ -3878,26 +2920,10 @@ public enum Engine {
         return write.effects
     }
 
-    /// Write the truth plane: the `setFrame`/`park` sets that bring every managed window to the frame it
-    /// has under `State.placements()`, and the record of which of them that put on the glass. A window
-    /// whose column overlaps its display's viewport is `setFrame`d to its tiled frame; one scrolled
-    /// off-view is `park`ed at its sliver slot in the desktop's lot. Only windows that need to move
-    /// are emitted, diffed within a sub-pixel tolerance, and they are what `moved` returns. `World`
-    /// frames are updated optimistically — a failure comes back as `axFailed` — which keeps a repeated
-    /// idle event from re-emitting forever.
-    ///
-    /// **D8's gate lives here**: a real window may move only when the cover is up on every display it is
-    /// visible on before *or* after the move. A workspace lives on one display, so that is the display
-    /// holding it — and a display still capturing or raising is *held*, its windows skipped entirely,
-    /// exactly as the whole desktop used to be.
-    ///
-    /// The reducer's **only** `setFrame`/`park`, which is what entitles it to call `notePlaced` — a second
-    /// place that moved a real window would make `World.placedOnScreen` a lie by omission. The record is
-    /// the `setFrame`-vs-`park` switch itself rather than the offset behind it, because a reader asking
-    /// "can the user see this window" would otherwise have to re-derive that switch against a *live*
-    /// layout, and the two inputs come apart: a structural edit in a capture head restructures the strip
-    /// with no real window moving. A held display contributes what it was already showing, so the record
-    /// stays the whole desktop's while the writes are only what the gate allows.
+    /// The reducer's only `setFrame` and `park`, which is what lets it keep `World.placedOnScreen`: a
+    /// second writer would make that record a lie. The record is the choice between the two rather than
+    /// the offset behind it, since a structural edit in a capture head restructures the strip with no
+    /// real window moving. Frames go into `World` optimistically, so a repeated event doesn't re-emit.
     private static func writeTruthPlane(_ s: inout State) -> (effects: [Effect], moved: [WindowId]) {
         let placements = s.placements()
         let frames = s.workspaces.targetFrames(placements)
@@ -3912,9 +2938,7 @@ public enum Engine {
             let strip = s.workspaces[placement.name]
             let owner = s.monitors.monitor(of: placement.name)
             guard s.motion.mayPlace(on: owner) else {
-                // Nothing has moved on this display and nothing may — its cover is not on the glass, or
-                // it is and a pin has yet to come to the top of the band that cover is leaving clear.
-                // Either way its share of the record is the one the last completed pass made.
+                // Nothing may move here yet, so its share of the record is the last completed pass's.
                 visible.formUnion(strip.allWindowIds.filter(s.world.placedOnScreen.contains))
                 for id in strip.allWindowIds {
                     parked[id] = s.world.parkedSlots[id]
@@ -3940,10 +2964,7 @@ public enum Engine {
                 moved.append(id)
             }
         }
-        // …and the pins, which the walk above cannot reach: a pinned window is on no strip, so no
-        // placement names it, and it is on the screen in every phase, so the record has to. Held back by
-        // the same gate — a display mid-capture writes nothing — while still contributing its share of
-        // what the user can see.
+        // Pins are on no strip, so the walk above can't reach them, and they're on screen in every phase.
         for monitor in s.monitors.ids {
             guard let metrics = s.metrics(of: monitor) else { continue }
             let held = !s.motion.mayPlace(on: monitor)
@@ -3957,35 +2978,27 @@ public enum Engine {
                 moved.append(pin.window)
             }
         }
-        // Every managed window was just answered for, including the ones already standing correctly, so
-        // this describes the whole desktop rather than the subset that needed a set.
+        // Includes windows already standing correctly, so the record is the whole desktop's.
         s.world.notePlaced(onScreen: visible, parked: parked, peeking: peeking)
         return (effects, moved)
     }
 
-    /// Frames within `Tolerance.placement` on every edge are "already there" — a placement no-op, and
-    /// the same threshold the executor reports a landing against.
     private static func approximatelyEqual(_ a: Rect, _ b: Rect,
                                            tolerance: Double = Tolerance.placement) -> Bool {
         a.isClose(to: b, within: tolerance)
     }
 
-    /// Whether one axis of an answer came back smaller than a request that was **not** the question —
-    /// the recursion guard, per axis. The request being the question is what makes an answer a fact
-    /// about the app rather than a fact about our own last concession to it.
+    /// An answer to the question itself is a fact about the app; to any other request, only about our
+    /// own last concession to it.
     private static func shrankOffQuestion(_ actual: Double, requested: Double, question: Double) -> Bool {
         actual < requested - Tolerance.placement && !approximatelyEqualScalar(requested, question)
     }
 
-    /// Two sizes within `Tolerance.placement` on both axes — the comparison a `SizeCorrection` is matched
-    /// with.
     private static func approximatelyEqualSize(_ a: Size, _ b: Size,
                                                tolerance: Double = Tolerance.placement) -> Bool {
         a.isClose(to: b, within: tolerance)
     }
 
-    /// Two scroll offsets within `Tolerance.placement` are "the same" — the guard that keeps a reveal of
-    /// an already-in-view column a snap-place rather than a zero-distance transition.
     private static func approximatelyEqualScalar(_ a: Double, _ b: Double,
                                                  tolerance: Double = Tolerance.placement) -> Bool {
         abs(a - b) <= tolerance

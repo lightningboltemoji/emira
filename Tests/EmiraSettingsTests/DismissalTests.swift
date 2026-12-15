@@ -2,16 +2,13 @@ import AppKit
 import Testing
 @testable import EmiraSettings
 
-// `PRINCIPLES.md` §4's absolute, at the two doors it is spent on: a scrim covers every display, so a
-// dismissal that quietly does nothing is not a lost click but a desktop nobody can reach.
-//
-// What is checked is the *last* line of it — Escape and the double click with no controller to ask.
-// `SettingsWindow.presented` makes that unreachable; this is the answer if it ever is.
+// The cases with no controller to ask are unreachable through `SettingsWindow.presented`; these are
+// the answer if they ever are.
 
 @Suite(.serialized) @MainActor struct DismissalTests {
 
-    /// A scrim on the screen but not on the eye — `isVisible` is about being ordered in, so a zero alpha
-    /// leaves the property under test true and the test invisible to whoever is running it.
+    /// `isVisible` is about being ordered in, so a zero alpha keeps the property under test and the
+    /// window out of sight of whoever runs the suite.
     static func scrim(controller: (@MainActor () -> Bool)? = nil) -> (ScrimWindow, ScrimView) {
         _ = NSApplication.shared
         let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
@@ -45,8 +42,8 @@ import Testing
         #expect(asked == 1)
     }
 
-    /// Every press past the second is another dismissal — a quadruple click is three of them — which is
-    /// why `SettingsWindow` guards `close()` rather than assuming it is asked once.
+    /// A quadruple click is three dismissals, so `SettingsWindow` guards `close()` rather than assuming
+    /// it is asked once.
     @Test func everyPressPastTheSecondAsksAgain() {
         var asked = 0
         let (window, dim) = Self.scrim { asked += 1; return true }
@@ -96,9 +93,7 @@ import Testing
 
     // The sweep
 
-    /// The scrims are one thing to the user. Clearing the display they happened to press on and leaving
-    /// the others dim is a half-answer to "get this off my screen", and on the display that keeps its
-    /// scrim there is nothing left to press.
+    /// On a display that kept its scrim there would be nothing left to press.
     @Test func anOrphanedDismissalClearsEveryDisplay() {
         let (host, dim) = Self.scrim(controller: nil)
         let (second, _) = Self.scrim(controller: nil)

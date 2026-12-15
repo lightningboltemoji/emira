@@ -3,9 +3,8 @@ import EmiraConfig
 import EmiraCore
 @testable import EmiraSettings
 
-// The cue, and the setting it exists for. `focus.system-events` has three words, and under two of them
-// the desktop does *exactly the same thing* for two of the three targets — so what separates the rungs
-// is the pattern of taken and declined, and a refusal with no picture is a preview that looks broken.
+// Under two of `focus.system-events`' three words the desktop does the same thing for two of the three
+// targets, so what separates the rungs is the pattern of taken and declined.
 
 @Suite struct CueTests {
 
@@ -44,8 +43,6 @@ import EmiraCore
             try [Self.offScreen, Self.onScreen, Self.float]
                 .map { try #require(Self.state(events, at: $0).scene.cue).answer }
         }
-        // `respect` honours all three; `on-screen` refuses the parked column; `ignore` honours only the
-        // window emira does not place.
         #expect(try pattern(.respect) == [.taken, .taken, .taken])
         #expect(try pattern(.onScreen) == [.declined, .taken, .taken])
         #expect(try pattern(.ignore) == [.declined, .declined, .taken])
@@ -64,8 +61,6 @@ import EmiraCore
     }
 
     @Test func focusOntoAFloatNeitherScrollsNorIsEverRefused() throws {
-        // A float has no column, so there is nothing to frame on and nothing to scroll — and `ignore`
-        // still honours it, which is the rung's entire content.
         for events in SystemFocusEvents.allCases {
             let state = try Self.state(events, at: Self.float)
             #expect(state.scene.focus == WindowId(64), "\(events) should honour a float")
@@ -74,17 +69,15 @@ import EmiraCore
     }
 
     @Test func theCueIsUpOnlyForTheBeatWhoseCauseIsOffScreen() throws {
-        // The badge is an input, so it is there while the input is and gone the rest of the time. A cue
-        // that never left would be a caption.
+        // A cue that never left would be a caption.
         #expect(try Self.state(.respect, at: 0).scene.cue == nil)
         #expect(try Self.state(.respect, at: 2.6).scene.cue == nil)
         #expect(try Self.state(.respect, at: Self.onScreen).scene.cue != nil)
     }
 
     @Test func everyCommandCueIsSpelledTheWayTheConfigSpellsIt() throws {
-        // The badge is text the reader can go and type, so it has to parse — and to re-emit unchanged,
-        // which catches an alias or a stale verb as well as a typo. The fence keeps `Command` out of
-        // `EmiraSettings`, so this is the seam where the two vocabularies are checked against each other.
+        // Re-emitting unchanged catches an alias or a stale verb as well as a typo. The fence keeps
+        // `Command` out of `EmiraSettings`, so this is where the two vocabularies are checked.
         var checked = 0
         for setting in ConfigSchema.settings {
             guard let take = Catalog.take(for: setting.key, config: Config()) else { continue }
@@ -102,8 +95,6 @@ import EmiraCore
     }
 
     @Test func aCauseEmiraDidNotActOnKeepsItsChord() throws {
-        // `focus.system-events` is about focus emira did **not** cause, so there is no command to name.
-        // A badge that invented one would claim the opposite of what the setting is about.
         let state = try Self.state(.respect, at: Self.onScreen)
         let cue = try #require(state.scene.cue)
         guard case .keys = cue.glyph else {
@@ -113,8 +104,6 @@ import EmiraCore
     }
 
     @Test func hidingTheCursorIsCausedByAKeycap() throws {
-        // Nothing moves because a timer fired: the pointer goes because a command fired, and the command
-        // is on screen.
         var config = Config()
         config.hidesCursor = true
         let take = try #require(Catalog.take(for: "mouse.hide", config: config))
@@ -122,7 +111,6 @@ import EmiraCore
         #expect(struck.scene.cue != nil)
         #expect(!struck.isPointerShown)
 
-        // And the cursor's own movement is what brings it back.
         let moved = PreviewModel.state(of: take, at: 3.0, config: config, workingArea: Self.area)
         #expect(moved.isPointerShown)
     }

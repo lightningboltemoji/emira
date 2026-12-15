@@ -1,11 +1,7 @@
 import Foundation
 
-/// Analytic damped-spring integrator: one `step` advances a `(position, velocity)` system by `dt` toward
-/// `target`. Closed-form solution of the damped-harmonic-oscillator ODE rather than an explicit Euler
-/// step, so it is numerically stable for any `dt` — no blow-up when a stiff spring meets a long frame.
+/// Closed-form rather than Euler, so a stiff spring over a long frame can't blow up.
 public enum Spring {
-    /// Advance one step of length `dt` toward `target`.
-    /// - Returns: the new `(current, velocity)`. `dt <= 0` is a no-op.
     public static func step(
         current: Double,
         velocity: Double,
@@ -17,19 +13,17 @@ public enum Spring {
 
         let omega = params.naturalFrequency
         guard omega > 0 else {
-            // No restoring force: degenerate to constant-velocity drift.
             return (current + velocity * dt, velocity)
         }
 
         let zeta = params.dampingRatio
-        let d0 = current - target          // displacement from equilibrium
+        let d0 = current - target
         let v0 = velocity
 
         let newDisplacement: Double
         let newVelocity: Double
 
         if zeta < 1 - 1e-9 {
-            // Underdamped — oscillates toward rest.
             let wd = omega * (1 - zeta * zeta).squareRoot()
             let decay = exp(-zeta * omega * dt)
             let cosT = cos(wd * dt)
@@ -40,14 +34,12 @@ public enum Spring {
             newVelocity = decay * ((b * wd - zeta * omega * a) * cosT
                                    - (a * wd + zeta * omega * b) * sinT)
         } else if zeta <= 1 + 1e-9 {
-            // Critically damped — fastest approach with no overshoot.
             let decay = exp(-omega * dt)
             let a = d0
             let b = v0 + omega * d0
             newDisplacement = (a + b * dt) * decay
             newVelocity = (b - omega * (a + b * dt)) * decay
         } else {
-            // Overdamped — two real roots, no overshoot, slower settle.
             let root = omega * (zeta * zeta - 1).squareRoot()
             let r1 = -zeta * omega + root
             let r2 = -zeta * omega - root

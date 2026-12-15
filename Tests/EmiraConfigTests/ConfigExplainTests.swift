@@ -2,13 +2,7 @@ import Testing
 import EmiraCore
 @testable import EmiraConfig
 
-// The schema driving a text surface — the thing `emira config explain` prints. What is asserted here is
-// that every word of it comes off the table: a setting the schema gains is explained without anyone
-// writing a sentence about it, and a setting it loses cannot be explained at all.
-
 @Suite struct ConfigExplainTests {
-
-    // One setting
 
     @Test func aSettingExplainsItselfFromTheTable() throws {
         let setting = try #require(ConfigSchema.setting(for: "layout.column-gap"))
@@ -25,8 +19,7 @@ import EmiraCore
         """)
     }
 
-    /// A toggle has no legend — `true` or `false` is the whole of what it may be, and saying so is a
-    /// line that reads like documentation and carries nothing.
+    /// No legend: `true` or `false` is the whole of what a toggle may be.
     @Test func aToggleIsExplainedWithoutOne() throws {
         let setting = try #require(ConfigSchema.setting(for: "layout.center-focused-column"))
         #expect(setting.explanation(in: Config()) == """
@@ -38,8 +31,6 @@ import EmiraCore
         """)
     }
 
-    /// Every entry explains itself in the schema's own words, so a new setting needs no prose here and
-    /// a stale sentence has nowhere to hide.
     @Test func everySettingSaysWhatItIsAndWhatItIsNow() {
         var config = Config()
         config.columnGap = 12
@@ -53,7 +44,6 @@ import EmiraCore
         }
     }
 
-    /// The listing is the file's shape: every key under the `[table]` it is written in, in schema order.
     @Test func theSummaryIsEverySettingGroupedTheWayTheFileGroupsThem() {
         let summary = ConfigSchema.summary(of: Config())
         let lines = summary.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -63,14 +53,11 @@ import EmiraCore
                                   && $0.hasSuffix(" \(setting.defaultValue.spelled)") },
                     "\(setting.key) is missing from the listing")
         }
-        // A header per distinct table, and nothing else at the left margin.
         let headers = lines.filter { $0.hasPrefix("[") }
         #expect(headers == ConfigSchema.settings.map { "[\($0.table)]" }.reduced())
         #expect(lines.allSatisfy { $0.isEmpty || $0.hasPrefix("[") || $0.hasPrefix("  ") })
     }
 
-    /// It shows what the file says now, not what the schema says by default — the whole reason it reads
-    /// the config at all.
     @Test func theSummaryShowsTheRunningValue() throws {
         var config = Config()
         config.systemFocusEvents = .ignore
@@ -81,7 +68,7 @@ import EmiraCore
 }
 
 extension Array where Element: Equatable {
-    /// Runs of the same element collapsed to one, the way a header is printed once for the keys under it.
+    /// Runs of the same element collapsed to one.
     fileprivate func reduced() -> [Element] {
         reduce(into: []) { unique, element in
             if unique.last != element { unique.append(element) }

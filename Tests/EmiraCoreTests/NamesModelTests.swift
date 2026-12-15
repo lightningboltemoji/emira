@@ -2,11 +2,6 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// The names guide's packing: what each column is called, what the row does when it will not fit, and
-// where every rectangle lands. The **measurement is the test's own** — a stub face, six tenths of an em
-// a character — so these numbers describe the packing rather than whatever the system font happens to
-// do this release. `EmiraGuideTests/NamesTypeTests` is where the real face meets it.
-
 @Suite struct NamesModelTests {
 
     static let working = Rect(x: 0, y: 0, width: 1000, height: 800)
@@ -26,8 +21,7 @@ import Testing
                            fontSize: fontSize, lowercase: lowercase, maxColumns: maxColumns)
     }
 
-    /// A strip of `columns`, each a stack of `(id, app)` pairs, laid out left to right at 200 points a
-    /// column — the geometry only has to say which window is largest and where the strip is.
+    /// The geometry only has to say which window is largest and where the strip is.
     static func input(_ columns: [[(UInt64, String)]], focus: UInt64? = nil,
                       heights: [UInt64: Double] = [:]) -> GuideInput {
         var frames: [WindowId: Rect] = [:]
@@ -49,7 +43,6 @@ import Testing
                           focus: focus.map(WindowId.init))
     }
 
-    /// A strip of `count` singleton columns, all named the same, for asking what a long row does.
     static func strip(_ count: Int, named name: String = "app", focus: UInt64? = nil) -> GuideInput {
         input((1...count).map { [(UInt64($0), name)] }, focus: focus)
     }
@@ -75,7 +68,6 @@ import Testing
         #expect(try Self.model(input, Self.settings()).cells.first?.label == "ghostty")
     }
 
-    /// **The count is its own run**, so it is never part of the word and never truncated with it.
     @Test func aStackedColumnCarriesItsCountAndASingletonDoesNot() throws {
         let model = try Self.model(Self.input([[(1, "Code")], [(2, "Ghostty"), (3, "Code")]]),
                                    Self.settings())
@@ -139,8 +131,8 @@ import Testing
                                                 position: .topLeft, gap: 16))
     }
 
-    /// **The cells tile the row**, so the gutter between two of them belongs to both — half from each
-    /// side. A gap here would be ribbon belonging to neither, and the focus fill would stop short of it.
+    /// A gap between cells would be ribbon belonging to neither, and the focus fill would stop short of
+    /// it.
     @Test func theCellsRunLeftToRightInsideThePaddingAndAbut() throws {
         let metrics = Self.metrics()
         let model = try Self.model(Self.input([[(1, "Code")], [(2, "Safari")], [(3, "Music")]]),
@@ -153,8 +145,6 @@ import Testing
         #expect(model.cells.allSatisfy { $0.rect.minY == metrics.padding })
     }
 
-    /// The gutter is shared, so the fill's edge lands **exactly halfway between the two words** it comes
-    /// between — which is the whole of what tiling buys, stated in the terms a reader sees.
     @Test func theSeamBetweenTwoCellsIsTheMidpointOfTheirWords() throws {
         let metrics = Self.metrics()
         let model = try Self.model(Self.input([[(1, "Code")], [(2, "Safari")]]), Self.settings())
@@ -167,8 +157,7 @@ import Testing
         #expect(abs(wordStarts - wordEnds - metrics.hPad * 2) < 1e-9)
     }
 
-    /// A word sits on one line box in the middle of its cell, and the count follows it immediately —
-    /// the renderer places these and measures nothing.
+    /// The renderer places these runs and measures nothing.
     @Test func theRunsAreLaidOutInsideTheGutters() throws {
         let metrics = Self.metrics()
         let model = try Self.model(Self.input([[(1, "Ghostty"), (2, "Code")]]), Self.settings())
@@ -233,9 +222,6 @@ import Testing
 
     // What does not fit the width
 
-    /// **The row never outgrows the display it is on.** A strip is infinite and a screen is not, so
-    /// without a ceiling a long one places its panel off the edge and the columns nearest you are the
-    /// ones that go missing.
     @Test(arguments: [1, 4, 12, 40, 120])
     func theRowIsAlwaysInsideTheWorkingArea(_ columns: Int) throws {
         let model = try Self.model(Self.strip(columns, named: "activity monitor"), Self.settings())
@@ -245,7 +231,6 @@ import Testing
         #expect(model.panel.maxY <= Self.working.maxY)
     }
 
-    /// `width` is the ceiling, and the row takes only what it needs below it.
     @Test func widthCapsTheRowAndDoesNotStretchIt() throws {
         let narrow = try Self.model(Self.strip(20, named: "terminal"), Self.settings(width: 0.5))
         #expect(narrow.panel.width <= 0.5 * Self.working.width + 1e-9)
@@ -255,8 +240,6 @@ import Testing
         #expect(short.panel.width == capped.panel.width)
     }
 
-    /// **Crowding is shared, not taken from one end.** Every cell that asked for more than its share
-    /// gets the same width, and the ones that asked for less keep what they asked for.
     @Test func aCrowdedRowGivesEveryLongWordTheSameWidth() throws {
         let input = Self.input([[(1, "a")], [(2, "an extremely long application name")],
                                 [(3, "another extremely long application name")],
@@ -286,9 +269,6 @@ import Testing
         #expect(NamesModel.share([8, 2, 8], within: 12) == [5, 2, 5])
     }
 
-    /// **The floor is a crowding rule and not a column limit.** A row the words already fit into is
-    /// never cut for it — a short name has every right to a cell narrower than the floor, because
-    /// nothing is being taken away from it.
     @Test func aRowThatFitsIsNeverCutForTheFloor() throws {
         let model = try Self.model(Self.strip(19, named: "safari"), Self.settings())
         #expect(model.cells.count == 19)
@@ -296,8 +276,6 @@ import Testing
         #expect(model.cells.contains { $0.rect.width < Self.metrics().minimumCell })
     }
 
-    /// **A word squeezed past legibility is a column not worth naming.** Below the floor the row elides
-    /// from the ends instead of handing out slivers.
     @Test func aRowTooCrowdedToReadElidesRatherThanSmearing() throws {
         let model = try Self.model(Self.strip(60, named: "terminal", focus: 30),
                                    Self.settings(width: 0.3))
@@ -313,8 +291,7 @@ import Testing
         #expect(model.cells.last?.label == NamesModel.ellipsis)
     }
 
-    /// A crowded cell gives up letters of its **name** and keeps its count, which is the whole reason
-    /// the two are separate runs.
+    /// Why the name and the count are separate runs.
     @Test func theCountSurvivesACellTooNarrowForItsName() throws {
         let input = Self.input([[(1, "an extremely long application name"), (2, "Code")],
                                 [(3, "another extremely long application name")]])
@@ -349,8 +326,6 @@ import Testing
                                  face: Self.face, name: { $0 }) == nil)
     }
 
-    /// A width with no room left in it after the ribbon's own inset is a guide with nowhere to draw,
-    /// which is `nil` rather than a panel of padding.
     @Test func aWidthTooSmallToHoldACellDrawsNothing() {
         #expect(NamesModel.model(Self.input([[(1, "Code")]]),
                                  settings: Self.settings(width: 0.001), face: Self.face,

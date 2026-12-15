@@ -4,18 +4,6 @@ import EmiraConfig
 import EmiraCore
 @testable import EmiraSettings
 
-// The `[keys]` editor. Three claims carry the file:
-//
-// **Every verb builds a control** — `ControlsTests`' claim one vocabulary over, and the reason the
-// argument shapes are a table rather than a `switch` per verb.
-//
-// **A binding added, retyped, retargeted and deleted lands as text**, because the file is what the user
-// keeps and a control that produced the right `Config` and the wrong bytes would be wrong.
-//
-// **Reconciliation keeps the row under the hand.** The editor is one `PanelRow` owning a list, so it
-// answers `show(draft)` by matching its own children rather than rebuilding them — and a row rebuilt
-// under the cursor is the failure that costs a half-typed `exec` line.
-
 @MainActor
 @Suite struct KeysTests {
 
@@ -35,8 +23,6 @@ import EmiraCore
 
     // The vocabulary, as controls
 
-    /// **Every verb builds a control.** The claim the argument table exists for: twenty-five verbs, five
-    /// shapes, and not one of them falling through to a blank well.
     @Test func everyVerbBuildsAControl() throws {
         for verb in Vocabulary.verbs {
             let bubble = CommandBubble()
@@ -63,10 +49,8 @@ import EmiraCore
         }
     }
 
-    /// **An omitted argument shows as the vocabulary's default, not as the popup's first rung.** A bare
-    /// `fullscreen` *is* `fullscreen toggle`, and a control resting on `on` would be saying the opposite
-    /// half the time. `Command.words` always spells the toggle out, so this is the offer rather than the
-    /// file — which is precisely why nothing else would have caught it.
+    /// Not the popup's first rung: a bare `fullscreen` is `fullscreen toggle`, and a control resting on
+    /// `on` would be saying the opposite half the time.
     @Test func anOmittedArgumentShowsAsWhatItMeans() {
         for verb in Vocabulary.verbs {
             guard case .words(_, let fallback) = verb.argument, let fallback else { continue }
@@ -77,8 +61,6 @@ import EmiraCore
         }
     }
 
-    /// …and every verb's own spelling shows and comes back out unchanged, which is the round trip a
-    /// control has to make before it can be trusted to edit one.
     @Test func everyVerbsCanonicalSpellingSurvivesTheBubble() {
         for binding in Self.everyVerbSpelled() {
             let bubble = CommandBubble()
@@ -88,8 +70,6 @@ import EmiraCore
         }
     }
 
-    /// One canonical spelling per verb, built off the vocabulary rather than listed here — so a verb
-    /// added to the table is covered without this file being touched.
     static func everyVerbSpelled() -> [String] {
         Vocabulary.verbs.map { verb in
             switch verb.argument {
@@ -117,7 +97,6 @@ import EmiraCore
                 == ["alt-h", "alt-l", "alt-equal", "alt-space"])
     }
 
-    /// Nothing is bound by default and the panel says so rather than opening on a blank list.
     @Test func anEmptyTableShowsWhyItIsEmpty() throws {
         let editor = try Self.editor()
         editor.show(try Draft(""))
@@ -154,7 +133,6 @@ import EmiraCore
         #expect(draft.refusal == nil)
         #expect(draft.config.keys.map(\.chord.description)
                 == ["ctrl-alt-h", "alt-l", "alt-equal", "alt-space"])
-        // In place: the retyped binding is still the first line of the table.
         #expect(draft.rendered.contains("[keys]\nctrl-alt-h = \"focus left\""))
     }
 
@@ -172,8 +150,7 @@ import EmiraCore
         #expect(draft.rendered.contains("alt-h = \"move-window left\""))
     }
 
-    /// The composer commits **only when both halves are there**. A binding with a chord and no command
-    /// is not something `[keys]` can hold, and the panel's invariant is not bent to carry one.
+    /// A binding with a chord and no command is not something `[keys]` can hold.
     @Test func theComposerReachesTheDraftOnlyWhenItIsWhole() throws {
         var edits: [Draft.Edit] = []
         let editor = try Self.editor(onChange: { edits.append($0) })
@@ -203,9 +180,7 @@ import EmiraCore
 
     // Recording is a state the capsule wears, not one it disappears into
 
-    /// **The manual controls stay up and stay live while listening.** The first version replaced the
-    /// capsule with a prompt, which foreclosed building a chord by hand at exactly the moment the user
-    /// first meets the feature — recording is the shortcut, and the chips are the floor.
+    /// Recording is the shortcut, and the chips are the floor.
     @Test func theChipsAndTheKeyPopUpSurviveRecording() throws {
         let bubble = ChordBubble()
         bubble.show(KeyChord([.option], .h))
@@ -222,9 +197,8 @@ import EmiraCore
         bubble.stopListening()
     }
 
-    /// The composer opens listening — press a combination and it is taken — but a hand on a chip is an
-    /// answer too, and it ends the recording rather than racing it: a press arriving afterwards carries
-    /// whatever modifiers are physically held and would overwrite what was just clicked.
+    /// A press arriving after the click would carry whatever modifiers are physically held and overwrite
+    /// what was just clicked.
     @Test func aHandOnAChipEndsTheRecording() throws {
         var reported: [KeyChord] = []
         let bubble = ChordBubble()
@@ -241,8 +215,8 @@ import EmiraCore
         #expect(reported == [KeyChord([.option], .h)], "the hand's chord was not reported")
     }
 
-    /// …and so is the popup, which has to be caught on the way *down*: a menu runs its own event loop,
-    /// so a recorder still installed would swallow the arrow keys used to walk it.
+    /// Caught on the way down: a menu runs its own event loop, so a recorder still installed would
+    /// swallow the arrow keys used to walk it.
     @Test func openingTheKeyPopUpEndsTheRecording() throws {
         let bubble = ChordBubble()
         bubble.show(KeyChord([.option], .h))
@@ -254,7 +228,6 @@ import EmiraCore
         #expect(!bubble.isListening, "the popup opened over a live recorder")
     }
 
-    /// The composer still opens listening, so the quick path is one click and a press.
     @Test func theComposerOpensListening() throws {
         let editor = try Self.editor()
         editor.show(try Draft(""))
@@ -263,9 +236,6 @@ import EmiraCore
         #expect(composer.isListening)
     }
 
-    /// **The whole binding built by hand, no press anywhere.** The path the first version had no way of
-    /// offering: chips for the modifiers, the popup for the key, the popup for the verb — and it lands
-    /// in the file as text like any other.
     @Test func aBindingCanBeBuiltEntirelyByHand() throws {
         var edits: [Draft.Edit] = []
         let editor = try Self.editor(onChange: { edits.append($0) })
@@ -274,7 +244,6 @@ import EmiraCore
         try Self.pressAdd(editor)
         let composer = try #require(editor.composer)
 
-        // A modifier, clicked. Alone it is not a chord and nothing travels — the file says so too.
         let bubble = try #require(Self.chordBubble(in: composer.view))
         let chip = try #require(Self.buttons(in: bubble).first { $0.toolTip == "alt" })
         chip.state = .on
@@ -282,7 +251,6 @@ import EmiraCore
         #expect(!composer.isListening, "the hand took over and the bubble kept listening")
         #expect(composer.chord == nil, "modifiers alone were read as a chord")
 
-        // …then the key, picked.
         let popUp = try #require(Self.controls(in: bubble).popUps.first)
         let index = try #require(popUp.itemTitles.firstIndex(of: Keycap.label(for: .j)))
         popUp.selectItem(at: index)
@@ -290,7 +258,6 @@ import EmiraCore
         #expect(composer.chord == KeyChord([.option], .j))
         #expect(edits.isEmpty, "a chord with no command reached the draft")
 
-        // …and the command, picked.
         composer.onSpelling?("cycle-width")
         draft.apply(try #require(edits.first))
         #expect(draft.refusal == nil)
@@ -299,9 +266,8 @@ import EmiraCore
 
     // Conflicts
 
-    /// `cmd-alt-h` and `alt-cmd-h` are two TOML keys and one hotkey. **Caught before it reaches the
-    /// draft**, which would refuse the whole edit with a sentence at the foot of the slab, a long way
-    /// from either bubble.
+    /// Caught before it reaches the draft, which would refuse the whole edit with a sentence at the foot
+    /// of the slab, a long way from either bubble.
     @Test func twoSpellingsOfOneChordAreMarkedRatherThanSent() throws {
         var edits: [Draft.Edit] = []
         let editor = try Self.editor(onChange: { edits.append($0) })
@@ -312,7 +278,6 @@ import EmiraCore
         #expect(edits.isEmpty, "a conflicting chord was sent to the draft")
     }
 
-    /// A chord that clashes with nothing goes through, so the check is a check and not a wall.
     @Test func aChordThatClashesWithNothingIsSent() throws {
         var edits: [Draft.Edit] = []
         let editor = try Self.editor(onChange: { edits.append($0) })
@@ -325,11 +290,8 @@ import EmiraCore
 
     // The names are the user's
     //
-    // **A `[keys]` name is a chord, and a chord has more than one spelling.** `cmd-alt-h` and
-    // `alt-cmd-h` are one hotkey and two TOML keys; so are `option-l` and `alt-l`, and the modifiers
-    // may follow the key. Every fixture above is spelled canonically, which is exactly why an editor
-    // that keyed its edits by `KeyChord.description` passed the whole suite while doing nothing at all
-    // to a file written any other way — the document leaves a key it cannot find alone.
+    // Every fixture above is spelled canonically, so an editor that keyed its edits by
+    // `KeyChord.description` would pass them all while doing nothing to a file written any other way.
 
     static let spelledOtherwise = """
     [keys]
@@ -369,8 +331,7 @@ import EmiraCore
         #expect(draft.config.keys.count == 2)
     }
 
-    /// A chord retyped keeps the *line*, so the spelling it lands as is the canonical one — the file's
-    /// old spelling was the user's, and the new chord is the panel's.
+    /// The file's old spelling was the user's, and the new chord is the panel's, so it lands canonical.
     @Test func aBindingSpelledAnyOtherWayIsStillRetypable() throws {
         var edits: [Draft.Edit] = []
         let editor = try Self.editor(onChange: { edits.append($0) })
@@ -385,7 +346,6 @@ import EmiraCore
         #expect(draft.rendered.contains("[keys]\nctrl-k = \"focus left\""))
     }
 
-    /// …and the mock follows it, because the take is looked up by the same key the edit carries.
     @Test func aBindingSpelledAnyOtherWayStillDemonstratesItsVerb() throws {
         let config = try Config.parse(Self.spelledOtherwise)
         #expect(Catalog.take(for: "keys.cmd-alt-h", config: config) != nil)
@@ -393,8 +353,6 @@ import EmiraCore
 
     // Reconciliation
 
-    /// **Row identity survives an edit anywhere in the panel.** `show` runs after every one of them, and
-    /// a list that rebuilt its children each time would drop the field under the cursor.
     @Test func showingTheSameBindingsKeepsTheSameRows() throws {
         let editor = try Self.editor()
         let draft = try Draft(Self.bound)
@@ -405,8 +363,8 @@ import EmiraCore
         #expect(zip(first, editor.rows).allSatisfy { $0 === $1 }, "a row was rebuilt for nothing")
     }
 
-    /// …and it survives a **rename**, which is the case chord-keyed matching alone would get wrong: the
-    /// chord moved, so the row has to be found by position instead.
+    /// The case chord-keyed matching alone would get wrong: the chord moved, so the row has to be found
+    /// by position instead.
     @Test func aRenamedBindingKeepsItsRow() throws {
         let editor = try Self.editor()
         var draft = try Draft(Self.bound)
@@ -420,10 +378,6 @@ import EmiraCore
         #expect(editor.rows.first?.chord?.description == "ctrl-alt-h")
     }
 
-    /// …and the rows keep their **place in the view hierarchy** across an edit, which is the half row
-    /// identity alone does not buy. Taking a view out of the hierarchy ends any editing session inside
-    /// it, so a stack rebuilt on every `show` drops the field editor under the hand — the exact failure
-    /// reconciliation exists to prevent, one level down.
     @Test func anEditLeavesTheOtherRowsWhereTheyAreInTheHierarchy() throws {
         var edits: [Draft.Edit] = []
         let editor = try Self.editor(onChange: { edits.append($0) })
@@ -440,8 +394,7 @@ import EmiraCore
         #expect(editor.rows.allSatisfy { $0.view.superview != nil })
     }
 
-    /// A clash marked on another row comes back off it **with its sentence**, since the row that was
-    /// marked never sees a draft round trip to restore what it said.
+    /// The row that was marked never sees a draft round trip to restore what it said.
     @Test func resolvingAClashPutsTheOtherRowsSentenceBack() throws {
         let editor = try Self.editor()
         editor.show(try Draft(Self.bound))
@@ -455,8 +408,6 @@ import EmiraCore
         #expect(summary.stringValue == resting, "the row kept a clash it no longer has")
     }
 
-    /// The same four bindings written the other way up — a reorder that moves every row and changes
-    /// nothing else.
     static let boundReversed = """
     [keys]
     alt-space = "exec ghostty"
@@ -465,11 +416,8 @@ import EmiraCore
     alt-h = "focus left"
     """
 
-    /// **The stack reorders in place rather than being rebuilt**, and the field editor is the only thing
-    /// that can say so: row *identity* survives a rebuild either way, since `reconcile` matches by chord.
-    /// What does not survive one is the editing session, because taking a view out of the hierarchy ends
-    /// it. So this needs a real window and a real first responder — the claim is that a list whose order
-    /// moved does not cost the user the line they were typing.
+    /// Only the field editor can tell a reorder in place from a rebuild, since `reconcile` matches by
+    /// chord and row identity survives either. So this needs a real window and a real first responder.
     @Test func reorderingTheListKeepsTheFieldUnderTheHand() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -494,7 +442,6 @@ import EmiraCore
         #expect(window.makeFirstResponder(field), "the field would not take the keyboard")
         #expect(field.currentEditor() != nil, "nothing was being edited to begin with")
 
-        // The row under the hand goes from the bottom of the list to the top.
         try draft.reload(Self.boundReversed)
         slab.show(draft)
 
@@ -506,9 +453,8 @@ import EmiraCore
         window.orderOut(nil)
     }
 
-    /// **The half-built row opens under the button that made it.** It is not in the file yet, so file
-    /// order has no claim on where it sits — and a control whose result appears at the far end of a
-    /// scrolling list is one nobody connects to what they just clicked.
+    /// A control whose result appears at the far end of a scrolling list is one nobody connects to what
+    /// they just clicked.
     @Test func theComposerOpensAboveTheBoundRows() throws {
         let editor = try Self.editor()
         editor.show(try Draft(Self.many))
@@ -520,9 +466,8 @@ import EmiraCore
                 "the composer opened below \(stack.arrangedSubviews.count - 1) bound rows")
     }
 
-    /// …and committing it **keeps that row**, rather than leaving `show` to find a binding no row holds
-    /// and build a fresh one. A row rebuilt at the moment the work is finished takes the control under
-    /// the hand with it — for an `exec` line, the field the user was still typing in.
+    /// A row rebuilt at the moment the work is finished takes the control under the hand with it: for
+    /// an `exec` line, the field the user was still typing in.
     @Test func committingTheComposerKeepsTheRowItWasBuiltIn() throws {
         var edits: [Draft.Edit] = []
         let editor = try Self.editor(onChange: { edits.append($0) })
@@ -541,7 +486,6 @@ import EmiraCore
         #expect(composer.view.superview != nil, "the finished row left the hierarchy")
     }
 
-    /// A discard puts the file back, and the rows come back with it rather than piling up.
     @Test func aDiscardBringsTheRowsBack() throws {
         let editor = try Self.editor()
         var draft = try Draft(Self.bound)
@@ -557,7 +501,6 @@ import EmiraCore
         #expect(editor.rows.first?.chord?.description == "alt-h")
     }
 
-    /// A reload is a new file underneath, and the list is what the new file says.
     @Test func aReloadShowsTheNewFile() throws {
         let editor = try Self.editor()
         var draft = try Draft(Self.bound)
@@ -581,15 +524,12 @@ import EmiraCore
 
     // The keycap vocabulary
 
-    /// Every key is in exactly one group, so the popup offers the whole vocabulary and offers nothing
-    /// twice.
     @Test func everyKeyIsOfferedExactlyOnce() {
         let offered = Keycap.groups.flatMap(\.keys)
         #expect(Set(offered) == Set(Key.allCases))
         #expect(offered.count == Key.allCases.count)
     }
 
-    /// A glyph is never empty, and the ones with a keycap of their own carry it.
     @Test func everyKeyHasALabel() {
         for key in Key.allCases {
             #expect(!Keycap.label(for: key).isEmpty, "\(key.rawValue) has no label")
@@ -600,10 +540,8 @@ import EmiraCore
         #expect(Keycap.label(for: .h) == "H")
     }
 
-    /// **All five chips are text, and that is the point rather than an accident.** A drawn chip among
-    /// spelled ones is coloured by a different mechanism — `contentTintColor` reaches an image and never
-    /// a title — so the two drift, which is exactly how the fn chip once stayed at full strength while
-    /// the four beside it went dim on a dark panel.
+    /// A drawn chip among spelled ones is coloured by a different mechanism (`contentTintColor` reaches
+    /// an image and never a title), so the two drift.
     @Test func everyModifierHasItsOwnGlyphAndAllOfThemAreText() {
         let glyphs = KeyModifiers.canonical.map { Keycap.glyph(for: $0.modifier) }
         #expect(glyphs == ["fn", "⌃", "⌥", "⇧", "⌘"])
@@ -620,13 +558,9 @@ import EmiraCore
         }
     }
 
-    /// The colour comes off the system's semantic palette in both states, so the chips follow the theme
-    /// rather than a pair of constants that happen to suit one of them.
-    ///
-    /// **A held chip is not inked with the accent**, and this is the assertion that says why: AppKit
-    /// draws a recessed button's on state with an accent-coloured *fill*, so an accent glyph on it is a
-    /// solid blue rectangle with nothing in it. Invisible in both appearances, and invisible only while
-    /// the window is **active** — which is how it survived a screenshot taken from an inactive harness.
+    /// A held chip is not inked with the accent: AppKit draws a recessed button's on state with an
+    /// accent-coloured fill, so an accent glyph on it is invisible, though only while the window is
+    /// active.
     @Test func aChipsInkIsTheSystemsAndSaysWhetherItIsHeld() throws {
         let bubble = ChordBubble()
         bubble.show(KeyChord([.option], .h))
@@ -648,9 +582,6 @@ import EmiraCore
 
     // The panel
 
-    /// **The tab is built by the slab, not by this suite.** `ControlSlab` folds the schema, so the editor
-    /// reaching the screen at all is a claim about the fold rather than about the editor — and it is the
-    /// half `BespokeTests` cannot make, since a surface with an editor still has to be *placed*.
     @Test func theKeysTabBuildsTheEditorAndShowsTheFile() throws {
         let slab = ControlSlab()
         let index = try #require(ControlSlab.sections.firstIndex(of: .keys))
@@ -661,7 +592,6 @@ import EmiraCore
         #expect(slab.controls.count == 1, "the Keys tab carries something other than the editor")
         #expect(editor.rows.count == 4)
 
-        // …and it lays out, which is the failure a headless suite can catch and an eye cannot.
         slab.layoutSubtreeIfNeeded()
         for row in editor.rows {
             let frame = row.view.convert(row.view.bounds, to: slab)
@@ -669,10 +599,8 @@ import EmiraCore
         }
     }
 
-    /// **The one control that adds a binding is above the list, and this is a claim about the fold.**
     /// The panel is one height for every tab and eight bindings are twice the viewport, so a button
-    /// after the last row is a button nobody can reach — it sat 226 pt past the bottom. Asserted against
-    /// the laid-out panel rather than the editor, because the fold is the slab's and not the editor's.
+    /// after the last row is a button nobody can reach.
     @Test func theAddButtonIsAboveTheFoldOnAPopulatedFile() throws {
         let slab = ControlSlab()
         slab.select(section: try #require(ControlSlab.sections.firstIndex(of: .keys)))
@@ -693,8 +621,7 @@ import EmiraCore
         #expect(frame.maxY <= first.convert(first.bounds, to: scroller.contentView).minY)
     }
 
-    /// Eight bindings — twice what the viewport holds, which is an ordinary file and the case the
-    /// fixtures above are all too short to be.
+    /// Twice what the viewport holds, which is an ordinary file.
     static let many = """
     [keys]
     alt-h = "focus left"
@@ -708,8 +635,7 @@ import EmiraCore
     """
 
     /// One binding per argument shape, including the longest verb name the vocabulary offers and the
-    /// address popup in the state that reveals its field — the two rows a fixture of `focus` and `grow`
-    /// never builds.
+    /// address popup in the state that reveals its field.
     static let everyShape = """
     [keys]
     alt-c = "cycle-width"
@@ -721,11 +647,8 @@ import EmiraCore
     alt-w = "move-workspace-to-monitor-and-focus next"
     """
 
-    /// **Every argument shape fits the well it is given, and this is a claim about the laid-out panel.**
-    /// The bubble's width comes from the row, so a control sized by its own content leaves the engine a
-    /// layout with a required constraint to break — and it breaks both ways: the well collapses and
-    /// strands the ⊖, or it overruns and the ⊖ is drawn over, which is a binding nobody can delete.
-    /// Neither is visible to a suite that builds a bubble and never lays it out.
+    /// The bubble's width comes from the row, so a control sized by its own content breaks a required
+    /// constraint: the well collapses and strands the ⊖, or it overruns and the ⊖ is drawn over.
     @Test func everyArgumentShapeFitsTheRowItIsGiven() throws {
         let slab = ControlSlab()
         slab.select(section: try #require(ControlSlab.sections.firstIndex(of: .keys)))

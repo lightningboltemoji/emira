@@ -20,7 +20,7 @@ Where windows really are, read and written through the Accessibility API. `AXEnu
 ## Identity
 
 - **A bind must be unique both ways within `Tolerance.identity` (2 pt), or it's no bind.** A nearest match always answers, and a wrong one is permanent and invisible. The join weighs owner, then frame, then the window's number (`WindowNumber`), which only narrows the candidates the public join found. With no answer, the window is unmanaged rather than guessed.
-- **`WindowRegistry.rebind` keeps a `WindowId` across a native tab switch**, so the column, width and workspace survive with no event. A destroy waits one scan before retiring an id when a successor is possible. A re-point drops every picture held by that id.
+- **A native tab group is one window to emira.** AX lists only the selected tab; selecting a tab for the first time posts `AXWindowCreated` for a window that already existed, selecting one shown before posts only `AXMainWindowChanged`, and the tab it replaced is never destroyed. `WindowRegistry.rebind` keeps the `WindowId` across a switch, so the column, width and workspace survive with no event. A destroy waits one scan before retiring an id when a successor is possible. A re-point drops every picture held by that id.
 - A tab shown for the first time is fitted onto the screen by AppKit, so the join also tries the group's rectangle slid onto each display.
 
 ## Reconciliation

@@ -1,15 +1,9 @@
 import AppKit
 import QuartzCore
 
-// The window's heading: the README's wordmark, animated — each letter of "emira" is a window, emira's
-// commands play on them, and the word rests whole before they start again. `WordmarkScene` says where
-// every window is at an instant; this draws that as a few layers per window.
-//
-// The view keeps the clock itself: every display refresh asks the scene for the instant it will reach the
-// glass and moves the layers there. Nothing is baked, so a 120 Hz display gets every frame and any backing
-// scale is crisp. A refresh that would draw what is already up — most of a hold — commits nothing.
+// Each display refresh asks `WordmarkScene` where every window is at the instant it reaches the glass.
+// Nothing is baked, so a 120 Hz display gets every frame and any backing scale is crisp.
 
-/// The animated wordmark, as a view that draws itself from the scene.
 @MainActor
 final class Wordmark: NSView {
 
@@ -21,7 +15,6 @@ final class Wordmark: NSView {
     private let tiles: [WordmarkScene.Letter: Tile]
 
     private var link: CADisplayLink?
-    /// The refresh the loop started on — the first one after the view reached a window.
     private var origin: CFTimeInterval?
     private var shown: [WordmarkScene.Window] = []
 
@@ -43,8 +36,7 @@ final class Wordmark: NSView {
 
     required init?(coder: NSCoder) { return nil }     // never comes from a nib; there aren't any
 
-    /// The clock runs while the view is in a window, unless the system was asked for less movement. The
-    /// link holds the view, so it has to be let go of here — nothing else ends it.
+    /// The link holds the view, so it's let go of here: nothing else ends it.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         link?.invalidate()
@@ -63,7 +55,6 @@ final class Wordmark: NSView {
         for tile in tiles.values { tile.contentsScale = scale }
     }
 
-    /// Show the instant this refresh reaches the glass.
     @objc private func tick(_ link: CADisplayLink) {
         let now = link.targetTimestamp
         let origin = self.origin ?? now
@@ -71,7 +62,6 @@ final class Wordmark: NSView {
         show(WordmarkScene.windows(at: now - origin))
     }
 
-    /// Move the layers to `windows`, unless that is what they already show to the hundredth of a point.
     private func show(_ windows: [WordmarkScene.Window]) {
         let windows = windows.map(\.snapped)
         guard windows != shown else { return }
@@ -141,7 +131,6 @@ private final class Tile {
         contentsScale = 2       // until the window says otherwise
     }
 
-    /// The backing scale every layer rasterizes at.
     var contentsScale: CGFloat {
         get { pen.contentsScale }
         set { for layer in [group, caster, fill, pen, dot] { layer.contentsScale = newValue } }

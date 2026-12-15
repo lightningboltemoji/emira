@@ -5,10 +5,6 @@ import EmiraCore
 import EmiraGuide
 @testable import EmiraSettings
 
-// How a guide comes and goes on the mock: **instant up and gentle down**, which is the daemon's own
-// pair rather than a second opinion about it. `guide.duration`'s whole subject is that exit, so a
-// preview that cut it away would be wrong about the number in the field beside it.
-
 @MainActor @Suite struct GuideFadeTests {
 
     static let projection = Projection(displayFrame: Rect(x: 0, y: 0, width: 1800, height: 1169),
@@ -21,7 +17,6 @@ import EmiraGuide
         return config
     }
 
-    /// The state of the guide take at `t`, drawn into a fresh desktop view.
     static func desktop() -> DesktopView {
         DesktopView(projection: projection, backingScale: 2)
     }
@@ -35,7 +30,6 @@ import EmiraGuide
                     camera: projection.displayFrame, guides: state.guides)
     }
 
-    /// The renderer's root for `style`, which is the layer the fade is on.
     static func layer(_ view: DesktopView, _ style: GuideStyle) throws -> CALayer {
         try #require(view.guideLayer(style))
     }
@@ -69,8 +63,7 @@ import EmiraGuide
         #expect(fade.fromValue as? Float == 1)
     }
 
-    /// **Started once, not once a frame.** Re-adding the animation every frame is a fade that never
-    /// finishes, which is the bug the remembered opacity exists to prevent.
+    /// Re-adding the animation every frame is a fade that never finishes.
     @Test func theFadeIsNotRestartedByTheFramesThatFollowIt() throws {
         let view = Self.desktop()
         Self.draw(view, at: 0.9)

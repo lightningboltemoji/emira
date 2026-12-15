@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import EmiraMotion
 
-/// An animator the core advances itself, with velocity-preserving retargeting (IMPLEMENTATION.md §1).
 @Suite struct AnimatorTests {
     static let dt = 1.0 / 120.0
 
@@ -26,7 +25,6 @@ import Testing
         #expect(abs(a.current - 100) < 0.01)
     }
 
-    /// Retarget touches only the target — position and live velocity carry straight through.
     @Test func retargetPreservesCurrentAndVelocity() {
         var a = Animator(value: 0, params: .snappy)
         a.retarget(to: 100)
@@ -34,30 +32,26 @@ import Testing
 
         let currentBefore = a.current
         let velocityBefore = a.velocity
-        #expect(velocityBefore != 0)               // genuinely in flight
+        #expect(velocityBefore != 0)
 
         a.retarget(to: -50)
-        #expect(a.current == currentBefore)        // position untouched
-        #expect(a.velocity == velocityBefore)      // velocity carried, bit-for-bit
+        #expect(a.current == currentBefore)
+        #expect(a.velocity == velocityBefore)
         #expect(a.target == -50)
     }
 
-    /// Move a window, move it back, grab another, all before the first lands: the interrupt path is
-    /// successive retargets, and it still converges to the final target.
     @Test func interruptedMotionConvergesToFinalTarget() {
         var a = Animator(value: 0, params: .snappy)
         a.retarget(to: 100)
         advance(&a, frames: 15)
-        a.retarget(to: -50)     // reverse mid-flight
+        a.retarget(to: -50)
         advance(&a, frames: 8)
-        a.retarget(to: 30)      // grab a third target
+        a.retarget(to: 30)
         advance(&a, frames: 3000)
         #expect(a.isSettled())
         #expect(abs(a.current - 30) < 0.01)
     }
 
-    /// `Animator` is `Codable` so the core's `Motion` state round-trips for replay. An in-flight
-    /// animator (non-zero velocity) must survive that bit-for-bit.
     @Test func roundTripsThroughCodableMidFlight() throws {
         var a = Animator(value: 0, params: .snappy)
         a.retarget(to: 100)
@@ -81,8 +75,6 @@ import Testing
         #expect(a.isSettled())
     }
 
-    /// `nudge` moves the origin rather than the destination — the only way to keep a displacement
-    /// animator, whose target is permanently zero, continuous across an interrupt.
     @Test func nudgeShiftsThePositionAndLeavesVelocityAndTargetAlone() {
         var a = Animator(value: 0, params: .snappy)
         a.retarget(to: 100)
@@ -93,16 +85,13 @@ import Testing
 
         a.nudge(by: -40)
         #expect(a.current == position - 40)
-        #expect(a.velocity == velocity)     // the distinction from `snap`, which zeroes it
-        #expect(a.target == 100)            // and from `retarget`, which moves it
+        #expect(a.velocity == velocity)
+        #expect(a.target == 100)
     }
 
-    // The glide identity (what a trackpad lift is aimed at)
-    //
-    // A glide is not a new solver: it is a critically damped spring aimed at exactly `v/ω` ahead, where
-    // `b = v + ωd₀` vanishes identically and the `(1 + …t)` term of the critical solution goes with it.
-    // Asserted against the closed form rather than against a golden trace, because the closed form is
-    // the claim.
+    // A glide (what a trackpad lift is aimed at) is a critically damped spring aimed exactly `v/ω`
+    // ahead, where the `(1 + ωt)` term of the critical solution vanishes. Checked against the closed
+    // form rather than a golden trace, because the closed form is the claim.
 
     @Test func launchSetsVelocityAndMovesNothingElse() {
         var a = Animator(value: 30, params: .smooth)
@@ -118,7 +107,7 @@ import Testing
         let spring = SpringParams(stiffness: omega * omega, dampingRatio: 1)
         let v = 600.0
         let start = 200.0
-        let throwDistance = v / omega                     // 60 pt — the horizon `1/ω` names
+        let throwDistance = v / omega
 
         var a = Animator(value: start, params: spring)
         a.retarget(to: start + throwDistance)
@@ -129,7 +118,6 @@ import Testing
             a.advance(by: Self.dt)
             t += Self.dt
             let decay = exp(-omega * t)
-            // error(t) = D·e^(−ωt), velocity(t) = v·e^(−ωt) — no `(1 + ωt)` term anywhere.
             #expect(abs((a.target - a.current) - throwDistance * decay) < 1e-6)
             #expect(abs(a.velocity - v * decay) < 1e-6)
         }
@@ -145,16 +133,14 @@ import Testing
             a.launch(v)
             for _ in 0..<600 {
                 a.advance(by: Self.dt)
-                // Approached strictly from the side it started on, never through it.
                 #expect(v > 0 ? a.current <= rest + 1e-9 : a.current >= rest - 1e-9)
             }
             #expect(abs(a.current - rest) < 1e-6)
         }
     }
 
-    /// Settle is **logarithmic** in the throw, which is what makes the hold-timeout constraint
-    /// satisfiable at any flick speed: quadrupling the velocity quadruples the distance and adds one
-    /// `ln 4 / ω` to the wait.
+    /// Why a flick of any speed lands inside the 1 s hold timeout: four times the throw costs only
+    /// `ln 4 / ω` more.
     @Test func glideSettleGrowsLogarithmicallyWithTheThrow() {
         let omega = 10.0
         let spring = SpringParams(stiffness: omega * omega, dampingRatio: 1)
@@ -170,11 +156,11 @@ import Testing
             }
             return t
         }
-        let slow = settle(6000)          // 600 pt of throw
-        let fast = settle(24_000)        // 2400 pt — four times as far
-        #expect(slow < 0.75)             // both inside a 1 s hold-timeout, with margin
+        let slow = settle(6000)
+        let fast = settle(24_000)
+        #expect(slow < 0.75)
         #expect(fast < 0.9)
-        #expect(fast - slow < 0.2)       // …and the extra distance costs ln(4)/ω ≈ 139 ms
+        #expect(fast - slow < 0.2)
     }
 
     /// The second press of a keybind arriving after the first has landed.
@@ -186,6 +172,6 @@ import Testing
         #expect(!a.isSettled())
         advance(&a, frames: 3000)
         #expect(a.isSettled())
-        #expect(abs(a.current) < 0.01)      // back to the target it never left
+        #expect(abs(a.current) < 0.01)
     }
 }

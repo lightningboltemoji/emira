@@ -2,13 +2,8 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// The pin verbs through the reducer: what leaves the strip, what places it, where focus goes, and what
-// the strip does around it. Snapping throughout unless the test is about motion — these are about where
-// things end up.
-
 @Suite struct EnginePinTests {
 
-    /// Two windows on a 1000-wide display, ½-width presets, no cover.
     static func world(_ count: UInt64 = 2) -> State {
         EngineFix.world(count, config: EngineFix.halfWidthSnap)
     }
@@ -30,7 +25,6 @@ import Testing
         #expect(after.world.pinned(on: MonitorId(1), .left) == WindowId(2))
     }
 
-    /// The place it vacated, so `focus-pinned` has somewhere to come back to.
     @Test func pinningHandsTheStripMemoryToTheColumnItLeft() {
         var s = Self.world()
         s.world.setFocus(WindowId(2))
@@ -48,8 +42,6 @@ import Testing
         #expect(!after.world.isPinned(WindowId(2)))
     }
 
-    /// Reachable without visiting it: the subject is the focused window only when the focused window is
-    /// itself a pin.
     @Test func pinOffFromTheStripReleasesWhatTheDisplayHolds() {
         var s = Self.world()
         s.world.setFocus(WindowId(2))
@@ -78,8 +70,6 @@ import Testing
         #expect(after.world.pinned(on: MonitorId(1), .left) == nil)
     }
 
-    /// One window per side, and claiming a side dispossesses whoever held it — the rule `Monitors.show`
-    /// runs on, one container over.
     @Test func claimingAHeldSideEvictsWhatWasThere() {
         var s = Self.world(3)
         s.world.setFocus(WindowId(2))
@@ -92,7 +82,6 @@ import Testing
         #expect(after.world.participatesInTiling(WindowId(2)))
     }
 
-    /// Both mean *off the strip*, so a second record of it would be a second authority on membership.
     @Test func floatingAndPinningAreExclusive() {
         var s = Self.world()
         s.world.setFocus(WindowId(2))
@@ -115,13 +104,11 @@ import Testing
         let metrics = try! #require(settled.metrics())
         let band = try! #require(metrics.pinFrame(.left))
         #expect(EngineFix.approx(settled.world.windows[WindowId(2)]!.frame, band))
-        // The one still on the strip starts where the clear area does.
         #expect(EngineFix.approxScalar(settled.world.windows[WindowId(1)]!.frame.minX,
                                        metrics.contentArea.minX))
     }
 
-    /// It is on the screen in every phase, so the record that answers "can the user see this" has to
-    /// name it — `hoistBindings` and `[focus] system-events` both read that set.
+    /// `hoistBindings` and `[focus] system-events` both read this set.
     @Test func aPinIsOnScreen() {
         var s = Self.world()
         s.world.setFocus(WindowId(2))
@@ -131,7 +118,6 @@ import Testing
         #expect(settled.world.isOnScreen(WindowId(2)))
     }
 
-    /// Nothing new needed: `setPin` clears the float, and a hoist is only ever a float by choice.
     @Test func aPinIsNeverHoisted() {
         var s = Self.world()
         s.world.setFocus(WindowId(2))
@@ -147,7 +133,7 @@ import Testing
         s.world.setFocus(WindowId(3))
         let (pinned, fx) = Self.pin(s, .left)
         var settled = EngineFix.settle(pinned, fx)
-        settled.world.setFocus(WindowId(1))                 // the leftmost column
+        settled.world.setFocus(WindowId(1))
         let (after, effects) = EngineFix.run(settled, [.command(.focus(.left))])
         #expect(after.world.focusedWindow == WindowId(3))
         #expect(effects.contains(.focus(WindowId(3))))
@@ -155,7 +141,7 @@ import Testing
 
     @Test func focusRightOffALeftPinComesBackToWhereTheUserWas() {
         var s = Self.world(3)
-        s.world.setFocus(WindowId(2))                       // the middle column
+        s.world.setFocus(WindowId(2))
         let (pinned, fx) = Self.pin(s, .left)
         var settled = EngineFix.settle(pinned, fx)
         settled.world.setFocus(WindowId(3))
@@ -166,8 +152,6 @@ import Testing
         #expect(after.world.focusedWindow == WindowId(3))
     }
 
-    /// Only one of the four directions goes anywhere from a pin: the strip is one way and the display's
-    /// own edge the other.
     @Test func focusOffTheOutsideOfAPinGoesNowhere() {
         var s = Self.world()
         s.world.setFocus(WindowId(2))
@@ -189,7 +173,7 @@ import Testing
         let (both, bfx) = Self.pin(settled, .right)
         var start = EngineFix.settle(both, bfx)
 
-        start.world.setFocus(WindowId(1))                   // the only window left on the strip
+        start.world.setFocus(WindowId(1))
         let (onLeft, f1) = EngineFix.run(start, [.command(.focusPinned)])
         #expect(onLeft.world.focusedWindow == WindowId(2))
         let (onRight, f2) = EngineFix.run(EngineFix.settle(onLeft, f1), [.command(.focusPinned)])
@@ -206,12 +190,7 @@ import Testing
 
     // Where the strip is left
 
-    /// **After pinning, returning to the strip must not move it.** The window that takes focus when the
-    /// user comes back is decided the moment the pin is made, so the strip is framed on it then — and a
-    /// scroll on the way back would be a move nobody asked for and nobody could predict.
-    ///
-    /// Two 70% columns and a pin seeded from one of them is the arrangement that exposes it: the strip
-    /// is wider than what the pin leaves, so where it rests is a real choice rather than the only one.
+    /// Two 70% columns overflow what the pin leaves, so where the strip rests is a real choice.
     @Test func pinningLeavesTheStripWhereReturningToItWillFindIt() {
         let cfg = Config(widthPresets: PresetCycle([.proportion(0.7)]))
         var s = EngineFix.booted(config: cfg)
@@ -233,8 +212,6 @@ import Testing
                 "the strip moved on the way back: \(resting) → \(returned.viewport.offset.current)")
     }
 
-    /// …and what that framing buys: the column the strip rests on sits beside the pin rather than across
-    /// it. The overlap is what the offset decides, so the two claims are one.
     @Test func theStripRestsBesideThePinRatherThanAcrossIt() {
         let cfg = Config(widthPresets: PresetCycle([.proportion(0.7)]))
         var s = EngineFix.booted(config: cfg)
@@ -255,7 +232,6 @@ import Testing
 
     // Width
 
-    /// The band starts at the width the column had, so pinning is a move and not a resize.
     @Test func aPinSeedsItsWidthFromTheColumnItLeft() {
         var s = EngineFix.world(2, config: Config(widthPresets: PresetCycle([.proportion(0.25)]),
                                                   transitionMode: .off))
@@ -290,7 +266,6 @@ import Testing
         #expect(EngineFix.approxScalar(EngineFix.settle(cycled, cfx).metrics()!.pinWidth(.left)!, 500))
     }
 
-    /// The clamp is the geometry's, so the verb needs no ceiling of its own.
     @Test func aPinCannotBeGrownPastTheStrip() {
         var s = Self.world()
         s.world.setFocus(WindowId(2))
@@ -305,8 +280,7 @@ import Testing
 
     // The squeeze
 
-    /// A ½ pin beside two full-width columns, the arrangement the squeeze exists for: windows 2 and 3 ask
-    /// for the whole screen and get the 500 the pin leaves. Focus on the pin.
+    /// A ½ pin beside two full-width columns, which get the 500 it leaves.
     static func squeezed(ladder: [Double] = [0.5, 1.0]) -> State {
         let config = Config(widthPresets: PresetCycle(ladder.map { .proportion($0) }), transitionMode: .off)
         var s = EngineFix.world(3, config: config)
@@ -329,7 +303,6 @@ import Testing
         return EngineFix.settle(next, fx)
     }
 
-    /// Release the pin on the left, from wherever focus is.
     static func released(_ s: State) -> State {
         command(s, focusing: WindowId(1), .pin(.off))
     }
@@ -340,14 +313,12 @@ import Testing
         #expect(EngineFix.approxScalar(Self.width(of: WindowId(3), s), 500))
     }
 
-    /// Nothing was written down, so there is nothing to restore: the release is the squeeze stopping.
     @Test func releasingThePinGivesTheWidthBack() {
         let s = Self.released(Self.squeezed())
         #expect(EngineFix.approxScalar(Self.width(of: WindowId(2), s), 1000))
         #expect(EngineFix.approxScalar(Self.width(of: WindowId(3), s), 1000))
     }
 
-    /// A `grow` against the clear width moves nothing — and must not record the squeeze as the width.
     @Test func growingASqueezedColumnKeepsTheWidthItGetsBack() {
         let grown = Self.command(Self.squeezed(), focusing: WindowId(2), .grow(.percent(10)))
         #expect(EngineFix.approxScalar(Self.width(of: WindowId(2), grown), 500))
@@ -361,8 +332,6 @@ import Testing
         #expect(EngineFix.approxScalar(Self.width(of: WindowId(2), Self.released(shrunk)), 400))
     }
 
-    /// A hand pulling a squeezed column outward is held at the clear width, which is the squeeze's and
-    /// not the hand's; pulling it inward is a width.
     @Test func aDragOnASqueezedColumnRecordsOnlyWhatTheHandChanged() {
         let s = Self.squeezed()
         let frame = s.workspaces.targetFrames(s.placements())[WindowId(2)]!
@@ -377,15 +346,12 @@ import Testing
         #expect(EngineFix.approxScalar(Self.width(of: WindowId(2), Self.released(drag(narrower))), 300))
     }
 
-    /// Pinning a squeezed column lends the pin the width it asked for, not the one it was squeezed to,
-    /// so it comes back off the pin as wide as it went on.
     @Test func pinningASqueezedColumnLendsItsUnsqueezedWidth() {
         let pinned = Self.command(Self.squeezed(), focusing: WindowId(2), .pin(.right))
         #expect(pinned.world.pins[WindowId(2)]?.widthOverride == .proportion(1.0))
     }
 
-    /// The ladder steps past every rung the pin squeezes to the width the column already has: from ½
-    /// beside a ½ pin, ⅔ and 1 both land on the clear 500, so the press goes on to ⅓.
+    /// From ½ beside a ½ pin, ⅔ and 1 both land on the clear 500, so the press goes on to ⅓.
     @Test func cycleWidthSkipsRungsTheSqueezeMakesAlike() {
         var s = Self.squeezed(ladder: [1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0])
         s.layout.setWidthPreset(1, ofColumn: s.layout.columns[0].id)
@@ -400,7 +366,6 @@ import Testing
         var s = EngineFix.world(2, config: config)
         s.layout.setWidthPreset(0, ofColumn: s.layout.columns[0].id)
         let cycled = Self.command(s, focusing: WindowId(1), .cycleWidth)
-        // The duplicate ½ is alike, so it is passed over too — the rule is the width, not the pin.
         #expect(cycled.layout.columns[0].widthPreset == 2)
     }
 
@@ -416,8 +381,6 @@ import Testing
         #expect(after.metrics()?.contentArea == after.metrics()?.nominalArea)
     }
 
-    /// A pin belongs to a screen, so a screen leaving strands one — it goes to the display the user is
-    /// on rather than quietly rejoining a strip nobody asked it to.
     @Test func aDepartedDisplaysPinFollowsTheUser() {
         let two = [MonitorInfo(id: MonitorId(1), frame: EngineFix.displayFrame),
                    MonitorInfo(id: MonitorId(2), frame: Rect(x: 1000, y: 0, width: 1000, height: 800))]
@@ -432,12 +395,10 @@ import Testing
     }
 }
 
-// The cover, held off the pins standing on it
-
 @Suite struct EnginePinCoverTests {
 
-    /// Half-width presets and a pin taking half the screen, so the two columns left do not fit beside
-    /// it and a focus change genuinely scrolls — which is what raises a cover to have a pin cut out of.
+    /// The pin takes half the screen, so the two columns left don't fit beside it and a focus change
+    /// scrolls.
     static let config = Config(widthPresets: PresetCycle([.proportion(0.5)]))
 
     static func pinnedWorld() -> (State, [Effect]) {
@@ -451,8 +412,6 @@ import Testing
         fx.compactMap { if case .setCoverClearing(_, let pins) = $0 { return pins } else { return nil } }
     }
 
-    /// Answer the captures and the raise, and hand back everything emitted on the way — the clearing
-    /// rides with `beginTransition`, which is two events after the command that asked for it.
     static func raised(_ start: State, _ effects: [Effect]) -> (State, [Effect]) {
         var s = start
         var queue = effects
@@ -488,26 +447,19 @@ import Testing
         #expect(after.coverClearing.isEmpty)
     }
 
-    /// A scroll past a standing pin: the cover is held off that pin, so the real window stays live.
     @Test func aCoverClearsThePinItIsNotDrawing() {
         var (s, _) = Self.pinnedWorld()
         s.world.setFocus(WindowId(2))
         let pins = s.metrics()!.pinFrames
         let (scrolling, command) = EngineFix.run(s, [.command(.focus(.left))])
-        // Emitted with the raise, not with the command: nothing is on the glass while the stills are out.
         #expect(Self.clearings(command).isEmpty)
         let (after, fx) = Self.raised(scrolling, command)
         #expect(Self.clearings(fx).contains(pins))
         #expect(after.coverClearing[MonitorId(1)] == pins)
-        // The pin itself, not the band it stands in: what the shell cuts out is this rectangle under
-        // the window's own rounding, and the margin beside it is the cover's to draw.
+        // The pin's frame, not its band: the margin beside it is the cover's to draw.
         #expect(pins == [PinnedFrame(window: WindowId(3), frame: s.metrics()!.pinFrame(.left)!)])
     }
 
-    /// **The pin stays clear for the whole cross-fade**, and this is the sharp edge of it: a cover
-    /// holds its stand-ins until the fade completes, and the column that just scrolled off the strip's
-    /// near end is at a natural frame reaching right across the pin. Growing the cover back at
-    /// `endTransition` uncuts that stand-in and draws it over the pin for the length of the fade.
     @Test func thePinIsHeldClearUntilTheCoverIsActuallyDown() {
         var (s, _) = Self.pinnedWorld()
         s.world.setFocus(WindowId(2))
@@ -515,16 +467,13 @@ import Testing
         let (moved, fx) = EngineFix.run(s, [.command(.focus(.left))])
         let settled = EngineFix.settle(moved, fx)
 
-        // The mechanism, stated rather than argued: the column that scrolled off the near end is drawn
-        // at a natural frame reaching right over the pin, and only the cover's mask holds it back.
         let (covered, _) = Self.raised(moved, fx)
         let (_, blits) = Engine.reduce(covered, .tick(dt: 1.0 / 120))
         #expect(blits.contains { if case .setLayerFrame(_, let r) = $0 { return r.intersects(pins[0].frame) }
                                  else { return false } },
                 "no stand-in reaches the pin, so this no longer tests what it was written for")
 
-        // `settle` answers every ack a live system gives *except* the cross-fade, so this is the state
-        // the desktop is in for the whole 220 ms the cover takes to go.
+        // `settle` acks everything but the cross-fade, so this is the desktop mid-fade.
         #expect(settled.coverClearing[MonitorId(1)] == pins, "the pin was given back mid-fade")
         #expect(!settled.motion.isTransitioning)
 
@@ -533,8 +482,7 @@ import Testing
         #expect(fx2.contains(.setCoverClearing(MonitorId(1), [])))
     }
 
-    /// A command landing inside the cross-fade opens a new cover, and the shape then belongs to that
-    /// one — the late report from the cover it superseded must not hand the pin back under it.
+    /// The superseded cover's late `crossfadeDone` must not hand the pin back.
     @Test func aCoverRaisedInsideTheFadeKeepsThePin() {
         var (s, _) = Self.pinnedWorld()
         s.world.setFocus(WindowId(2))
@@ -551,19 +499,16 @@ import Testing
         #expect(out.isEmpty)
     }
 
-    /// A pin the session is *drawing* is a stand-in like any other window, so it is covered — leaving
-    /// it clear would show the real one teleporting beside its own layer.
+    /// Left clear, the real pin would show teleporting beside its own layer.
     @Test func aPinBeingResizedIsCoveredRatherThanClearedFor() {
         let (s, _) = Self.pinnedWorld()
-        #expect(s.world.focusedWindow == WindowId(3))     // still on the pin
+        #expect(s.world.focusedWindow == WindowId(3))
         let (after, fx) = EngineFix.run(s, [.command(.grow(.percent(10)))])
         #expect(after.motion.transition(of: MonitorId(1))?.windows.contains(WindowId(3)) == true)
         #expect(after.coverClearing[MonitorId(1)] == nil)
         #expect(Self.clearings(fx).allSatisfy { $0.isEmpty })
     }
 
-    /// The strip's physical extent stops at the pin's own edge, which is what puts a column sliding off
-    /// the near end *under* the pin rather than beside it — the overlap the cover has to cut around.
     @Test func theStripStopsAtThePinsOwnEdge() {
         let (s, _) = Self.pinnedWorld()
         let metrics = s.metrics()!
@@ -571,14 +516,11 @@ import Testing
     }
 }
 
-// The teleport gate: nothing moves over a live pin until the window server says the pin is on top
-
 @Suite struct EnginePinGateTests {
 
     static let config = Config(widthPresets: PresetCycle([.proportion(0.5)]))
 
-    /// A left pin 500 wide, two columns of 500 beside it, and window 2 sitting **over the band** — the
-    /// state a teleport must not be allowed to happen in, since the cover leaves that band clear.
+    /// Window 2 stands over the pin's band.
     static func overlapping() -> State {
         var s = EngineFix.world(3, config: Self.config)
         s.world.setFocus(WindowId(3))
@@ -599,7 +541,6 @@ import Testing
         fx.compactMap { if case .focus(let id) = $0 { return id } else { return nil } }
     }
 
-    /// The ordinary desktop pays nothing: no pin means no fence on the path of every scroll.
     @Test func noPinAsksForNothing() {
         var s = EngineFix.world(3, config: Self.config)
         s.world.setFocus(WindowId(2))
@@ -607,7 +548,6 @@ import Testing
         #expect(Self.requests(fx).isEmpty)
     }
 
-    /// …and neither does a pin nothing is about to be drawn over.
     @Test func aPinNothingOverlapsAsksForNothing() {
         var (s, _) = EnginePinCoverTests.pinnedWorld()
         s.world.setFocus(WindowId(2))
@@ -623,7 +563,6 @@ import Testing
         #expect(EngineFix.hasEffect(fx) { if case .capture = $0 { return true } else { return false } })
     }
 
-    /// The cover reaching the glass is no longer enough on its own.
     @Test func theCoverOnItsOwnDoesNotMoveAnything() {
         let start = Self.overlapping()
         let (s, command) = EngineFix.run(start, [.command(.focus(.left))])
@@ -643,13 +582,11 @@ import Testing
         #expect(!covered.motion.mayPlace(on: monitor), "the pin has not come forward yet")
         #expect(!EngineFix.hasEffect(teleport) { if case .setFrame = $0 { return true } else { return false } })
 
-        // …and the confirmation is what releases it.
         let (moved, fx) = Engine.reduce(covered, .focusConfirmed(WindowId(3)))
         #expect(moved.motion.mayPlace(on: monitor))
         #expect(EngineFix.hasEffect(fx) { if case .setFrame = $0 { return true } else { return false } })
     }
 
-    /// Focusing the target is what puts its app back above the pin, so it goes last.
     @Test func theFocusTheCommandAskedForIsHeldBackAndThenPaid() {
         let start = Self.overlapping()
         let (s, command) = EngineFix.run(start, [.command(.focus(.left))])
@@ -661,8 +598,7 @@ import Testing
         #expect(settled.owedFocus.isEmpty)
     }
 
-    /// Focus on nothing waits for the pin like any focus: the fence's activation landing after the sink
-    /// would leave the keyboard on the pin while the core believes it is on nothing.
+    /// The fence's activation landing after the sink would leave the keyboard on the pin.
     @Test func focusOnNothingIsHeldBackAndThenPaid() {
         let (s, command) = EngineFix.run(Self.overlapping(),
                                          [.command(.focusWorkspace(.name(WorkspaceName("2")!)))])
@@ -675,7 +611,6 @@ import Testing
         #expect(paid.contains(.focusNothing(MonitorId(1))))
     }
 
-    /// A debt of nothing is older than any focus since, so it is dropped rather than paid over it.
     @Test func aDebtOfNothingIsDroppedOnceAWindowHasFocus() {
         var (s, _) = EngineFix.run(Self.overlapping(),
                                    [.command(.focusWorkspace(.name(WorkspaceName("2")!)))])
@@ -687,7 +622,6 @@ import Testing
         #expect(!paid.contains(.focusNothing(MonitorId(1))))
     }
 
-    /// Every exit owes it, including the one where nothing ever answered.
     @Test func aTimedOutCoverStillPaysTheFocusItOwes() {
         let start = Self.overlapping()
         let (s, _) = EngineFix.run(start, [.command(.focus(.left))])
@@ -697,8 +631,7 @@ import Testing
         #expect(Self.focuses(fx) == [WindowId(1)])
     }
 
-    /// A second answer about a pin already confirmed finds the display clear and does nothing — which
-    /// is what keeps a late poll from re-teleporting and clearing a landing wait that is still open.
+    /// A late poll must not re-teleport or clear a landing wait still open.
     @Test func aDuplicateConfirmationChangesNothing() {
         let start = Self.overlapping()
         let (s, command) = EngineFix.run(start, [.command(.focus(.left))])
@@ -711,9 +644,8 @@ import Testing
 
 extension EnginePinGateTests {
 
-    /// A 20% pin on the left and two 50% columns beside it, each window its own app — the arrangement
-    /// where the strip's near-end column genuinely overhangs the band, because 2 × 50% of the *nominal*
-    /// area does not fit in the 80% the pin leaves.
+    /// A 20% pin beside two 50% columns, each its own app: 2 × 50% of the nominal area overhangs the 80%
+    /// the pin leaves.
     static func overhanging() -> State {
         let cfg = Config(widthPresets: PresetCycle([.proportion(0.5)]))
         var s = EngineFix.booted(config: cfg)
@@ -730,12 +662,6 @@ extension EnginePinGateTests {
         return EngineFix.settle(folded, ffx)
     }
 
-    /// **A window scrolling *into* the band is the case the fence exists for**, and its current frame is
-    /// still in the clear area when the command lands — so the at-risk set has to read where the teleport
-    /// is going, not only where the windows are.
-    ///
-    /// The whole sequence, end to end: walk into the strip, to its near end, then right. That last step
-    /// moves the near column across the band, and what it must leave behind is the pin on top of it.
     @Test func aColumnScrollingIntoTheBandEndsUpUnderThePin() {
         var st = Self.overhanging()
         let pin = try! #require(st.metrics()?.pinFrame(.left))
@@ -745,24 +671,18 @@ extension EnginePinGateTests {
         }
 
         let (moved, fx) = Engine.reduce(st, .command(.focus(.right)))
-        // The fence fires on the destination, and the focus the command asked for waits behind it.
         #expect(Self.requests(fx) == [WindowId(3)])
         #expect(Self.focuses(fx).isEmpty)
         #expect(moved.owedFocus[MonitorId(1)] == .window(WindowId(2)))
 
         let settled = EngineFix.settle(moved, fx)
         let over = try! #require(settled.world.windows[WindowId(1)]?.frame)
-        // The overhang is real — 2 × 50% cannot fit in the 80% the pin leaves — and that is the point:
-        // the window is under the pin rather than not there.
         #expect(pin.intersection(over) != nil, "nothing overhangs, so this tests nothing")
         #expect(StackOrder(settled.world).isInFront(WindowId(3), of: WindowId(1)),
                 "the pin was buried by the column that scrolled behind it")
         #expect(settled.world.focusedWindow == WindowId(2), "the focus the command asked for was not paid")
     }
 
-    /// **The ask names the window about to cross the band, not only what is in it.** The near column is
-    /// still in the clear area when the command lands, so a question about the band alone is answered
-    /// *clear* on its first reading whatever the stacking.
     @Test func theAskNamesTheWindowAboutToCrossTheBand() {
         let st = Self.atTheNearEnd()
         let band = try! #require(st.metrics()?.pinFrame(.left))
@@ -776,8 +696,6 @@ extension EnginePinGateTests {
         #expect(asked == [[WindowId(1)]])
     }
 
-    /// A pin released while its own confirmation is being taken leaves nothing to ask about, and a queue
-    /// holding one nothing can answer would hold the teleport open until the deadline.
     @Test func aPinReleasedMidFenceDoesNotWedgeTheTeleport() {
         let start = Self.overlapping()
         let (gated, command) = EngineFix.run(start, [.command(.focus(.left))])
@@ -793,8 +711,7 @@ extension EnginePinGateTests {
 
 extension EnginePinGateTests {
 
-    /// Drive to the point the fence releases and no further: captures answered, cover on the glass, the
-    /// pin confirmed — but nothing landed, so the windows crossing the band are still in flight.
+    /// Up to the fence's release: nothing lands, so windows crossing the band are still in flight.
     static func confirmed(_ start: State, _ effects: [Effect]) -> State {
         var s = start
         var queue = effects
@@ -807,7 +724,7 @@ extension EnginePinGateTests {
                 case .confirmFocus(let w, _, _):
                     feedback.append(.focusChanged(w, origin: .ours))
                     feedback.append(.focusConfirmed(w))
-                default: continue                       // deliberately no `axLanded`
+                default: continue
                 }
             }
             guard !feedback.isEmpty else { return s }
@@ -821,7 +738,6 @@ extension EnginePinGateTests {
         return s
     }
 
-    /// The overhanging world, walked onto the strip's near end — the state one `focus right` gates.
     static func atTheNearEnd() -> State {
         var s = Self.overhanging()
         for command in [Command.focusPinned, Command.focus(.left)] {
@@ -831,8 +747,6 @@ extension EnginePinGateTests {
         return s
     }
 
-    /// **The fence's write is a stacking operation, not the user's answer about where they are
-    /// working.** Its echo says an app came forward; `owedFocus` is what holds the focus.
     @Test func theFencesOwnWriteDoesNotMoveTheUsersFocus() {
         let (gated, fx) = Engine.reduce(Self.atTheNearEnd(), .command(.focus(.right)))
         #expect(Self.requests(fx) == [WindowId(3)])
@@ -845,14 +759,11 @@ extension EnginePinGateTests {
         #expect(StackOrder(echoed.world).isInFront(WindowId(3), of: WindowId(1)))
     }
 
-    /// …and so a command arriving while the pin is coming forward reads the strip, not the pin. Held
-    /// keybinds land here: without it the second press resolves as *re-enter the strip* and is
-    /// swallowed, and `focus-pinned` toggles the wrong way.
+    /// A held keybind's repeats land here.
     @Test func aCommandDuringTheGateActsOnTheStripAndNotThePin() {
         let (gated, _) = Engine.reduce(Self.atTheNearEnd(), .command(.focus(.right)))
         let (echoed, _) = Engine.reduce(gated, .focusChanged(WindowId(3), origin: .ours))
 
-        // Read off the pin, `left` is the direction *away* from the strip and goes nowhere at all.
         let (again, _) = Engine.reduce(echoed, .command(.focus(.left)))
         #expect(again.world.focusedWindow == WindowId(1), "the press moved a column, not nowhere")
 
@@ -860,8 +771,6 @@ extension EnginePinGateTests {
         #expect(pinned.world.focusedWindow == WindowId(3), "the toggle went to the pin, not back")
     }
 
-    /// The debt is paid **on top of** the pin, and that write reasserts a focus the core already holds,
-    /// so the ordering is the core's to record rather than two apps' notifications to race over.
     @Test func theOwedFocusIsRecordedAsActivatedAfterThePin() {
         let (gated, fx) = Engine.reduce(Self.atTheNearEnd(), .command(.focus(.right)))
         let settled = EngineFix.settle(gated, fx)
@@ -870,8 +779,6 @@ extension EnginePinGateTests {
                 "the focus the command asked for ended up above the pin")
     }
 
-    /// **A gate speaks for its own display only.** A pin coming forward on one screen says nothing
-    /// about a focus landing on another, and stealing it would also drop the debt already owed here.
     @Test func aGateHoldsOnlyItsOwnDisplaysFocus() {
         var s = EngineFix.booted(config: Self.config)
         let (wide, _) = Engine.reduce(s, .screensChanged([
@@ -882,7 +789,6 @@ extension EnginePinGateTests {
             let (next, fx) = Engine.reduce(s, .windowCreated(EngineFix.snapshot(UInt64(raw))))
             s = EngineFix.settle(next, fx)
         }
-        // Window 4 belongs to the second display's workspace.
         let (across, xfx) = Engine.reduce(s, .command(.focusMonitor(.direction(.right))))
         s = EngineFix.settle(across, xfx)
         let (made, cfx) = Engine.reduce(s, .windowCreated(EngineFix.snapshot(4)))
@@ -890,7 +796,6 @@ extension EnginePinGateTests {
         let (home, hfx) = Engine.reduce(s, .command(.focusMonitor(.direction(.left))))
         s = EngineFix.settle(home, hfx)
 
-        // A pin on display 1, with window 2 standing over its band, and a gate open there.
         s.world.setFocus(WindowId(3))
         let (pinned, pfx) = Engine.reduce(s, .command(.pin(.left)))
         s = EngineFix.settle(pinned, pfx)
@@ -905,9 +810,6 @@ extension EnginePinGateTests {
         #expect(jumped.owedFocus[MonitorId(1)] == owed, "and it did not overwrite the debt owed here")
     }
 
-    /// The hold and the pay are one predicate. A focus arriving after the pin is confirmed but while a
-    /// window is still crossing the band would otherwise go out at once — putting its app back over the
-    /// pin, which is the whole thing the sequence exists to prevent.
     @Test func aFocusArrivingWhileAWindowStillCrossesTheBandWaitsToo() {
         let (gated, fx) = Engine.reduce(Self.atTheNearEnd(), .command(.focus(.right)))
         let s = Self.confirmed(gated, fx)
@@ -920,8 +822,6 @@ extension EnginePinGateTests {
         #expect(asked.owedFocus[MonitorId(1)] == .window(WindowId(3)), "the newer intent is what is owed")
     }
 
-    /// A display's cover goes with it and never reports its cross-fade, so the shape it was holding has
-    /// nothing left to release it — and a returning display is rebuilt flush with its own screen.
     @Test func aDepartedDisplayDoesNotLeaveItsCoverShapeBehind() {
         var (s, _) = EnginePinCoverTests.pinnedWorld()
         s.world.setFocus(WindowId(2))

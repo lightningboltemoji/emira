@@ -1,79 +1,41 @@
 import EmiraCore
 import EmiraMotion
 
-// The schema as a table you can enumerate, rather than one that exists only by being run.
-//
-// One entry per setting, and four consumers off the one list: the reader runs it
-// (`ConfigSyntax.swift`), the writer renders from it, `emira config explain` prints it, the settings
-// window lays it out. What it replaced was a reader of straight-line statements with a hand-maintained
-// example document beside it — the same facts written down twice, one of which could silently drift.
-//
-// **Presentation metadata belongs on the entry.** A section, an order, an advanced-or-not are facts
-// about the setting rather than about AppKit, and the alternative is a second list drifting from this
-// one exactly the way the example did. What stays out is anything a *frame* needs: no colours, no
-// widths, no view types, and nothing here imports a framework.
-//
-// **What the table deliberately does not describe**: `outer-gap` (one value with five spellings),
-// `[keys]` (an open table whose names the user invents), `[[window-rules]]` (repeating, ordered,
-// cross-validated) and `[[display]]` (a partial `[layout]` per display). Each is read by a function
-// named for it in `ConfigSyntax.swift` — forcing them in here would produce a worse GUI, not a better
-// schema.
-//
-// **They are still a list.** `bespoke` is the four of them, carrying what a consumer needs to place
-// one: a label, a sentence, the section it belongs to, the block the generated document writes, and a
-// fragment that sets it to something its default is not. A surface the table cannot describe is a
-// surface every consumer would otherwise name by hand — and one that no consumer names by hand is
-// invisible rather than deliberate, which is what `outer-gap` was.
+// Presentation metadata (a section, an order, advanced or not) belongs on the entry. Anything a frame
+// needs (colours, widths, view types) stays out, and nothing here imports a framework.
 
-/// One setting the config file may carry: how it is spelled, what it means, what a legal value is, and
-/// how that value crosses between the file and a `Config` field.
 public struct Setting: Sendable {
 
-    /// The dotted key, spelled the way the file spells it: `"layout.column-gap"`.
     public let key: String
-    /// The setting's name in prose, or on a control's label.
     public let label: String
-    /// One sentence: what it does. Printed by `explain`, shown under the control, and written into the
-    /// generated document as the key's comment — three readers, so it stays a sentence.
+    /// One sentence, since `explain`, the settings window and the generated document all print it.
     public let help: String
-    /// What a legal value is, in the terms a diagnostic and a control both need.
     public let kind: Kind
-    /// Which group it belongs to — the order a window shows them in, and the order the document runs.
     public let section: Section
     /// A dial rather than a preference: behind a disclosure, not on the main surface.
     public let isAdvanced: Bool
 
-    /// The two halves of `access`, kept as closures because the table is one array and the values it
-    /// moves are of different types. `read` takes the key a complaint should name.
+    /// Closures, since one array holds settings of every type. `read` takes the key a complaint names.
     private let read: @Sendable (TOMLValue, String, inout Config) throws -> Void
     private let render: @Sendable (Config) -> TOMLValue
 
-    /// Validate a value the file carried and write it into `config`.
     func apply(_ value: TOMLValue, _ config: inout Config) throws { try read(value, key, &config) }
 
-    /// The same, for this setting written under another name — a `[[display]]` block spells
-    /// `layout.column-gap` as `column-gap` — so a complaint names the key the line carries.
+    /// For a `[[display]]` block, which spells `layout.column-gap` as `column-gap`.
     func apply(_ value: TOMLValue, spelled name: String, _ config: inout Config) throws {
         try read(value, name, &config)
     }
 
-    /// This setting's value in `config`, spelled as the file spells it — what `ConfigDocument.set`
-    /// takes, and what the generated document shows.
     public func value(in config: Config) -> TOMLValue { render(config) }
 
-    /// What this setting is when the file says nothing about it.
     public var defaultValue: TOMLValue { render(Config()) }
 
-    /// Whether `config` leaves this setting alone. A writer unsets a key rather than writing this back:
-    /// a file saying what the default already says is a file that pins it against ever changing.
     public func isDefault(in config: Config) -> Bool { isDefault(render(config)) }
 
-    /// Whether writing `value` down would only repeat what emira already does.
     public func isDefault(_ value: TOMLValue) -> Bool {
         value.spelled == defaultValue.spelled
     }
 
-    /// The common case: a key that is one `Config` field, moved by a codec.
     init<Value>(_ key: String, _ field: WritableKeyPath<Config, Value> & Sendable, _ codec: Codec<Value>,
                 label: String, help: String, section: Section, advanced: Bool = false) {
         self.init(key, codec, label: label, help: help, section: section, advanced: advanced,
@@ -81,8 +43,7 @@ public struct Setting: Sendable {
                   set: { $0[keyPath: field] = $1 })
     }
 
-    /// The general case: a key that is one *coordinate* of a field. Only the springs need it — a
-    /// stiffness is not a `SpringParams`, and writing one has to say what happens to the other half.
+    /// For a key that is one coordinate of a field, as a spring's stiffness is.
     init<Value>(_ key: String, _ codec: Codec<Value>, label: String, help: String, section: Section,
                 advanced: Bool = false,
                 get: @escaping @Sendable (Config) -> Value,
@@ -100,20 +61,12 @@ public struct Setting: Sendable {
 
 extension Setting {
 
-    /// What a legal value is. **One case per shape of control, never per setting** — a case serving a
-    /// single key is the sign the table has stopped paying for itself.
     public enum Kind: Equatable, Sendable {
-        /// `true` or `false`.
         case toggle
-        /// A number, with the floor it may not go under and the unit it is counted in.
         case number(Bound, unit: Unit)
-        /// One word from a fixed vocabulary, listed as the file spells them.
         case choice([String])
-        /// A list of sizes on `width-presets`' scale.
         case sizeList
 
-        /// What a legal value is, in one line: the sentence `explain` prints and the note the generated
-        /// document carries. Derived from the case, so a new bound or a new enum case says so for free.
         public var legend: String? {
             switch self {
             case .toggle:
@@ -130,9 +83,7 @@ extension Setting {
         }
     }
 
-    /// A number's floor. Two spellings rather than one range, because the two refusals read
-    /// differently — a gap of zero is a gap, a spring of zero is not a spring — and the sentence the
-    /// user reads is the product.
+    /// Two cases, not one range: a gap of zero is a gap, but a spring of zero isn't a spring.
     public enum Bound: Equatable, Sendable {
         case atLeast(Double)
         case greaterThan(Double)
@@ -144,7 +95,6 @@ extension Setting {
             }
         }
 
-        /// The complaint a value under the floor produces, and the clause `explain` prints.
         public var requirement: String {
             switch self {
             case .atLeast(let minimum):
@@ -155,11 +105,9 @@ extension Setting {
         }
     }
 
-    /// What a number counts — the suffix beside a field, and a clause of `explain`'s sentence.
     public enum Unit: Equatable, Sendable {
         case points
         case seconds
-        /// A ratio or a physical constant: a number that counts nothing.
         case bare
 
         var clause: String? {
@@ -171,14 +119,8 @@ extension Setting {
         }
     }
 
-    /// The groups a settings window shows, in the order it shows them. `keys` and `windowRules` carry
-    /// no *settings* on purpose: they are two of the four surfaces the table cannot describe, and they
-    /// are on `bespoke` instead — naming them here is what keeps a window's list of sections one list
-    /// rather than "the schema's, plus two".
-    ///
-    /// **There is no springs section.** The four spring tables are eight advanced dials of `animation`:
-    /// a section whose every entry is advanced opens on nothing but a disclosure triangle, which is a
-    /// tab that says the settings are elsewhere.
+    /// `keys` and `windowRules` hold no settings, only bespoke surfaces, so a window's sections are one
+    /// list. No springs section: one whose every entry is advanced would open on a bare disclosure.
     public enum Section: String, CaseIterable, Sendable {
         case layout, focus, mouse, animation, guide, keys, windowRules
 
@@ -195,76 +137,41 @@ extension Setting {
         }
     }
 
-    /// The dotted `[table]` the key is written under — everything before its last segment. Public
-    /// because it is what groups a settings panel's rows: a section that spans two tables is one the
-    /// tab's own title cannot describe.
     public var table: String {
         let segments = key.split(separator: ".")
         return segments.dropLast().joined(separator: ".")
     }
 
-    /// The key as it is written *inside* its table, which is the only part a line carries.
     var name: String { String(key.split(separator: ".").last ?? "") }
 }
 
-/// A config surface the table cannot describe: what it is called, where it belongs, why it is here
-/// rather than in `settings`, and the block the generated document writes for it.
-///
-/// **Not a `Setting` with holes in it.** Each of the four fails a requirement of the table — one value
-/// with five spellings, a table of invented names, an ordered repeating block — so none of them has
-/// the `(read, write, default)` triple every entry rests on. What they *do* share is being
-/// something a consumer has to place: the document has to write it, the coverage test has to name it,
-/// and a settings window has to either edit it or say why it doesn't. That much is a list.
 public struct Bespoke: Sendable {
 
-    /// The dotted key, or the table's name — spelled the way the file spells it: `"layout.outer-gap"`,
-    /// `"keys"`, `"window-rules"`.
     public let key: String
-    /// The surface's name in prose, or on a control's label.
     public let label: String
-    /// One sentence: what it does. Shown under a control, exactly as a `Setting`'s is.
     public let help: String
-    /// Which group it belongs to.
     public let section: Setting.Section
-    /// The key this is written directly after, or `nil` to follow every setting in its table.
-    ///
-    /// **One field, so the document and the panel cannot disagree about where it goes.** Outer gaps
-    /// belong beside the two other gaps rather than after the preset lists, and that is a fact about
-    /// the setting rather than about either surface — spelling it twice is how the two orders would
-    /// come to differ.
+    /// The key it's written directly after, or `nil` to follow every setting in its table. One field, so
+    /// the document and the settings window can't place it differently.
     public let after: String?
-    /// Why the table cannot carry it. The reason is data rather than a comment because it is the
-    /// answer to the only question this list ever provokes.
     public let reason: String
 
-    /// The block the generated document carries — hand-written prose, for the reason its reader is
-    /// hand-written. Parsed by the test that pins the document, so a spelling that stopped being legal
-    /// fails the suite rather than misleading a reader.
+    /// Hand-written, and parsed by the test that pins the document, so a spelling that stopped being
+    /// legal fails the suite.
     let documentation: String
-    /// A fragment that sets this surface to something its default is not, for the test that proves
-    /// every field of `Config` is reachable from the file. Carries its own header where it needs one.
+    /// Sets the surface to something other than its default, for the test that every field of `Config`
+    /// is reachable from the file.
     let sample: String
 
-    /// The `[table]` this is written *inside*, or `nil` when it opens a header of its own. Derived from
-    /// the spelling, so where the document puts a surface is not a second decision.
     var table: String? {
         let segments = key.split(separator: ".")
         return segments.count > 1 ? segments.dropLast().joined(separator: ".") : nil
     }
 }
 
-//
-// What makes one entry serve the reader and the writer both: a codec knows what a legal value is, how
-// to take one out of the file, and how to put one back. Every read here goes through
-// `ConfigSyntax.swift`'s typed readers rather than restating them, so a table-driven setting and a
-// bespoke one refuse the same value with the same sentence.
-
-/// How one kind of value crosses between a line of the file and a field of `Config`.
 struct Codec<Value: Sendable>: Sendable {
-    /// What a legal value is. Handed to the entry, so the control and the diagnostic are built from
-    /// one description rather than from two that agree today.
     let kind: Setting.Kind
-    /// Validate a value the file carried. `key` is used only to name it in a complaint.
+    /// The `String` is the key a complaint names.
     let read: @Sendable (TOMLValue, String) throws -> Value
     let write: @Sendable (Value) -> TOMLValue
 }
@@ -276,13 +183,10 @@ extension Codec where Value == Bool {
 }
 
 extension Codec where Value == Double {
-    /// A number that may sit on its floor.
     static func number(atLeast minimum: Double, unit: Setting.Unit) -> Codec {
         number(.atLeast(minimum), unit)
     }
 
-    /// A number that may not. Spelled separately from `atLeast` rather than as one range, because the
-    /// two refusals read differently and the sentence the user gets is the whole point of the split.
     static func number(greaterThan exclusive: Double, unit: Setting.Unit) -> Codec {
         number(.greaterThan(exclusive), unit)
     }
@@ -302,8 +206,6 @@ extension Codec where Value == Double {
 }
 
 extension Codec where Value == Int {
-    /// A count. Read through the same reader every other number goes through and then rounded, because
-    /// the grammar has one numeric type and a count of columns is not a fraction of one.
     static func count(atLeast minimum: Int) -> Codec {
         let bound = Setting.Bound.atLeast(Double(minimum))
         return Codec(kind: .number(bound, unit: .bare),
@@ -320,9 +222,6 @@ extension Codec where Value == Int {
 }
 
 extension Codec where Value: RawRepresentable & CaseIterable, Value.RawValue == String {
-    /// One word from a fixed vocabulary. **The type is the vocabulary**: the legal words are read off
-    /// `allCases`, so a new enum case is accepted, named in the diagnostic and offered by a control
-    /// with nothing here to update.
     static var word: Codec {
         Codec(kind: .choice(Value.allCases.map(\.rawValue)),
               read: { try TOMLTable.word($0, key: $1) },
@@ -339,10 +238,8 @@ extension Codec where Value == PresetCycle {
 }
 
 extension PresetSize {
-    /// The single number a file spells this size as. The scale carries the case rather than the
-    /// notation — anything ≤ 1 reads back as a proportion — so a `.fixed` below one point is the one
-    /// value that could not survive the round trip. No cycle holds one: a one-point column is not a
-    /// thing anyone writes, and every size that came *from* a file is on the right side of the line.
+    /// A `.fixed` under one point is the one size that can't survive the round trip, since anything
+    /// ≤ 1 reads back as a proportion. No file produces one.
     fileprivate var written: Double {
         switch self {
         case .proportion(let fraction): return fraction
@@ -352,21 +249,12 @@ extension PresetSize {
 }
 
 // A value from a word
-//
-// The codec run backwards from *text* rather than from TOML — what a command line hands over, and what
-// a text field in a window will. The validation stays the codec's: the word is built into the value the
-// kind expects and refused by the same reader, so a bound is checked once and complains once.
 
 extension Setting {
 
-    /// Read a value written the way an argument writes one — `8`, `true`, `adopt`, `0.5, 1` — rather
-    /// than the way a line of the file does.
-    ///
-    /// A word that cannot be read as this setting's kind is built as a string on purpose: "must be a
-    /// number, not a string" is already the right complaint, and it is already written down.
-    ///
-    /// - Throws: `ConfigSyntaxError`, whose `message` is the complaint without a line — this value came
-    ///   from an argument, so there is no line to name.
+    /// A value as an argument writes it (`8`, `true`, `0.5 1`), checked by this setting's own codec. A
+    /// word that isn't this kind is passed on as a string, since "must be a number, not a string" is
+    /// already the right complaint.
     public func value(from text: String) throws -> TOMLValue {
         let value = kind.value(from: text)
         var scratch = Config()
@@ -377,7 +265,6 @@ extension Setting {
 
 extension Setting.Kind {
 
-    /// `text` as the value this kind expects, or as a string when it cannot be read that way.
     func value(from text: String) -> TOMLValue {
         let text = Self.unquoted(text)
         switch self {
@@ -401,8 +288,7 @@ extension Setting.Kind {
         Double(text).map(TOMLValue.number) ?? .string(text)
     }
 
-    /// A word with the quotes the file wants stripped off. The file spells a word `"adopt"`, and a
-    /// shell eats those quotes on the way past — so the word arrives both ways and means the same one.
+    /// A shell eats the quotes the file wants, so a word arrives both ways.
     private static func unquoted(_ text: String) -> String {
         guard let first = text.first, let last = text.last, text.count >= 2, first == last,
               first == "\"" || first == "'"
@@ -411,29 +297,20 @@ extension Setting.Kind {
     }
 }
 
-/// Every setting emira has, in the order it is read and the order it is shown.
+/// `settings` runs in the order the document writes them and a window shows them.
 public enum ConfigSchema {
 
     public static let settings: [Setting] =
         layout + focus + mouse + animation + motionBlur + springs + pinch + guide
 
-    /// The setting spelled `key`, or `nil` when the schema has no such key — which the sections it
-    /// doesn't describe are also on the wrong side of: `[keys]`, `[[window-rules]]` and `[[display]]`
-    /// are edited as blocks, not as one value at a time.
+    /// `nil` for the bespoke surfaces too, which are edited as blocks rather than one value at a time.
     public static func setting(for key: String) -> Setting? {
         settings.first { $0.key == key }
     }
 
-    /// The `[table]`s the settings are written under. Declared-but-empty is legal, so the reader has to
-    /// accept the header itself and not only the keys beneath it — `[layuot]` contributes no key.
     static let tables: Set<String> = Set(settings.map(\.table))
 
-    /// The four surfaces the table cannot describe, in the order the document writes them.
-    ///
-    /// Every consumer that walks `settings` has to decide what to do about these, and before this list
-    /// existed each of them decided by hand: the document placed three named constants, the coverage
-    /// test spelled three fragments into a string, and the settings window did nothing at all — which
-    /// is how `outer-gap` came to have no editor without anyone choosing that.
+    /// In the order the document writes them.
     public static let bespoke: [Bespoke] = [
         Bespoke(key: "layout.outer-gap",
                 label: "Outer gaps",
@@ -489,12 +366,8 @@ public enum ConfigSchema {
                 """),
     ]
 
-    // The prose the four carry into the generated document. Here rather than beside the renderer
-    // because it is the *entry's* — a `Setting` carries its own sentence for the same reason, and a
-    // block kept next to the code that prints it is a block that can be printed for a surface the
-    // schema no longer has.
+    // Each surface's prose for the generated document, kept with its entry as a `Setting`'s sentence is.
 
-    /// One logical value with five spellings, so no single entry can carry it.
     private static let outerGapBlock = """
     # Points of margin held clear at the edges of the working area. Not a strut: a strut is forbidden
     # ground, an outer gap is empty at rest and crossed in motion.
@@ -507,7 +380,6 @@ public enum ConfigSchema {
     outer-gap-top = 0
     """
 
-    /// The one open table: its key names are invented by whoever writes the file.
     private static let keysBlock = """
     # The one open table: its names are chords you invent, and its values are commands spelled exactly
     # as the CLI spells them. Nothing is bound by default — registering a hotkey takes that chord from
@@ -529,7 +401,6 @@ public enum ConfigSchema {
     fn-h = "focus left"
     """
 
-    /// The one repeating table — written out twice, because repeating is the thing to show.
     private static let windowRulesBlock = """
     # A list, so the header repeats, and the only place order in the file means anything: every matching
     # rule applies, top to bottom, later ones overriding earlier ones field by field. A rule has to both
@@ -573,7 +444,6 @@ public enum ConfigSchema {
     float = true
     """
 
-    /// The other repeating table — a partial `[layout]` per display.
     private static let displayBlock = """
     # A display laid out differently from the rest. One block per display, each setting only what it
     # disagrees with [layout] about — column-gap, window-gap and outer-gap, spelled as [layout] spells
@@ -642,23 +512,19 @@ public enum ConfigSchema {
                 label: "System focus events",
                 help: "Which focus changes emira did not cause it honours.", section: .focus),
 
-        // Beside `system-events` rather than under `[mouse]`: it is another source of focus changes,
-        // and what a reader needs to find is "the things that move focus".
+        // In `[focus]` rather than `[mouse]`: it's another source of focus changes.
         Setting("focus.follows-mouse", \.focusFollowsMouse, .toggle,
                 label: "Focus follows the mouse",
                 help: "Focus a window when the pointer crosses into it.",
                 section: .focus),
 
-        // Under `[focus]` and not an appearance table of its own: it is what *unfocused* looks like,
-        // and the thing a reader is hunting for is "the ways emira shows you where focus is".
+        // In `[focus]`: it's one of the ways emira shows where focus is.
         Setting("focus.unfocused-opacity", \.unfocusedOpacity, .number(atLeast: 0, unit: .bare),
                 label: "Unfocused opacity",
                 help: "How opaque an unfocused window looks; 1 is off, and below it the desktop shows "
                     + "through.",
                 section: .focus),
 
-        // The other half of one material: `unfocused-opacity` is how much of the desktop shows, this
-        // is what the desktop showing through looks like.
         Setting("focus.unfocused-blur", \.unfocusedBlur, .number(atLeast: 0, unit: .points),
                 label: "Unfocused blur",
                 help: "How blurred the desktop behind an unfocused window is; 0 is off, opacity 1 "
@@ -666,9 +532,6 @@ public enum ConfigSchema {
                 section: .focus),
     ]
 
-    /// The pointer plane. `hide` is also a *capability* — the shell clamps it off when macOS cannot do
-    /// what it asks for, exactly as it clamps `animation.transition` — while `follows-focus` is public
-    /// API throughout and nothing clamps it.
     private static let mouse: [Setting] = [
         Setting("mouse.hide", \.hidesCursor, .toggle,
                 label: "Hide the pointer",
@@ -720,9 +583,8 @@ public enum ConfigSchema {
                 section: .animation),
     ]
 
-    /// A preference and a dial, both in `[animation]` itself: a sub-table with one row on the main
-    /// surface would split the section into sub-tabs (`ControlSlab`), which is a place to go for one
-    /// slider. Both are read by the presentation plane alone.
+    /// In `[animation]` itself: a sub-table with one row on the main surface would get a sub-tab of its
+    /// own for one slider.
     private static let motionBlur: [Setting] = [
         Setting("animation.motion-blur", \.motionBlur.shutter, .number(atLeast: 0, unit: .bare),
                 label: "Motion blur",
@@ -735,9 +597,7 @@ public enum ConfigSchema {
                 section: .animation, advanced: true),
     ]
 
-    /// The two guides, a table each, of which the reducer reads one key. Labels are short because the
-    /// group a row is written under says which guide it belongs to; `width` is a bare fraction, and one
-    /// over 1 is clamped by the geometry rather than refused — `Bound` has floors and no ceilings.
+    /// Labels are short because the group a row sits under names its guide.
     private static let guide: [Setting] = [
         Setting("guide.preview.enabled", \.guide.preview.enabled, .toggle,
                 label: "Enabled", help: "Show a minimap of the strip when the desktop changes.",
@@ -782,16 +642,13 @@ public enum ConfigSchema {
                 section: .guide),
     ]
 
-    /// The keys every guide answers with the same sentence — where it sits, how much of the screen it
-    /// may take, how far it is held off the edge, and how long it stays. `enabled` is not among them:
-    /// both guides carry the key, and what a reader needs to know about it is which guide it turns on.
+    /// The keys every guide answers with the same sentence. Not `enabled`, whose sentence names its
+    /// guide.
     private enum GuideKey: String {
         case position, width, gap, duration
     }
 
-    /// One of those keys, asked of one guide's table. Written once and asked twice, for the springs'
-    /// reason — and by key rather than by table, because the two guides are not the same shape: one
-    /// draws pictures and the other sets type, so only `GuideTable` is common to both.
+    /// By key rather than by table, since the two guides share only `GuideTable`.
     private static func guide<Table: GuideTable>(
         _ key: GuideKey, of name: String,
         _ table: WritableKeyPath<Config, Table> & Sendable
@@ -825,16 +682,12 @@ public enum ConfigSchema {
         }
     }
 
-    /// The four spring tables, one sub-schema: they differ in which motion they drive and in nothing
-    /// else, so four special cases would be four chances to fix a bug twice.
     private static let springs: [Setting] =
         spring("scroll", \.scrollSpring, "Scroll", "the viewport scroll")
         + spring("resize", \.resizeSpring, "Resize", "a column's width")
         + spring("movement", \.moveSpring, "Movement", "a window the strip rearranged")
         + spring("glide", \.glideSpring, "Glide", "a trackpad scroll after the lift")
 
-    /// `[animation.pinch]`: the shape of `workspace = "pinch"`, and inert under `slide`. Advanced, as the
-    /// springs are, and for their reason — a table of dials for one motion.
     private static let pinch: [Setting] = [
         Setting("animation.pinch.depth", \.pinch.depth, .number(atLeast: 0, unit: .points),
                 label: "Pinch depth",
@@ -857,11 +710,8 @@ public enum ConfigSchema {
                 section: .animation, advanced: true),
     ]
 
-    /// The two keys an `[animation.<motion>]` table carries.
-    ///
-    /// **A spring is spelled `(k, ζ)` here, so each key holds the other coordinate when it is written.**
-    /// A file that stiffens the scroll and says nothing about damping means the spring it had, stiffer —
-    /// not one whose `c` stood still while `ζ` fell off to a scroll that never settles.
+    /// Each key holds the other coordinate when it's written, so a file that stiffens a spring and says
+    /// nothing of damping keeps its `ζ`, not its `c`.
     private static func spring(_ motion: String, _ field: WritableKeyPath<Config, SpringParams> & Sendable,
                                _ title: String, _ drives: String) -> [Setting] {
         let table = "animation.\(motion)"

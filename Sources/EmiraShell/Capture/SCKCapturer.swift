@@ -4,74 +4,25 @@ import Foundation
 import ScreenCaptureKit
 import EmiraCore
 
-// The `SurfaceCapturer` that talks to ScreenCaptureKit.
+// `SCContentFilter(desktopIndependentWindow:)` films a window's own surface at full size, on screen or
+// not, occluded or not, which is what makes a parked window capturable at all. The base is
+// `SCContentFilter(display:excludingWindows:)`, and its holes and the cover's stand-ins must be one set,
+// or a window shows twice, frozen and sliding.
 //
-// Two filters, and the difference between them is the whole trick:
+// Stills are taken one at a time, in the order asked: the window server serialises screenshots, and
+// overlapping them only slows each one.
 //
-//  · `SCContentFilter(desktopIndependentWindow:)` captures a window's *own surface*, at full size,
-//    on screen or not, occluded or not — which is what makes a parked column, sitting at its 1 px
-//    sliver, capturable at all. A screen-region capture could never do this.
-//  · `SCContentFilter(display:excludingWindows:)` captures the display *minus* the windows we are about
-//    to animate. The base's holes and the cover's stand-ins are one set: a window excluded that nothing
-//    draws appears twice, once frozen and once sliding, and a scoped window the content read never
-//    named appears once, frozen, while the strip travels around it.
-//
-// A window still comes back at the resolution its window is drawn at, whatever display filmed it, and holds
-// that window and the children inside its frame — never its parent (`surfaceShot`).
-//
-// The base excludes our own overlay too: it is a real window kept ordered-in at `alpha 0`, and capturing
-// the base through it would be a feedback loop. One `processID` comparison closes that.
-//
-// And it excludes **everything that composites above the cover** — the menu bar, the Dock, a notification
-// banner. Those draw over the cover whatever it holds, so a copy of them inside it can only double with
-// the live one. Dropping them is what lets the cover be the whole display (`Overlay`) rather than stop at
-// the struts, which is what lets a stand-in's shadow reach past the working area the way a real window's
-// does. `SCWindow.windowLayer` is the same number as `NSWindow.level`, so `Overlay.level` is the cut.
-//
-// And it excludes the windows management has just let go of. AX destroys a window's element before the
-// window server has finished fading it out, and the close that let it go is very often the edit opening
-// this cover — so a base photographed in between would carry the window frozen under the layers
-// closing ranks over it. Those numbers arrive as `BaseRequest.departed`: a hole, and nothing to film.
-// So do the parked windows a tarp is drawing over (`BaseRequest.concealed`), or a cover would show the
-// nubs the desktop around it hides.
-//
-// **The batch is taken one capture at a time, and that is the fast path.** The window server serializes
-// screenshot requests, so overlapping them hides nothing — and worse, inflates each one: ~25 ms taken
-// alone against ~41 ms with anything else in flight, which is 1.55–1.90× on the batch and grows under
-// CPU load. Two in flight pays that in full, so there is no concurrency width to tune, only overlap to
-// avoid. **The scope size is most of the latency** — ~50 ms a window on a 5K display, for a 2500×2750 px
-// still, less for a smaller one — so the order a batch is filmed in decides what the gate waits behind.
-//
-// **A window kept out of capture is not filmed**: ScreenCaptureKit answers for it with a clear image, and a
-// clear stand-in is a window gone. The window server says which these are, once per batch, and each is
-// drawn as a card instead (`WindowCard`) — on the main actor, where its app's icon and appearance are.
-//
-// Pieces are handed back as they land rather than as a batch, and in request order — which is the
-// caller's policy, not ScreenCaptureKit's enumeration order: a cover gated on the base alone
-// (`CoverMode.standsIn`) waits for one capture rather than all of them, and the extend gate acks per
-// window. The base is captured before any window because it is the gate — no layer can be raised until
-// it lands.
-//
-// **A base cuts every batch asked for in its turn** (`baseCuts`). A scan adopting a desktop is a window
-// per event and a batch per window, all before the cover is up, and a base cut only for the first batch
-// carries every other window frozen under its own sliding layer.
-//
-// None of ScreenCaptureKit's descriptor types are `Sendable`, so everything derived from one content
-// fetch shares an isolation region. Hence free functions at file scope (isolation propagates into nested
-// types) and `nonisolated(unsafe)` on the base filter — narrow and true, since it is built at the send
-// site, never stored or mutated. The window filters need none: nothing reaches for them off this task.
+// ScreenCaptureKit's descriptors aren't `Sendable`, so everything derived from one content fetch shares
+// an isolation region: hence free functions at file scope, where a `@MainActor` type's isolation can't
+// reach, and `nonisolated(unsafe)` on a filter built at its send site and never stored.
 
-/// Captures window surfaces and the desktop beneath them via ScreenCaptureKit.
 @MainActor
 public final class SCKCapturer: SurfaceCapturer {
 
-    /// The display the base is captured from — the one the overlay covers and the strip is laid out on.
     private let displayId: CGDirectDisplayID
-    /// The display's backing scale, so the base is captured at native pixel resolution. A 1× base under a
-    /// 2× cover is soft. Window stills need no scale: each comes back at the one its window is drawn at.
+    /// For the base; a window still comes back at its window's own scale.
     private let scale: CGFloat
 
-    /// One batch as it was asked for, waiting for the end of the turn.
     private struct Order {
         let requests: [CaptureRequest]
         let base: BaseRequest?
@@ -79,11 +30,10 @@ public final class SCKCapturer: SurfaceCapturer {
         let done: @MainActor () -> Void
     }
 
-    /// The batches asked for this turn. Non-empty exactly while a flush is scheduled.
+    /// Non-empty exactly while a flush is scheduled.
     private var queued: [Order] = []
 
-    /// Windows whose children were once what kept a still from being their frame (`SurfaceStill.needsAlone`),
-    /// filmed alone from then on, so the retake is paid once rather than in every cover. Never pruned: a
+    /// Filmed alone from now on, so the retake is paid once rather than in every cover. Never pruned: a
     /// number reused by another window costs that window its sheets, never a wrong still.
     private var alone: Set<CGWindowID> = []
 
@@ -95,8 +45,8 @@ public final class SCKCapturer: SurfaceCapturer {
     public func capture(_ requests: [CaptureRequest], base: BaseRequest?,
                         piece: @escaping @MainActor (CapturePiece) -> Void,
                         done: @escaping @MainActor () -> Void) {
-        // A grab is a task, which starts once this turn is over — so letting the rest of the turn's batches
-        // say what the base has to cut costs nothing.
+        // A grab is a task, which starts once this turn is over anyway, so the rest of the turn's batches
+        // can say what the base has to cut.
         if queued.isEmpty { Task { self.flush() } }
         queued.append(Order(requests: requests, base: base, piece: piece, done: done))
     }
@@ -108,8 +58,7 @@ public final class SCKCapturer: SurfaceCapturer {
         for (order, cut) in zip(orders, cuts) { run(order, cutting: cut) }
     }
 
-    /// One batch's grab, in flight beside any other batch's. Only the base's holes are pooled across the
-    /// turn.
+    /// Only the base's holes are pooled across the turn.
     private func run(_ order: Order, cutting cut: Set<CGWindowID>) {
         let numbers = Dictionary(order.requests.map { ($0.number, $0.id) },
                                  uniquingKeysWith: { first, _ in first })
@@ -146,7 +95,6 @@ public final class SCKCapturer: SurfaceCapturer {
 
     private func filmAlone(_ number: CGWindowID) { alone.insert(number) }
 
-    /// The card a window kept out of capture stands in as. No corner reading: none was taken.
     private func card(for refusal: Refusal) -> CapturedSurface? {
         let app = refusal.pid.flatMap { NSRunningApplication(processIdentifier: $0) }
         return WindowCard.image(size: refusal.frame.size, scale: refusal.scale, title: refusal.title, app: app)
@@ -154,9 +102,8 @@ public final class SCKCapturer: SurfaceCapturer {
     }
 }
 
-/// What each base asked for in one turn must cut. A batch opening a cover is grown by every batch after
-/// it until the next one opens another, all before it is raised — so its base cuts their windows as well
-/// as its own. Empty for a batch that takes no base.
+/// A batch opening a cover is grown by every batch after it until the next opens another, all before
+/// it's raised, so its base cuts their windows too: a scan adopting a desktop is a batch per window.
 func baseCuts(_ batches: [(numbers: [CGWindowID], opensCover: Bool)]) -> [Set<CGWindowID>] {
     var cuts = Array(repeating: Set<CGWindowID>(), count: batches.count)
     var opening: Int?
@@ -167,19 +114,13 @@ func baseCuts(_ batches: [(numbers: [CGWindowID], opensCover: Bool)]) -> [Set<CG
     return cuts
 }
 
-//
-// File scope on purpose: nested inside a `@MainActor` type these would inherit its isolation, and a
-// main-actor-isolated child-task closure cannot take ownership of the filter it was handed.
-
-/// One window's still and where it was taken from. `frame` is `SCWindow.frame`: CG global top-left
-/// space, the same space `EmiraCore` uses, so no conversion. The Y-flip happens later, at the overlay.
+/// `frame` is `SCWindow.frame`, already in core coordinates.
 private struct Shot: Sendable {
     let number: CGWindowID
     let still: SurfaceStill
     let frame: Rect
 }
 
-/// A window the window server keeps out of capture, and what its card needs: where, how dense, and whose.
 private struct Refusal: Sendable {
     let number: CGWindowID
     let frame: Rect
@@ -188,25 +129,15 @@ private struct Refusal: Sendable {
     let pid: pid_t?
 }
 
-/// One thing the batch produced, handed to `deliver` the moment it lands rather than with the rest.
 private enum Piece: Sendable {
     case window(Shot)
     case refused(Refusal)
     case base(CGImage)
 }
 
-/// Fetch the shareable content once, then fan the captures out, handing each back as it lands.
-///
-/// One `SCShareableContent` read, because it is a window-server round trip and one per window would put
-/// the enumeration cost back at the head of the transition.
-///
-/// `windows` is both lists at once — what to photograph, in that order, and what the base has to have a
-/// hole where, a cover belonging to one display — plus `base.departed` and `cut` (`baseCuts`), which are
-/// holes and nothing more.
-///
-/// **The read is `onScreenWindowsOnly` until it comes up short.** A scoped window the read does not
-/// carry is neither photographed nor cut out of the base, and stands frozen in it for the whole cover;
-/// the long read costs ~10 ms, so it is asked for only when the short one is missing one of `windows`.
+/// One content read for the batch, `onScreenWindowsOnly` unless that misses one of `windows`: the full
+/// read costs about 10 ms more, and a window the read doesn't carry is neither filmed nor cut from the
+/// base.
 private func grab(windows: [CGWindowID],
                   cutting cut: Set<CGWindowID>,
                   display: CGDirectDisplayID,
@@ -223,8 +154,7 @@ private func grab(windows: [CGWindowID],
                                                                            onScreenWindowsOnly: false)
         }
     } catch {
-        // Overwhelmingly: the Screen Recording grant is missing or has lapsed. `CaptureService` acks
-        // either way, so delivering nothing at all is a complete answer.
+        // Almost always a missing grant. The caller acks either way, so delivering nothing is an answer.
         return
     }
 
@@ -233,21 +163,18 @@ private func grab(windows: [CGWindowID],
     let targets = windows.compactMap { byNumber[$0] }
     let mine = ProcessInfo.processInfo.processIdentifier
     let departed = (base?.departed ?? []).union(base?.concealed ?? [])
-    // The base excludes what we are about to animate, what is still fading out, our own overlay, *and*
-    // everything that composites above the cover. See the file header.
+    // AX lets a closing window go before the window server has faded it out, so the departed are cut.
+    // Ours are too, or the base is filmed through our own windows. Anything above the cover's level
+    // composites over it anyway; `windowLayer` is `NSWindow.level`'s number.
     let chrome = Overlay.level.rawValue
     let excluded = content.windows.filter {
         wanted.contains($0.windowID) || cut.contains($0.windowID) || departed.contains($0.windowID)
             || $0.owningApplication?.processID == mine
             || $0.windowLayer > chrome
     }
-    // Only the batch that *opens* a cover takes a base: by the time one grows, the cover's other windows
-    // have teleported to their end frames, and a fresh base would carry them frozen behind their own
-    // sliding layers.
     let scDisplay = base != nil ? content.displays.first { $0.displayID == display } : nil
 
-    // Before the group, not first in it: this is the gate, and it is the one piece whose arrival time
-    // we are unwilling to leave to the scheduler. See the file header.
+    // First, since the gate waits on it.
     if let scDisplay {
         nonisolated(unsafe) let filter = SCContentFilter(display: scDisplay,
                                                          excludingWindows: excluded)
@@ -258,7 +185,7 @@ private func grab(windows: [CGWindowID],
         }
     }
 
-    // One at a time, in the order asked. See the file header: overlapping these is measurably slower.
+    // ScreenCaptureKit films a window kept out of capture as clear, so it's drawn as a card.
     let refusing = refusingCapture(targets.map(\.windowID))
     for window in targets {
         let frame = window.frame
@@ -272,7 +199,6 @@ private func grab(windows: [CGWindowID],
                 scale: scale, title: window.title ?? "", pid: window.owningApplication?.processID)))
             continue
         }
-        // A capture that failed is simply not delivered; the batch carries on without it.
         guard let still = await surfaceShot(of: window,
                                             carryingChildren: !alone.contains(window.windowID)) else {
             continue
@@ -283,9 +209,8 @@ private func grab(windows: [CGWindowID],
     }
 }
 
-/// One window's own surface at the resolution it is drawn at, as `keptStill` chooses it. `carryingChildren`
-/// keeps a sheet in its stand-in, and retakes alone a still holding the family ScreenCaptureKit films with a
-/// window.
+/// `carryingChildren` keeps a sheet in the stand-in, retaking alone a still that holds more of the family
+/// ScreenCaptureKit films with a window than its frame.
 func surfaceShot(of window: SCWindow, carryingChildren: Bool = true) async -> SurfaceStill? {
     let filter = SCContentFilter(desktopIndependentWindow: window)
     return await keptStill(of: window.frame, at: Double(filter.pointPixelScale),
@@ -299,24 +224,21 @@ func surfaceShot(of window: SCWindow, carryingChildren: Bool = true) async -> Su
     }
 }
 
-/// A window's still, and what it says about the window.
 struct SurfaceStill: Sendable {
     let image: CGImage
-    /// Pixels per point in `image`, or `nil` for a still that is not its window's frame at that scale.
+    /// `nil` for a still that isn't its window's frame at that scale.
     let scale: Double?
-    /// Whether `image` is the frame to the pixel (`isExactly`) — the size a window at rest is drawn at.
+    /// The frame to the pixel, the size a window at rest is drawn at.
     let isExact: Bool
-    /// This still's reading of its window's corner, at rest only at its frame to the pixel as well as inside
-    /// no border. A window the server animates open is drawn larger than its lagging frame, inside a clear
-    /// pixel, or both.
+    /// At rest only at the frame to the pixel and inside no border: a window the server animates open
+    /// is drawn larger than its lagging frame, inside a clear pixel, or both.
     let corner: CornerReading?
     /// Filmed with its children the window held more than its frame, and alone it did not.
     let needsAlone: Bool
 }
 
-/// The still to keep of a window at `frame`, drawn at `scale`, from `take` filming it with its children or
-/// without. A still that is not the frame is retaken alone, and kept only if that one is — anything else
-/// wrong with it (a frame read before a resize, a window still opening) is no reason to drop its sheets.
+/// A still that isn't the frame is retaken alone, and the retake kept only if it is: anything else wrong
+/// (a frame read before a resize, a window still opening) is no reason to drop its sheets.
 func keptStill(of frame: CGRect, at scale: Double, carryingChildren: Bool,
                take: (_ withChildren: Bool) async -> CGImage?) async -> SurfaceStill? {
     func still(_ image: CGImage, needsAlone: Bool) -> SurfaceStill {
@@ -335,8 +257,8 @@ func keptStill(of frame: CGRect, at scale: Double, carryingChildren: Bool,
     return retake.scale != nil ? retake : kept
 }
 
-/// Whether `pixels` draw `frame` at `scale`, each axis within `surfaceSlack` — which an opening window's
-/// lagging frame stays inside, and a still holding other windows with this one does not.
+/// An opening window's lagging frame stays within `surfaceSlack`, and a still holding other windows
+/// with this one doesn't.
 func isSurface(_ pixels: CGSize, of frame: CGRect, at scale: Double) -> Bool {
     guard scale > 0, frame.width >= 1, frame.height >= 1 else { return false }
     let want = CGSize(width: frame.width * scale, height: frame.height * scale)
@@ -344,16 +266,14 @@ func isSurface(_ pixels: CGSize, of frame: CGRect, at scale: Double) -> Bool {
         && abs(pixels.height - want.height) <= want.height * surfaceSlack
 }
 
-/// How far a still may stand from its window's frame and still be that window, per axis.
 let surfaceSlack = 0.02
 
-/// Whether `pixels` draw `frame` at `scale` to the pixel on each axis, a fractional frame rounding either way.
+/// A fractional frame may round either way.
 func isExactly(_ pixels: CGSize, of frame: CGRect, at scale: Double) -> Bool {
     abs(pixels.width - frame.width * scale) <= 1 && abs(pixels.height - frame.height * scale) <= 1
 }
 
-/// One `SCScreenshotManager` still at an explicit pixel size. `showsCursor = false` — a captured cursor
-/// would freeze mid-transition and put two pointers on screen for the length of the scroll.
+/// No cursor: a captured one would freeze mid-transition, a second pointer on screen.
 private func shot(_ filter: SCContentFilter, width: Int, height: Int) async throws -> CGImage {
     let configuration = SCStreamConfiguration()
     configuration.width = width

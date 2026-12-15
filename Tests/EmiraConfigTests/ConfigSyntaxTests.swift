@@ -4,16 +4,11 @@ import EmiraMotion
 import EmiraCore
 @testable import EmiraConfig
 
-// text → `Config`. Two layers, tested separately because they fail differently: `TOMLTable` (the
-// grammar — is this a line?) and `Config.parse` (the schema — is this a setting, and is that a legal
-// value for it?).
-//
-// The property that carries the file is that nothing is ever silently ignored, so every test below
-// that ends in a thrown error is testing the product's behaviour rather than an edge case.
+// Two layers, tested separately because they fail differently: `TOMLTable` (the grammar: is this a
+// line?) and `Config.parse` (the schema: is this a setting, and is that a legal value for it?).
 
 @Suite struct ConfigSyntaxTests {
 
-    /// Parse, failing the test with the diagnostic if it throws (which is what a human would see).
     static func parse(_ text: String, sourceLocation: SourceLocation = #_sourceLocation) throws -> Config {
         do {
             return try Config.parse(text)
@@ -23,7 +18,6 @@ import EmiraCore
         }
     }
 
-    /// The error `text` produces, or `nil` if it parsed.
     static func diagnostic(_ text: String) -> ConfigSyntaxError? {
         do {
             _ = try Config.parse(text)
@@ -49,8 +43,6 @@ import EmiraCore
         #expect(try Self.parse(text) == Config())
     }
 
-    /// Absent keys keep their default rather than resetting to zero — the property that lets a user
-    /// write down only the one thing they care about.
     @Test func anAbsentKeyKeepsItsDefault() throws {
         let config = try Self.parse("[layout]\ncolumn-gap = 12\n")
         #expect(config.columnGap == 12)
@@ -96,25 +88,18 @@ import EmiraCore
         #expect(abs(config.resizeSpring.dampingRatio - 0.8) < 1e-9)
     }
 
-    /// The one piece of cleverness in the schema, pinned: `≤ 1` is a fraction of the working width,
-    /// `> 1` is a point count. Both spellings are things a user means, and `PresetSize` already has
-    /// the two cases — so the file needs no ceremony to reach either.
     @Test func aWidthOfOneOrLessIsAProportionAndAnythingLargerIsPoints() throws {
         let config = try Self.parse("[layout]\nwidth-presets = [0.25, 1.0, 900]\n")
         #expect(config.widthPresets.presets == [.proportion(0.25), .proportion(1.0), .fixed(900)])
     }
 
-    /// Heights read the same way widths do — the same spelling, resolved against the *column* height
-    /// instead of the content width — and the two ladders are independent.
     @Test func heightPresetsParseLikeWidthsAndAreIndependentOfThem() throws {
         let config = try Self.parse("[layout]\nheight-presets = [0.25, 400]\n")
         #expect(config.heightPresets.presets == [.proportion(0.25), .fixed(400)])
-        #expect(config.widthPresets == Config().widthPresets)     // untouched
+        #expect(config.widthPresets == Config().widthPresets)
         #expect(Config().heightPresets == .defaultHeights)
     }
 
-    /// Scroll, resize and movement are separately tunable, they default to the *same* spring so nothing
-    /// moves until asked, and turning one leaves the other two alone.
     @Test func theThreeSpringsAreIndependentAndDefaultToTheSameOne() throws {
         #expect(Config().scrollSpring == Config().resizeSpring)
         #expect(Config().scrollSpring == Config().moveSpring)
@@ -131,33 +116,24 @@ import EmiraCore
         #expect(moved.resizeSpring == Config().resizeSpring)
     }
 
-    /// The trackpad's two keys. **`off` is the default**, for the reason there are no default
-    /// keybindings: a three-finger swipe is a gesture macOS already owns, and turning it on means the
-    /// user handing it over in System Settings.
     @Test func theTrackpadKeysReadBackWhatTheyPrint() throws {
         #expect(Config().trackpadScroll == .off)
         for word in TrackpadScrollMode.allCases {
             let config = try Self.parse("[mouse]\ntrackpad-scroll = \"\(word.rawValue)\"\n")
             #expect(config.trackpadScroll == word)
         }
-        // The type is the vocabulary, so a word outside it is refused by name rather than ignored —
-        // and the diagnostic lists `allCases` with nothing to keep in step.
         #expect(Self.diagnostic("[mouse]\ntrackpad-scroll = \"sideways\"\n")
                 == .badValue(line: 2, key: "mouse.trackpad-scroll",
                              message: "must be \"off\" or \"magnet\" or \"free\", not \"sideways\""))
 
-        // The direction is orthogonal to the mode: two keys rather than six words.
         #expect(Config().trackpadScrollDirection == .standard)
         for word in TrackpadScrollDirection.allCases {
             let config = try Self.parse("[mouse]\ntrackpad-scroll-direction = \"\(word.rawValue)\"\n")
             #expect(config.trackpadScrollDirection == word)
-            #expect(config.trackpadScroll == .off)               // …and neither touches the other
+            #expect(config.trackpadScroll == .off)
         }
     }
 
-    /// The glide spring is a fourth `[animation.<motion>]` table with nothing special about it — and
-    /// its default is a calculation rather than a taste: `ω = 10` is a 100 ms throw horizon, solved so
-    /// that a glide's `ln(throw/ε)/ω` settle fits inside the 1 s hold timeout at any flick speed.
     @Test func theGlideSpringIsAnOrdinarySpringTableAtASolvedDefault() throws {
         #expect(Config().glideSpring.stiffness == 100)
         #expect(abs(Config().glideSpring.naturalFrequency - 10) < 1e-9)
@@ -165,13 +141,11 @@ import EmiraCore
 
         let glided = try Self.parse("[animation.glide]\nstiffness = 225\ndamping-ratio = 1.0\n")
         #expect(glided.glideSpring.stiffness == 225)
-        #expect(glided.scrollSpring == Config().scrollSpring)      // and the other three untouched
+        #expect(glided.scrollSpring == Config().scrollSpring)
         #expect(glided.resizeSpring == Config().resizeSpring)
         #expect(glided.moveSpring == Config().moveSpring)
     }
 
-    /// The smear is two keys of `[animation]` itself: a shutter a user turns down or off, and an attack
-    /// behind the disclosure. A negative of either is refused in the schema's words.
     @Test func theMotionBlurIsAShutterAndAnAttack() throws {
         #expect(Config().motionBlur == MotionBlur(shutter: 0.5, attack: 0.05))
 
@@ -188,15 +162,13 @@ import EmiraCore
                 == .badValue(line: 2, key: "animation.motion-blur-attack", message: "must be at least 0"))
     }
 
-    /// A misspelled animation table is refused like any other unknown key: a window manager that ignores
-    /// `[animation.movemnt]` is one the user believes is broken.
     @Test func aMisspelledAnimationTableIsRefused() {
         #expect(Self.diagnostic("[animation.movemnt]\nstiffness = 1500\n")
                 == .unknownKey(line: 1, key: "animation.movemnt"))
     }
 
-    /// A spring table that sets only one of its two keys keeps the other — a file that stiffens the
-    /// scroll must not silently fall off to `ζ = 0` (an undamped spring that never settles).
+    /// A file that stiffens the scroll must not fall off to `ζ = 0`, an undamped spring that never
+    /// settles.
     @Test func aPartialSpringKeepsTheOtherConstant() throws {
         let config = try Self.parse("[animation.scroll]\nstiffness = 200\n")
         #expect(config.scrollSpring.stiffness == 200)
@@ -229,7 +201,6 @@ import EmiraCore
     }
 
     @Test func aKeyInTheWrongTableIsUnknown() {
-        // `column-gap` is real, `[animation]` is real, the combination is not.
         #expect(Self.diagnostic("[animation]\ncolumn-gap = 8\n")
                 == .unknownKey(line: 2, key: "animation.column-gap"))
     }
@@ -283,8 +254,7 @@ import EmiraCore
     }
 
     @Test func anEmptyWidthCycleIsRefused() {
-        // `PresetCycle` is *total* against an empty cycle (it answers full-width), but a file that
-        // says "cycle through nothing" is a mistake, and totality is a safety net, not a spec.
+        // `PresetCycle` answers full-width for an empty cycle, but that is a safety net, not a spec.
         #expect(Self.diagnostic("[layout]\nwidth-presets = []\n")
                 == .badValue(line: 2, key: "layout.width-presets",
                              message: "must list at least one width"))
@@ -315,15 +285,11 @@ import EmiraCore
         #expect(config.columnGap == 8)
     }
 
-    /// A `#` inside a string is not a comment — e.g. a keybinding spelled `"#" = "focus left"`, and the
-    /// reason every scan in the reader is quote-aware.
     @Test func aHashInsideAStringIsNotAComment() throws {
         let table = try TOMLTable.parse("key = \"a # b\"\n")
         #expect(table.value(at: "key")?.payload == .string("a # b"))
     }
 
-    /// Quoted keys parse: the `[keys]` table needs `"cmd-alt-h"` to be a key, and the grammar is where
-    /// that belongs.
     @Test func quotedAndDottedKeysAreRead() throws {
         let table = try TOMLTable.parse("""
         [keys]
@@ -349,9 +315,6 @@ import EmiraCore
         #expect(config.widthPresets.presets == [.proportion(0.5), .proportion(0.75)])
     }
 
-    /// The production a line-at-a-time reader cannot express: line endings and comments are legal
-    /// anywhere inside an array, and a `width-presets` long enough to want wrapping is the config that
-    /// asks for it.
     @Test func anArrayMaySpanLinesAndCarryCommentsInside() throws {
         let config = try Self.parse("""
         [layout]
@@ -366,7 +329,7 @@ import EmiraCore
     @Test func arraysNest() throws {
         let table = try TOMLTable.parse("key = [[1, 2], [3]]\n")
         // By shape rather than by value: a parsed element carries the span it was read from, which no
-        // expectation can spell and none of this is about.
+        // expectation can spell.
         guard case .array(let outer)? = table.value(at: "key")?.payload else {
             Issue.record("not an array"); return
         }
@@ -378,7 +341,7 @@ import EmiraCore
     }
 
     /// A newline straight after the opening delimiter is dropped, and a `\` that ends a line eats that
-    /// line ending and the indentation after it — the two rules that let a long string be laid out.
+    /// line ending and the indentation after it.
     @Test func multilineStringsAreRead() throws {
         let basic = try TOMLTable.parse("key = \"\"\"\nroses\nviolets\"\"\"\n")
         #expect(basic.value(at: "key")?.payload == .string("roses\nviolets"))
@@ -394,8 +357,6 @@ import EmiraCore
         #expect(quoted.value(at: "key")?.payload == .string("a\""))
     }
 
-    /// A multi-line value is one statement over several lines, which is what the span model has to
-    /// carry: an unset takes the whole thing, not the line the key was written on.
     @Test func unsettingAMultilineValueTakesEveryLineOfIt() throws {
         var document = try ConfigDocument("""
         [layout]
@@ -410,8 +371,7 @@ import EmiraCore
         #expect(document.rendered == "[layout]\ncolumn-gap = 4\nwindow-gap = 2\n")
     }
 
-    /// The full escape set, including the two Unicode forms — without them there is no way to write a
-    /// character you cannot type. A reserved escape stays a syntax error rather than the bare letter.
+    /// A reserved escape stays a syntax error rather than the bare letter.
     @Test func everyEscapeTheSpecDefinesIsRead() throws {
         let table = try TOMLTable.parse(#"key = "\b\fé\U0001F600""#)
         #expect(table.value(at: "key")?.payload == .string("\u{08}\u{0C}é\u{1F600}"))
@@ -442,7 +402,6 @@ import EmiraCore
                 == "line 2: invalid key 'column-gap\u{00A0}'")
     }
 
-    /// A control character is not content in a string or a comment, and a byte-order mark is not a key.
     @Test func controlCharactersAreRefusedAndAByteOrderMarkIsNot() throws {
         #expect(Self.diagnostic("[layout]\nx = \"a\u{07}b\"\n")?.description
                 == "line 2: a string cannot contain the control character U+0007")
@@ -453,16 +412,13 @@ import EmiraCore
         #expect(marked.columnGap == 8)
     }
 
-    /// Keys are spelled like values, both notations included — a `'…'` key is the one the reader used
-    /// to refuse while accepting the very same string on the right of the `=`.
     @Test func aLiteralStringIsAKeyToo() throws {
         let table = try TOMLTable.parse("[keys]\n'cmd-alt-h' = \"focus left\"\n")
         #expect(table.value(at: "keys.cmd-alt-h")?.payload == .string("focus left"))
     }
 
-    /// The two halves have to agree: whatever the writer spells, the reader reads back unchanged. The
-    /// cases that matter are the ones the grammar refuses raw — a control character has to leave as an
-    /// escape, or `emira config set` writes a file emira cannot open.
+    /// The cases that matter are the ones the grammar refuses raw: a control character has to leave as
+    /// an escape, or `emira config set` writes a file emira cannot open.
     @Test func everythingTheWriterSpellsTheReaderReadsBack() throws {
         let values: [TOMLValue] = [
             .string("plain"), .string("a \"b\" \\c"), .string("a\nb"), .string("a\tb"),
@@ -494,21 +450,15 @@ import EmiraCore
         }
     }
 
-    /// `a = { b = 1 }` and `[a]` + `b = 1` say the same thing, so the schema reaches `a.b` either way —
-    /// an inline table written as a whole statement is a table of the document, not a value standing
-    /// in one.
     @Test func anInlineTableIsATable() throws {
         let config = try Self.parse("layout = { column-gap = 8, window-gap = 4 }\n")
         #expect(config.columnGap == 8)
         #expect(config.windowGap == 4)
 
-        // …and a key inside one is named the same way when it is wrong.
         #expect(Self.diagnostic("layout = { colum-gap = 8 }\n")?.description
                 == "line 1: unknown setting 'layout.colum-gap'")
     }
 
-    /// Nested, dotted, and as an array element — the three places an inline table stands where a value
-    /// goes rather than where a statement does.
     @Test func inlineTablesNestAndCarryDottedKeys() throws {
         let table = try TOMLTable.parse("a = { b.c = 1, b.d = 2, e = { f = 3 } }\n")
         #expect(table.value(at: "a.b.c")?.payload == .integer(1))
@@ -523,8 +473,6 @@ import EmiraCore
         #expect(elements[0].spelled == "{ b = 1 }")
     }
 
-    /// An inline table states its contents in one breath: it closes on its own line, takes no trailing
-    /// comma, and nothing written later may add to it.
     @Test func anInlineTableIsClosed() {
         #expect(Self.diagnostic("[layout]\nx = { a = 1,\n b = 2 }\n")?.description
                 == "line 2: unterminated inline table — it must open and close on one line")
@@ -535,8 +483,6 @@ import EmiraCore
         #expect(Self.diagnostic("a = { b = 1, b = 2 }\n")?.description == "line 1: 'b' is set twice")
     }
 
-    /// The three radix notations, read as the integers they are rather than rounded through a `Double`
-    /// that cannot hold every one of them.
     @Test func radixIntegersAreRead() throws {
         let table = try TOMLTable.parse("a = 0xDEADBEEF\nb = 0o755\nc = 0b1010\nd = 0xdead_beef\n")
         #expect(table.value(at: "a")?.payload == .integer(0xDEADBEEF))
@@ -549,7 +495,6 @@ import EmiraCore
         }
     }
 
-    /// A 64-bit integer, which is the range the spec requires and the range a `Double` does not have.
     @Test func integersKeepEveryBitOfTheirRange() throws {
         let table = try TOMLTable.parse("a = 9223372036854775807\nb = -9223372036854775808\n")
         #expect(table.value(at: "a")?.payload == .integer(.max))
@@ -560,21 +505,18 @@ import EmiraCore
                 == "line 2: '9223372036854775808' is too large for a 64-bit integer")
     }
 
-    /// Integer and float are two types, and the file's choice survives a rewrite: `1.0` re-spelled as
-    /// `1` would be a different type on the same line.
+    /// The file's choice survives a rewrite: `1.0` re-spelled as `1` would be a different type on the
+    /// same line.
     @Test func anIntegerAndAFloatAreNotTheSameValue() throws {
         let table = try TOMLTable.parse("a = 1\nb = 1.0\n")
         #expect(table.value(at: "a")?.payload == .integer(1))
         #expect(table.value(at: "b")?.payload == .float(1))
         #expect(table.value(at: "a")?.spelled == "1")
         #expect(table.value(at: "b")?.spelled == "1.0")
-        // Both are read as the `Double` every setting wants — no schema asks which was written.
         #expect(table.value(at: "a")?.asDouble == 1)
         #expect(table.value(at: "b")?.asDouble == 1)
     }
 
-    /// The four date-time types, validated to the calendar and kept as the text they were written as.
-    /// Nothing emira has is a date; a file that says one is still a file emira opens.
     @Test func dateTimesAreReadAndKeptAsWritten() throws {
         let written = ["1979-05-27T07:32:00Z", "1979-05-27T00:32:00-07:00", "1979-05-27 07:32:00",
                        "1979-05-27T07:32:00.999999", "1979-05-27", "07:32:00", "00:32:00.999999",
@@ -584,24 +526,19 @@ import EmiraCore
             #expect(table.value(at: "a")?.payload == .dateTime(text), "\(text) should parse")
             #expect(table.value(at: "a")?.spelled == text)
         }
-        // A shape that is nearly one is a mistake worth naming, not a number.
         for bad in ["1979-02-30", "1979-13-01", "2023-02-29", "1979-05-27T25:00:00Z", "07:60:00"] {
             #expect(Self.diagnostic("[layout]\nx = \(bad)\n")?.description
                     == "line 2: '\(bad)' is not a valid date or time", "\(bad) should not parse")
         }
     }
 
-    /// The two the grammar *did* refuse until `[[window-rules]]` needed them, and they arrived
-    /// together for one reason: a rule matches on regular expressions, and a regex in a `"…"` string
-    /// has to double its backslashes. An unknown table is still an unknown table.
     @Test func arraysOfTablesAndLiteralStringsAreRead() throws {
         var table = try TOMLTable.parse("[[workspace]]\nx = 1\n[[workspace]]\nx = 2\n")
         let taken = table.takeArray(of: "workspace")
         let elements = try #require(taken)
         #expect(elements.map(\.line) == [1, 3])
         #expect(elements.map { $0.table.value(at: "x")?.payload } == [.integer(1), .integer(2)])
-        // An element has no address of its own — the index it is reached by is a position in a list,
-        // never a name in the document — so the unknown table is the array.
+        // An element has no address of its own, so the unknown table is the array.
         #expect(Self.diagnostic("[[workspace]]\n")?.description
                 == "line 1: unknown setting 'workspace'")
 
@@ -609,9 +546,6 @@ import EmiraCore
         #expect(literal.value(at: "key")?.payload == .string(#"a\d"b"#))
     }
 
-    /// `[a.b]` written after `[[a]]` is a subtable of the array's **last element**, not a table at the
-    /// top level. The flat model filed it at `a.b`, so the schema reported a correctly written key as
-    /// unknown.
     @Test func aSubtableAfterAnArrayOfTablesBelongsToItsLastElement() throws {
         var table = try TOMLTable.parse("""
         [[server]]
@@ -631,8 +565,6 @@ import EmiraCore
         #expect(elements[0].table.value(at: "ip")?.payload == .string("1"))
     }
 
-    /// An element index is a position, not a name, so an all-digit key cannot collide with one. TOML
-    /// permits `1234 = "x"`, and the flat model made `[[a]]` and `[a] 0 = 1` the same path.
     @Test func anAllDigitKeyIsNotAnArrayIndex() throws {
         var table = try TOMLTable.parse("[[rules]]\nname = \"first\"\n[other]\n0 = 99\n")
         #expect(table.value(at: "other.0")?.payload == .integer(99))
@@ -642,8 +574,6 @@ import EmiraCore
         #expect(elements[0].table.value(at: "name")?.payload == .string("first"))
     }
 
-    /// TOML: "defining a key multiple times is invalid" — and a table declared twice, a name that is
-    /// both a value and a table, and a dotted key reaching into a declared table are all that.
     @Test func redefiningATableIsRefused() {
         #expect(Self.diagnostic("[layout]\ncolumn-gap = 1\n[layout]\nwindow-gap = 2\n")?.description
                 == "line 3: 'layout' is set twice")
@@ -694,15 +624,12 @@ import EmiraCore
         #expect(table.value(at: "five")?.payload == .string("text\n\"\""))
     }
 
-    /// A radix integer takes no sign at all — `+0x1` is not a positive hexadecimal, it is a mistake.
     @Test func aRadixIntegerTakesNoSign() {
         for bad in ["+0x1", "+0o1", "+0b1", "-0x1"] {
             #expect(Self.diagnostic("[layout]\ncolumn-gap = \(bad)\n")?.line == 2, "\(bad) should not parse")
         }
     }
 
-    /// A `'…'` opens a string too, so the comment stripper and the `=` scanner have to see it — and a
-    /// `'` inside a `"…"` is just an apostrophe, not the start of one.
     @Test func literalStringsAreQuotesForEveryScannerThatCares() throws {
         let commented = try TOMLTable.parse("key = 'a # b'   # the real comment\n")
         #expect(commented.value(at: "key")?.payload == .string("a # b"))
@@ -769,27 +696,22 @@ import EmiraCore
         #expect(config.windowRules[0] == WindowRule(titleRegex: "Inspector", float: true))
         #expect(config.windowRules[1] == WindowRule(appId: "com.apple.Safari",
                                                     width: .proportion(0.5)))
-        // Over 1 is points, on `width-presets`' scale — the same reader, so they cannot disagree.
+        // Over 1 is points, as in `width-presets`.
         #expect(config.windowRules[2] == WindowRule(appId: "com.apple.Terminal", float: false,
                                                     width: .fixed(700)))
     }
 
-    /// A floating window has no column, so a rule doing both contains a clause that provably does
-    /// nothing — the same reason an unknown key is refused rather than shrugged at. Checked per rule:
-    /// two rules that each make sense and merge into this are not a typo anyone made.
+    /// Checked per rule: two rules that each make sense and merge into this are not a typo anyone made.
     @Test func oneRuleCannotBothFloatAWindowAndPlaceItOnTheStrip() {
         let both = "[[window-rules]]\napp-id = \"x\"\nfloat = true\nworkspace = \"3\"\n"
         #expect(Self.diagnostic(both)?.description
                 == "line 1: 'window-rules' floats a window and then places it on the strip — a "
                  + "floating window has no column, so drop 'float = true' or drop the workspace "
                  + "and width")
-        // …but `float = false` alongside a placement is the ordinary combination.
         #expect(Self.diagnostic("[[window-rules]]\napp-id = \"x\"\nfloat = false\nwidth = 0.5\n")
                 == nil)
     }
 
-    /// The two relational matchers, and the fact that they alone are enough to make a legal rule —
-    /// which is the whole shape of the thing they are for.
     @Test func theRelationalMatchersParseOnTheirOwn() throws {
         let config = try Self.parse("""
         [[window-rules]]
@@ -808,7 +730,6 @@ import EmiraCore
                                                     smallerThanFocused: 0.25, float: true))
     }
 
-    /// What macOS says a window is, spelled as the taxonomy spells it — enough on its own to make a rule.
     @Test func aRoleMatcherParsesAndNamesItsSpellings() throws {
         let config = try Self.parse("[[window-rules]]\nrole = \"dialog\"\nfloat = true\n")
         #expect(config.windowRules == [WindowRule(role: .dialog, float: true)])
@@ -834,7 +755,6 @@ import EmiraCore
                 == "line 3: 'window-rules.width' must be a number, not a string")
     }
 
-    /// The diagnostic names the key as it is written in the file, not as the flattening keys it.
     @Test func aBadKeyInsideARuleIsReportedUnderTheTableItIsWrittenIn() {
         #expect(Self.diagnostic("[[window-rules]]\napp-di = \"x\"\nworkspace = \"3\"\n")?.description
                 == "line 2: unknown setting 'window-rules.app-di'")
@@ -858,15 +778,12 @@ import EmiraCore
                 == "line 3: 'window-rules.workspace' \(expected)")
         #expect(Self.diagnostic("[[window-rules]]\napp-id = \"x\"\nworkspace = \"33\"\n")?.description
                 == "line 3: 'window-rules.workspace' \(expected)")
-        // …and every address the domain has does parse, including the tenth.
         for character in "1234567890az" {
             let text = "[[window-rules]]\napp-id = \"x\"\nworkspace = \"\(character)\"\n"
             #expect(try Self.parse(text).windowRules.first?.workspace == WorkspaceName(character))
         }
     }
 
-    /// Written with single brackets it parses as a table and then goes nowhere, so the diagnostic says
-    /// which mistake it is instead of leaving "unknown setting" to imply a misspelling.
     @Test func aSinglyBracketedRulesTableSaysItIsAList() {
         #expect(Self.diagnostic("[window-rules]\napp-id = \"x\"\nworkspace = \"3\"\n")?.description
                 == "line 1: 'window-rules' is a list of rules — "
@@ -906,8 +823,6 @@ import EmiraCore
                 == "line 1: 'display' must set something — column-gap, window-gap or outer-gap")
     }
 
-    /// A gap in a display block is `[layout]`'s key, read by `[layout]`'s own entry: the same bound, and
-    /// the same sentence, naming the key as the line spells it.
     @Test func aDisplaysGapIsBoundedAsLayoutsIs() {
         #expect(Self.diagnostic("[[display]]\nname = \"x\"\ncolumn-gap = -1\n")?.description
                 == "line 3: 'display.column-gap' must be at least 0")
@@ -917,7 +832,6 @@ import EmiraCore
                 == "line 3: 'display.outer-gap-left' must be at least 0")
     }
 
-    /// A `[layout]` key no display overrides is a different mistake from a misspelt one, and is told so.
     @Test func aLayoutKeyADisplayCannotSetSaysSo() {
         #expect(Self.diagnostic("[[display]]\nname = \"x\"\ndefault = \"stack\"\n")?.description
                 == "line 3: 'display.default' is set in [layout] for every display — a display can "
@@ -948,8 +862,7 @@ import EmiraCore
         #expect(Self.diagnostic("[]\n")?.line == 1)
     }
 
-    /// `Double("inf")`, `Double("nan")` and `Double("0x1p3")` all succeed, and none of them is
-    /// something a config file should be able to say — so the charset is checked before the parse.
+    /// `Double("inf")`, `Double("nan")` and `Double("0x1p3")` all succeed.
     @Test func numbersThatOnlySwiftWouldAcceptAreRefused() {
         #expect(Self.diagnostic("[layout]\ncolumn-gap = 0x1p3\n")?.line == 2)
         // `inf` and `nan` *are* TOML floats, so the grammar takes them and the schema is what refuses:
@@ -974,8 +887,7 @@ import EmiraCore
                 == "line 1: unterminated string")
     }
 
-    /// …and the same sentence without its line, for a value that never came from one — `emira config
-    /// set` validates an argument through these codecs, and there is no line to name.
+    /// `emira config set` validates an argument through these codecs, and there is no line to name.
     @Test func aDiagnosticDropsTheLineItHasNoneToName() {
         #expect(ConfigSyntaxError.unknownKey(line: 0, key: "layout.colum-gap").message
                 == "unknown setting 'layout.colum-gap'")
@@ -986,8 +898,6 @@ import EmiraCore
                 == "unterminated string")
     }
 
-    /// The documented example in `ConfigSyntax.swift`'s header is the defaults written out — if it
-    /// ever stops parsing to `Config()`, the documentation has drifted from the code.
     @Test func theDocumentedExampleIsExactlyTheDefaults() throws {
         let text = """
         [layout]
@@ -1020,7 +930,6 @@ import EmiraCore
         // The presets are the ⅓/½/⅔ ladder to three decimal places, which is as close as a file gets.
         #expect(config.widthPresets.presets.count == 3)
         #expect(config.widthPresets.resolved(at: 1, in: Extent(span: 1000, gap: 0)) == 500)
-        // No default bindings: an unbound emira confiscates no keystroke from any other app.
         #expect(config.keys.isEmpty)
     }
 
@@ -1042,8 +951,6 @@ import EmiraCore
         ])
     }
 
-    /// A bare TOML key is enough for almost every chord (the bare charset already admits `-`); quoting is
-    /// there for the ones it isn't.
     @Test func aChordMayBeWrittenBareOrQuoted() throws {
         let config = try Self.parse("""
         [keys]
@@ -1054,8 +961,6 @@ import EmiraCore
                                              KeyChord([.command, .option], .l)])
     }
 
-    /// The right-hand side goes through `Command.parse` — the *same* function the CLI uses, so
-    /// `emira focus left` and `alt-h = "focus left"` cannot diverge.
     @Test func aBindingSpellsACommandExactlyAsTheCLIDoes() throws {
         let config = try Self.parse("""
         [keys]
@@ -1067,9 +972,8 @@ import EmiraCore
                 == [.focusWorkspace(.name(WorkspaceName("1")!)), .closeWindow, .centerColumn])
     }
 
-    /// The binding this feature exists for, written the way a user writes it: a TOML basic string
-    /// whose `\"` escapes leave the shell's own quoting intact. `exec`'s tail is never split, so the
-    /// AppleScript arrives at the daemon as one argument — which is the whole point of the raw tail.
+    /// Written the way a user writes it: a basic string whose `\"` escapes leave the shell's own
+    /// quoting intact.
     @Test func aBindingMayLaunchSomethingThroughTheShell() throws {
         let config = try Self.parse("""
         [keys]
@@ -1106,8 +1010,6 @@ import EmiraCore
                 + "'focus': bad argument 'lefft' — expected <left|right|up|down>")
     }
 
-    /// The debug commands are the CLI's alone, so a binding naming one is a line number, not a chord
-    /// that reaches the daemon.
     @Test func aDebugCommandCannotBeBound() {
         let error = Self.diagnostic("""
         [keys]
@@ -1119,8 +1021,7 @@ import EmiraCore
                 + "'debug' is a debug command — it runs from the CLI, and cannot be bound")
     }
 
-    /// `config override` names a setting, so this file can check the binding the core could only parse — and a
-    /// typo is a line number rather than a press that is logged and does nothing.
+    /// A typo is a line number rather than a press that is logged and does nothing.
     @Test func anOverrideBindingIsCheckedAgainstTheSchema() throws {
         let config = try Self.parse("""
         [keys]
@@ -1167,7 +1068,6 @@ import EmiraCore
         #expect(error?.description == "line 3: 'keys.alt-cmd-h' is set twice")
     }
 
-    /// The grammar's own duplicate check still applies to the identical spelling, one layer earlier.
     @Test func theSameSpellingTwiceIsStillADuplicate() {
         #expect(Self.diagnostic("""
         [keys]
@@ -1176,8 +1076,6 @@ import EmiraCore
         """)?.line == 3)
     }
 
-    /// `[keys]` is open, but only `[keys]` is: the schema still refuses a table it doesn't know, and a
-    /// chord written outside the table is not a binding.
     @Test func opennessDoesNotLeakToTheRestOfTheSchema() {
         #expect(Self.diagnostic("""
         [kesy]
@@ -1193,8 +1091,8 @@ import EmiraCore
         #expect(try Self.parse("[keys]\n").keys.isEmpty)
     }
 
-    /// Bindings coexist with the rest of the file — worth pinning because `[keys]` is read by a
-    /// different mechanism (`takeAll`) than every other setting.
+    /// Worth pinning because `[keys]` is read by a different mechanism (`takeAll`) than every other
+    /// setting.
     @Test func bindingsCoexistWithTheOtherSettings() throws {
         let config = try Self.parse("""
         [layout]
@@ -1212,8 +1110,8 @@ import EmiraCore
     }
 }
 
-/// `outer-gap` and its four per-side overrides — the one setting written as a *family* of keys, so
-/// precedence and partial specification both need pinning.
+/// `outer-gap` is the one setting written as a family of keys, so precedence and partial
+/// specification both need pinning.
 @Suite struct OuterGapConfigTests {
 
     @Test func theBareKeySetsAllFourEdges() throws {
@@ -1221,15 +1119,11 @@ import EmiraCore
         #expect(config.outerGaps == EdgeInsets(uniform: 12))
     }
 
-    /// A side on its own means *that side*, not "that side and zero elsewhere" — which is why the
-    /// reader refines the running default rather than starting from scratch.
     @Test func oneSideAloneLeavesTheOthersAtTheirDefault() throws {
         let config = try ConfigSyntaxTests.parse("[layout]\nouter-gap-left = 20\n")
         #expect(config.outerGaps == EdgeInsets(top: 0, left: 20, bottom: 0, right: 0))
     }
 
-    /// Precedence is read order and nothing else: the bare key seeds all four, each side overwrites.
-    /// File order is irrelevant — a user who writes the override first still gets the override.
     @Test func aSideOverridesTheBareKeyWhicheverOrderTheyAreWritten() throws {
         let after = try ConfigSyntaxTests.parse("[layout]\nouter-gap = 8\nouter-gap-right = 40\n")
         let before = try ConfigSyntaxTests.parse("[layout]\nouter-gap-right = 40\nouter-gap = 8\n")
@@ -1253,8 +1147,7 @@ import EmiraCore
         #expect(try ConfigSyntaxTests.parse("[layout]\ncolumn-gap = 8\n").outerGaps == .zero)
     }
 
-    /// Refused like the other gaps: a negative margin would push the strip back under the menu bar the
-    /// struts exist to keep it out of.
+    /// A negative margin would push the strip back under the menu bar the struts keep it out of.
     @Test func aNegativeGapIsRefused() {
         #expect(ConfigSyntaxTests.diagnostic("[layout]\nouter-gap = -1\n")
                 == .badValue(line: 2, key: "layout.outer-gap", message: "must be at least 0"))
@@ -1268,7 +1161,6 @@ import EmiraCore
                              message: "must be a number, not a boolean"))
     }
 
-    /// The family's names are exact: a plausible-looking sibling is a typo, and a typo is a diagnostic.
     @Test func aPlausibleNearMissIsStillAnUnknownKey() {
         #expect(ConfigSyntaxTests.diagnostic("[layout]\nouter-gaps = 8\n")
                 == .unknownKey(line: 2, key: "layout.outer-gaps"))
@@ -1276,20 +1168,17 @@ import EmiraCore
                 == .unknownKey(line: 2, key: "layout.outer-gap-horizontal"))
     }
 
-    /// `outer-gap.left` is the spelling this schema deliberately *doesn't* use. The flat grammar would
-    /// happily store it, so nothing but this test says so.
     @Test func theDottedSpellingIsRefusedRatherThanSilentlyIgnored() {
         #expect(ConfigSyntaxTests.diagnostic("[layout]\nouter-gap.left = 20\n")
                 == .unknownKey(line: 2, key: "layout.outer-gap.left"))
     }
 
-    /// `struts` remain the daemon's to set. A user reaching for a margin is reaching for `outer-gap`.
     @Test func strutsAreStillNotAKey() {
         #expect(ConfigSyntaxTests.diagnostic("[layout]\nstruts = 8\n")
                 == .unknownKey(line: 2, key: "layout.struts"))
     }
 
-    // `animation.cover` — the same question `animation.window` asks, in time
+    // `animation.cover`
 
     @Test func theCoverModeIsExactUntilAskedOtherwise() throws {
         #expect(try ConfigSyntaxTests.parse("").coverMode == .exact)
@@ -1304,9 +1193,7 @@ import EmiraCore
                     == .immediateFresh)
     }
 
-    /// The two word-valued keys of `[animation]` are independent: neither implies anything about the
-    /// other, because one is about a rect the still no longer fits and the other about a still that has
-    /// not arrived.
+    /// `window` is about a rect the still no longer fits, `cover` about a still that has not arrived.
     @Test func theCoverModeAndTheWindowAnimationDoNotImplyEachOther() throws {
         let config = try ConfigSyntaxTests.parse(
             "[animation]\nwindow = \"crop\"\ncover = \"immediate\"\n")
@@ -1320,7 +1207,7 @@ import EmiraCore
                              message: "must be \"exact\" or \"immediate\" or \"immediate-fresh\", not \"fast\""))
     }
 
-    // `animation.window` — the schema's one word-valued key
+    // `animation.window`
 
     @Test func theWindowAnimationIsStretchUntilAskedOtherwise() throws {
         #expect(try ConfigSyntaxTests.parse("").windowAnimation == .stretch)
@@ -1342,8 +1229,6 @@ import EmiraCore
                              message: "must be \"slide\" or \"pinch\", not \"zoom\""))
     }
 
-    /// The diagnostic lists the legal words *off the type*, so a third `WindowAnimation` case would be
-    /// named here with nothing in the schema to update.
     @Test func anUnknownWordIsRefusedAndTheLegalOnesNamed() {
         #expect(ConfigSyntaxTests.diagnostic("[animation]\nwindow = \"fill\"\n")
                 == .badValue(line: 2, key: "animation.window",
@@ -1356,8 +1241,8 @@ import EmiraCore
                              message: "must be a word in quotes, not a boolean"))
     }
 
-    /// It is a key of `[animation]`, not a table of its own — `[animation.window]` is the spelling of a
-    /// spring. Refused at the header, on the line the user wrote it, not at the key underneath.
+    /// `[animation.window]` would be the spelling of a spring. Refused at the header, on the line the
+    /// user wrote it, not at the key underneath.
     @Test func theWindowAnimationIsNotATable() {
         #expect(ConfigSyntaxTests.diagnostic("[animation.window]\nstiffness = 800\n")
                 == .unknownKey(line: 1, key: "animation.window"))
@@ -1365,8 +1250,7 @@ import EmiraCore
 
 }
 
-/// `[focus]` — one word-valued key today, named for what it gates rather than for the setting it is.
-/// The behaviour behind it is `SystemFocusEventTests`; this is only the reading of the file.
+/// The behaviour behind `[focus]` is `SystemFocusEventTests`; this is only the reading of the file.
 @Suite struct FocusConfigTests {
 
     private static func parse(_ text: String,
@@ -1378,8 +1262,6 @@ import EmiraCore
         ConfigSyntaxTests.diagnostic(text)
     }
 
-    /// macOS's own behaviour until asked otherwise: a window manager must not confiscate focus nobody
-    /// asked it to, the same rule that ships no key bindings.
     @Test func systemFocusEventsAreRespectedUntilAskedOtherwise() throws {
         #expect(try Self.parse("").systemFocusEvents == .respect)
         #expect(try Self.parse("[focus]\n").systemFocusEvents == .respect)
@@ -1392,8 +1274,8 @@ import EmiraCore
         #expect(try read("ignore").systemFocusEvents == .ignore)
     }
 
-    /// Hyphenated in the file, camel-cased in Swift — so the diagnostic must quote the *file's* spelling,
-    /// which it does because it reads the raw values off the type.
+    /// Hyphenated in the file and camel-cased in Swift, so the diagnostic must quote the file's
+    /// spelling.
     @Test func anUnknownSystemFocusEventModeIsRefusedAndTheLegalOnesNamed() {
         #expect(Self.diagnostic("[focus]\nsystem-events = \"onscreen\"\n")
                 == .badValue(line: 2, key: "focus.system-events",
@@ -1407,15 +1289,11 @@ import EmiraCore
                              message: "must be a word in quotes, not a boolean"))
     }
 
-    /// The bare `system` is not quietly accepted as a synonym. Nothing shipped under that spelling, but
-    /// the schema's whole promise is that a key it does not know is a diagnostic rather than a shrug.
     @Test func theBareSystemSpellingIsNotAKey() {
         #expect(Self.diagnostic("[focus]\nsystem = \"ignore\"\n")
                 == .unknownKey(line: 2, key: "focus.system"))
     }
 
-    /// `[focus]` is emira's own table, not a place to spell a `focus` *command* — an unknown key under it
-    /// is refused like any other.
     @Test func anUnknownKeyUnderFocusIsRefused() {
         #expect(Self.diagnostic("[focus]\nfollow-mouse = true\n")
                 == .unknownKey(line: 2, key: "focus.follow-mouse"))

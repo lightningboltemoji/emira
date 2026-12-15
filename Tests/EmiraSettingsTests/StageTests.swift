@@ -4,17 +4,13 @@ import Testing
 import EmiraCore
 @testable import EmiraSettings
 
-// The composition as one object: what it is made of, and how it is placed.
-//
-// The zoom is the part worth pinning. It is applied about a layer's **anchor point** rather than about
-// anything the eye would call a centre, and an AppKit backing layer anchors at its origin — so the
-// difference between a correct transform and one that slides the whole stack towards a corner as it
-// travels is the offset these tests measure.
+// A zoom is applied about a layer's anchor point rather than anything the eye would call a centre, and
+// an AppKit backing layer anchors at its origin, so a wrong transform slides the whole stack towards a
+// corner as it travels.
 
 @MainActor
 @Suite struct StageTests {
 
-    /// A 1512 × 982 display drawn at the mock's own fraction, which is what the window builds.
     static func stage() -> Stage {
         let projection = Projection(displayFrame: Rect(x: 0, y: 0, width: 1512, height: 982),
                                     workingArea: Rect(x: 0, y: 25, width: 1512, height: 957),
@@ -28,8 +24,8 @@ import EmiraCore
         return point.applying(CATransform3DGetAffineTransform(transform))
     }
 
-    /// The point the eye is watching. In the space a layer's transform acts in, the origin is the
-    /// anchor point, so the middle of the bounds is however far the anchor is from it.
+    /// In the space a layer's transform acts in, the origin is the anchor point, so the middle of the
+    /// bounds is however far the anchor is from it.
     static func centre(size: CGSize, anchor: CGPoint) -> CGPoint {
         CGPoint(x: (0.5 - anchor.x) * size.width, y: (0.5 - anchor.y) * size.height)
     }
@@ -55,8 +51,6 @@ import EmiraCore
         let centre = Self.centre(size: size, anchor: anchor)
         let corner = CGPoint(x: 0, y: 0)
         let moved = Self.apply(Stage.zoom(scale, size: size, anchor: anchor), to: corner)
-        // Outward, by the fraction of its own offset — which is what makes the zoom uniform rather
-        // than a stack that also drifts.
         #expect(abs(moved.x - (centre.x + (corner.x - centre.x) * scale)) < 1e-9)
         #expect(abs(moved.y - (centre.y + (corner.y - centre.y) * scale)) < 1e-9)
     }
@@ -67,7 +61,6 @@ import EmiraCore
         #expect(Stage.Placement.seated.scale == 1)
         #expect(CATransform3DIsIdentity(Stage.zoom(Stage.Placement.seated.scale,
                                                   size: size, anchor: anchor)))
-        // Lifted is above the glass and gone, and both halves of that are one state.
         #expect(Stage.Placement.lifted.scale > 1)
         #expect(Stage.Placement.lifted.alpha == 0)
         #expect(Stage.Placement.seated.alpha == 1)
@@ -131,7 +124,6 @@ import EmiraCore
         #expect(CATransform3DIsIdentity(stage.layer?.transform ?? CATransform3DIdentity))
         let travel = stage.layer?.animation(forKey: "placement") as? CABasicAnimation
         #expect(travel?.duration == SettingsStyle.present)
-        // Setting down is lifting off reversed, which needs the two to be one curve.
         #expect(travel?.timingFunction == SettingsStyle.presentCurve)
     }
 }

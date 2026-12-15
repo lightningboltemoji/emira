@@ -3,23 +3,16 @@ import Testing
 import EmiraMotion
 @testable import EmiraCore
 
-/// Outer gaps at the reducer. `Layout` owns the geometry; what belongs here is the one consequence only
-/// `Engine` can show — a column bleeding into the margin is placed with `.setFrame`, not `.park`, which
-/// is why the layout's visibility query is asked of the physical extent.
 @Suite struct OuterGapEngineTests {
 
-    /// Four ½-width columns on a 1000 pt display with a 50 pt margin: the content area is 900 wide, so
-    /// a column is 450 and two of them fill it exactly. Scrolled to the origin, the columns land at
-    /// screen 50 · 500 · 950 · 1400 — so the third begins inside the right margin and is still on the
-    /// display, and the fourth is past it entirely.
+    /// Columns 450 wide in a 900 pt content area land at 50 · 500 · 950 · 1400: the third starts in the
+    /// right margin and the fourth is past the display.
     private static let config = Config(widthPresets: PresetCycle([.proportion(0.5)]),
                                        outerGaps: EdgeInsets(uniform: 50),
                                        transitionMode: .off)
 
-    /// The placement effects for a settled four-column world scrolled to its origin. Focuses the first
-    /// window, because creating windows leaves focus on the newest and the margin is only interesting at
-    /// a known offset; and perturbs every frame first, because `placeAtRest` skips windows already
-    /// where they belong, so a settled world would answer with a trivially-satisfying empty batch.
+    /// Focus goes back to the first window so the strip is at its origin, and every frame is perturbed
+    /// first because `placeAtRest` skips windows already where they belong.
     private static func placements() -> (placed: [WindowId: Rect], parked: [WindowId], display: Rect) {
         var s = EngineFix.settle(EngineFix.world(4, config: config))
         (s, _) = Engine.reduce(s, .focusChanged(WindowId(1), origin: .system))
@@ -51,16 +44,13 @@ import EmiraMotion
         #expect(placed[WindowId(3)]!.maxX > display.maxX)
     }
 
-    /// The complement, so the test above isn't just "nothing ever parks": the fourth column is past the
-    /// display edge entirely and parks as it always did.
+    /// So the test above isn't just "nothing ever parks".
     @Test func aColumnPastTheDisplayStillParks() {
         let (placed, parked, _) = Self.placements()
         #expect(parked == [WindowId(4)])
         #expect(placed[WindowId(4)] == nil)
     }
 
-    /// `grow`'s ceiling is the content width, so a full-width column leaves the margin showing rather
-    /// than filling the display — the same 100% the preset ladder resolves against.
     @Test func growStopsAtTheContentWidthNotTheDisplayWidth() {
         var s = EngineFix.world(2, config: Self.config)
         for _ in 0..<10 {

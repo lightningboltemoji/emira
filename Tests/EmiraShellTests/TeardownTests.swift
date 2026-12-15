@@ -3,13 +3,8 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// `Teardown` owns the waiting: AX writes answer later, so the exit is held until they land, and held
-// for a bounded time so a beachballed app delays a quit rather than preventing one. Both halves are
-// testable because the deadline is a `DelayScheduler` seam and the writes an `Executor` one.
-
 @Suite @MainActor struct TeardownTests {
 
-    /// A scheduler that runs nothing until a test says so — the deadline, held in the hand.
     final class ManualScheduler: DelayScheduler {
         private(set) var delays: [TimeInterval] = []
         private var work: [@MainActor () -> Void] = []
@@ -19,7 +14,6 @@ import EmiraCore
             self.work.append(work)
         }
 
-        /// Fire every pending item — "the deadline arrived".
         func fire() {
             let pending = work
             work = []
@@ -27,7 +21,6 @@ import EmiraCore
         }
     }
 
-    /// An executor that records and answers on demand, so a test can land windows one at a time.
     final class DeferredExecutor: Executor {
         private(set) var effects: [Effect] = []
         private var feedback: EventSink?
@@ -45,7 +38,6 @@ import EmiraCore
         }
     }
 
-    /// A booted state holding `count` tiled windows — the same shape the daemon has at quit time.
     static func world(_ count: UInt64) -> State {
         var state = State()
         (state, _) = drive(state, .screensChanged([MonitorInfo(id: MonitorId(1),
@@ -59,7 +51,6 @@ import EmiraCore
         return state
     }
 
-    /// Reduce one event and settle any transition it opened, so the fixture is a desktop at rest.
     static func drive(_ start: State, _ event: Event) -> (State, [Effect]) {
         var state = start
         var queue: [Effect]
@@ -151,7 +142,6 @@ import EmiraCore
         executor.land(WindowId(1))
         scheduler.fire()
 
-        // Out we go, and the report says what was left behind rather than pretending it landed.
         #expect(report?.windows == 3)
         #expect(report?.unlanded == 2)
         #expect(report?.timedOut == true)

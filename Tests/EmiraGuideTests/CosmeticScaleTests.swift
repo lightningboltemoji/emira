@@ -5,22 +5,13 @@ import Testing
 import EmiraCore
 @testable import EmiraGuide
 
-// **The regression that lets a preview drift.** A cosmetic written as an absolute point count — a 20 pt
-// panel radius, a 1 pt border, a half-point rule — frames a quarter-size ribbon four times too heavily,
-// and that is arithmetic with no `scale` in it rather than a restyling problem.
-//
-// So this renders one `GuideInput` twice, at `1` and at `k`, and requires the second to be the first
-// times `k` in **every** length: the panel, the tiles, the rules, the radii, the strokes and the type.
-// Every guide answers for itself, because a second renderer is a second place to write a number down.
-
 @MainActor
 @Suite struct CosmeticScaleTests {
 
     static let working = Rect(x: 0, y: 0, width: 1600, height: 1000)
 
-    /// Three columns, the middle one stacked two deep, focused — enough that every part of either tree
-    /// is on screen: tiles, a column rule, a stack rule, the viewport and the ring for the minimap, and
-    /// a stacked column's superscript for the row of names.
+    /// Enough that every part of either tree is drawn: a column rule, a stack rule, the viewport and
+    /// the ring for the minimap, and a stacked column's superscript for the names.
     static func input() -> GuideInput {
         var frames: [WindowId: Rect] = [:]
         var columns: [GuideInput.Column] = []
@@ -48,10 +39,8 @@ import EmiraCore
                                                 gap: 24, fontSize: 12))
     }
 
-    /// A rendered tree flattened to the numbers a scale has to carry, depth first. A `CAShapeLayer`
-    /// keeps its curve in a `CGPath`, so the path's own box is measured rather than a stored radius —
-    /// that is the number that would silently fail to scale — and a `CATextLayer` keeps its own in a
-    /// point size.
+    /// A `CAShapeLayer` keeps its curve in a `CGPath`, so the path's own box is measured rather than a
+    /// stored radius: that is the number that would silently fail to scale.
     static func measured(_ layer: CALayer) -> [Double] {
         var numbers = [Double(layer.frame.minX), Double(layer.frame.minY),
                        Double(layer.frame.width), Double(layer.frame.height),
@@ -82,15 +71,13 @@ import EmiraCore
         let lifeSize = Self.measured(Self.rendered(style, at: 1).layer)
         let scaled = Self.measured(Self.rendered(style, at: k).layer)
 
-        #expect(lifeSize.count == scaled.count)         // the same tree, or the comparison means nothing
-        #expect(lifeSize.contains { $0 > 0 })           // …and one that actually drew something
+        #expect(lifeSize.count == scaled.count)
+        #expect(lifeSize.contains { $0 > 0 })
         for (life, drawn) in zip(lifeSize, scaled) {
             #expect(abs(drawn - life * k) < 1e-9, "\(style): \(life) × \(k) drew \(drawn)")
         }
     }
 
-    /// The ribbon's own curve and border are the two that were most conspicuously wrong: 20 pt of radius
-    /// and a full point of border around a panel a quarter of the size.
     @Test func theRibbonsFrameThinsWithTheRibbon() {
         let lifeSize = Self.rendered(.preview, at: 1).layer
         let quarter = Self.rendered(.preview, at: 0.25).layer
@@ -99,8 +86,6 @@ import EmiraCore
         #expect(abs(quarter.cornerRadius - lifeSize.cornerRadius / 4) < 1e-9)
     }
 
-    /// And the panel a *drawing* carries is in *core screen points*, unscaled — the host is what knows
-    /// where those land, so one drawing is drawn at two scales and placed by two hosts.
     @Test(arguments: GuideStyle.allCases)
     func thePanelIsScreenPointsWhateverTheGuideIsDrawnAt(_ style: GuideStyle) {
         let panel = Self.drawing(style).panel

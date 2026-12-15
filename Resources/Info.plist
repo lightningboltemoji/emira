@@ -1,30 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  emira.app — the bundle the daemon runs from (IMPLEMENTATION.md §5, §9 M5).
-
-  The app *is* the daemon: one process, one identity. `emira-daemon` has been an accessory
-  `NSApplication` since M2 (it needs a window server connection for the overlay and a running app for
-  `CADisplayLink`), so there is no headless build of emira to put under launchd — bundling only makes
-  permanent what the process already declares at runtime.
-
-  Three keys are load-bearing:
-
-  · `LSUIElement` — no Dock icon, no app menu. The menu bar item is the whole GUI.
-  · `CFBundleIdentifier` — TCC records the Accessibility and Screen Recording grants against the
-    code signature of what is running. A stable bundle identity is what lets the user grant once
-    instead of once per build.
-  · `CFBundleIconName` — names the icon *inside* `Assets.car`, which is the only form macOS 26 reads.
-    `LSUIElement` means this is never a Dock icon; where it is seen is the Privacy & Security grant
-    lists and the prompts that precede them, which is emira's first impression.
-
-  Deliberately absent: TCC purpose strings. Both grants emira needs (Accessibility, Screen Recording)
-  use system-generated prompts with no `NS*UsageDescription` key to supply — unlike, say, Apple
-  Events. Adding one would be a key nothing reads.
-
-  Also deliberately absent: `CFBundleIconFile`. It names a legacy `.icns`, which is what a macOS
-  older than 26 falls back to — and `LSMinimumSystemVersion` rules those out, so every system that
-  can run emira reads `Assets.car`.
+  No TCC purpose strings: the Accessibility and Screen Recording prompts are the system's own and
+  read no `NS*UsageDescription` key. No `CFBundleIconFile` either: it names a legacy `.icns`, which
+  macOS 26 doesn't read, where `CFBundleIconName` names the icon in `Assets.car`.
 -->
 <plist version="1.0">
 <dict>
@@ -42,9 +21,7 @@
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
-	<!-- Placeholders. `make app` stamps both from git: the version from the tag, the build from the
-	     commit count. A bundle assembled outside a checkout keeps these and says, correctly, that it
-	     is no release. -->
+	<!-- Stamped by `make app` from git. -->
 	<key>CFBundleShortVersionString</key>
 	<string>0.0.0</string>
 	<key>CFBundleVersion</key>

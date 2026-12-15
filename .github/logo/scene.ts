@@ -1,18 +1,6 @@
-// The wordmark as a strip: each letter of "emira" is a window, and the loop is emira's vocabulary
-// played on them — focus walks, a column grows and shrinks, a window moves past its neighbour, two
-// windows stack into one column and part again — before the word rests whole.
-//
-// Pure: `frame(t)` is an SVG string and nothing here touches a DOM, so the preview page and the
-// renderer draw the same picture from the same code. The app draws it natively from a port,
-// `WordmarkScene.swift`, held to `windows(t)` by the golden `golden.ts` writes.
-//
-// **The `e` never moves.** It anchors the strip, so whatever happens to its right, the word still
-// starts where it starts — and no step may put another letter first.
-
 // --- Canvas --------------------------------------------------------------------------------------
-// In points, exported at 2×. As tall as a window and its shadow need; as wide as the strip plus a grow,
-// since the `e` holds still and a grow pushes everything after it right. The onboarding window and
-// the README both draw at this aspect.
+// In points. As wide as the strip plus a grow, since the `e` holds still and a grow pushes everything
+// after it right.
 
 export const WIDTH = 472;
 export const HEIGHT = 136;
@@ -20,7 +8,7 @@ export const HEIGHT = 136;
 // --- Look ----------------------------------------------------------------------------------------
 
 const X_HEIGHT = 40;          // a letter's x-height at rest, in points
-const STROKE = 0.19;          // in x-heights: the pen is monoline, like the wordmark before it
+const STROKE = 0.19;          // in x-heights; the pen is monoline
 const WINDOW_HEIGHT = 104;
 const COLUMN_GAP = 8;
 const WINDOW_GAP = 6;         // between windows stacked in one column
@@ -208,10 +196,8 @@ function place(strip: Strip): Placement {
 }
 
 // --- Timeline ------------------------------------------------------------------------------------
-// Each step retargets every value; the spring carries position *and* velocity across, so a step that
-// lands before the last has settled bends the motion instead of restarting it. Critically damped has
-// a closed form, so any instant is exact — nothing is integrated, and no frame depends on how many
-// came before it.
+// Each step retargets every value, carrying position and velocity across. Closed form, so any instant
+// is exact and no frame depends on how many came before it.
 
 interface Timed { t: number; step: Step; strip: Strip; target: Placement }
 

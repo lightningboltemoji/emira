@@ -4,18 +4,10 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// The truth plane's tests. The AX round trips themselves need other processes, a TCC grant and a real
-// desktop, so `WindowSource` exists to make them the only untestable thing; everything above that
-// seam is decision, and is tested here — the tiling taxonomy, the identity join (whose wrong answers
-// are permanent, so its refusals are asserted as hard as its matches), the registry, the enumerator's
-// fan-out over N apps, and the one-serial-lane-per-app discipline.
-
-/// A frame at a distinct place, so "same window" and "different window" are never accidental.
 private func rect(_ x: Double, _ y: Double = 0, w: Double = 640, h: Double = 460) -> Rect {
     Rect(x: x, y: y, width: w, height: h)
 }
 
-/// An `ObservedWindow` with everything but the interesting field defaulted.
 private func observed(pid: pid_t = 100, bundle: String = "com.test.app", title: String = "w",
                       role: WindowRole = .standard, frame: Rect, minimized: Bool = false,
                       number: CGWindowID? = nil) -> ObservedWindow {
@@ -23,8 +15,7 @@ private func observed(pid: pid_t = 100, bundle: String = "com.test.app", title: 
                    frame: frame, isMinimized: minimized, number: number)
 }
 
-/// A `ScannedWindow` carrying a real (if unrelated) AX element — the registry only ever stores it, so
-/// any valid element proves the storage without needing a window to exist.
+/// The registry only stores the element, so an application's stands in for a window's.
 private func scanned(pid: pid_t = 100, bundle: String = "com.test.app", title: String = "w",
                      role: WindowRole = .standard, frame: Rect, minimized: Bool = false)
 -> ScannedWindow {
@@ -34,8 +25,7 @@ private func scanned(pid: pid_t = 100, bundle: String = "com.test.app", title: S
         element: windowElement(pid: pid, frame: frame))
 }
 
-/// A distinct AX element per window, seeded from its app and frame. Real windows never share an
-/// element and the registry refuses to bind one to two window numbers, so fixtures must not either.
+/// Distinct per window: the registry refuses to bind one element to two window numbers.
 private func windowElement(pid: pid_t, frame: Rect) -> AXWindow {
     AXWindow(AXUIElementCreateApplication(
         pid_t(truncatingIfNeeded: Int(pid) &* 1_000_003 &+ Int(frame.minX) &* 1009 &+ Int(frame.minY))))
@@ -56,8 +46,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
         #expect(role?.tiles == true)
     }
 
-    /// A trait the app did not answer for decides nothing: `AXDialog` with no word on the full-screen
-    /// button would file a blocked main window as a dialog, and a role is decided once.
+    /// Read as no, a blocked main window's silence on its full-screen button would file it as a dialog,
+    /// and a role is decided once.
     @Test func aTraitLeftUnansweredIsThrownRatherThanReadAsNo() {
         struct Silence: Error {}
         func silent() throws -> Bool { throw Silence() }
@@ -73,25 +63,22 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func anElementThatIsNotAWindowIsDeclinedRatherThanFiledUnderOther() {
-        // `kAXWindowsAttribute` does not contain only windows: Finder answers it with the desktop,
-        // whose role is `AXScrollArea`. `.other` means "a real window emira leaves alone", so filing
-        // the desktop there would leave it in `World`, unbindable, reported as a failure every scan.
+        // Finder answers `kAXWindowsAttribute` with the desktop, an `AXScrollArea`. As `.other` it would
+        // sit in `World` unbindable, a failure every scan.
         #expect(WindowRole(axRole: "AXScrollArea", axSubrole: nil,
                            isFullScreen: false, canBecomeMain: true,
                            isResizable: true, hasTitleBar: true) == nil)
         #expect(WindowRole(axRole: "AXGroup", axSubrole: "AXStandardWindow",
                            isFullScreen: false, canBecomeMain: true,
                            isResizable: true, hasTitleBar: true) == nil)
-        // An app that won't say what it is, isn't something we can classify.
         #expect(WindowRole(axRole: nil, axSubrole: "AXStandardWindow",
                            isFullScreen: false, canBecomeMain: true,
                            isResizable: true, hasTitleBar: true) == nil)
     }
 
     @Test func aMenuBarIsDeclinedBecauseTheChildrenFallbackCarriesOne() {
-        // `AXApplication.windows()` re-asks an empty `AXWindows` as `AXChildren`, which answers the
-        // windows *and* the app's menu bar. Nothing filters that list before the classifier, so this
-        // is the only thing standing between the fallback and a menu bar in the strip.
+        // The `AXChildren` fallback answers the app's menu bar too, and nothing filters that list before
+        // the classifier.
         #expect(WindowRole(axRole: "AXMenuBar", axSubrole: nil,
                            isFullScreen: false, canBecomeMain: true,
                            isResizable: true, hasTitleBar: true) == nil)
@@ -112,8 +99,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func sheetsAndPopoversAreClassifiedFromTheRoleBecauseTheyOftenHaveNoSubrole() {
-        // Why the initializer takes the role at all: an attached sheet reports `AXSheet` and often
-        // answers `AXSubrole` with nothing, so a subrole-only taxonomy would be right by accident.
         #expect(WindowRole(axRole: "AXSheet", axSubrole: nil,
                            isFullScreen: false, canBecomeMain: true,
                            isResizable: true, hasTitleBar: true) == .sheet)
@@ -123,8 +108,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aNativeFullScreenWindowIsExcludedDespiteLookingOrdinary() {
-        // A window in native full screen is on a macOS Space of its own, territory the charter says we
-        // don't enter, so it must not tile.
         #expect(WindowRole(axRole: "AXWindow", axSubrole: "AXStandardWindow",
                            isFullScreen: true, canBecomeMain: true,
                            isResizable: true, hasTitleBar: true) == .other)
@@ -139,7 +122,7 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
 
     @Test func anUnknownOrAbsentSubroleFloatsRatherThanTiles() {
         // The safe direction: misclassifying as floating leaves a window alone; the opposite drags a
-        // popover into the strip. The role already said "window", so there is something real here.
+        // popover into the strip.
         #expect(WindowRole(axRole: "AXWindow", axSubrole: nil,
                            isFullScreen: false, canBecomeMain: true,
                            isResizable: true, hasTitleBar: true) == .other)
@@ -149,18 +132,15 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func appChromeCarryingAnNSWindowIsDeclined() {
-        // Chrome's Cmd-F find bar: a full entry in `kAXWindowsAttribute` — role `AXWindow`, a frame,
-        // a title — that is a strip of app chrome. Chrome declines to classify it and AppKit will not
-        // let it be the app's main window, and those two facts together are the whole test.
+        // Chrome's find bar.
         #expect(WindowRole(axRole: "AXWindow", axSubrole: "AXUnknown",
                            isFullScreen: false, canBecomeMain: false,
                            isResizable: true, hasTitleBar: true) == nil)
     }
 
     @Test func anUnclassifiedWindowThatCanBeMainIsKeptBecauseTheSubroleAloneProvesNothing() {
-        // The safety belt on the test above. AppKit *derives* the subrole from `canBecomeMain`, so on
-        // that path the two never disagree — this pairing only arises for a toolkit building its own
-        // AX tree, where `AXUnknown` is habit and the settable `AXMain` is the fact worth believing.
+        // Only a toolkit building its own AX tree pairs these, and there `AXUnknown` is habit and the
+        // settable `AXMain` the fact worth believing.
         let role = WindowRole(axRole: "AXWindow", axSubrole: "AXUnknown",
                               isFullScreen: false, canBecomeMain: true,
                               isResizable: true, hasTitleBar: true)
@@ -169,18 +149,16 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func onlyTheLiteralUnknownSubroleIsChromeSoAnAbsentOneStillFloats() {
-        // Kept deliberately narrow. A window that answers `AXSubrole` with nothing has said less than
-        // one that answers "AXUnknown", and the safe direction for less information is to leave a real
-        // window alone rather than to stop managing it.
+        // A window with no subrole has said less than one answering "AXUnknown", and the safe direction
+        // for less information is to leave a real window alone rather than to stop managing it.
         #expect(WindowRole(axRole: "AXWindow", axSubrole: nil,
                            isFullScreen: false, canBecomeMain: false,
                            isResizable: true, hasTitleBar: true) == .other)
     }
 
     @Test func aWindowThatNamedItsSubroleIsNeverAskedWhetherItCanBeMain() {
-        // `canBecomeMain` is one more AX round trip on top of `snapshot`'s eight, and every ordinary
-        // window would pay it. The autoclosure in the signature is what keeps that off the common path,
-        // so the laziness is a contract rather than an implementation detail.
+        // `canBecomeMain` is one more AX round trip that every ordinary window would pay, so the
+        // autoclosure's laziness is a contract.
         var asked = 0
         func probe() -> Bool { asked += 1; return true }
 
@@ -196,8 +174,7 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aWindowWithNoTitleBarThatCannotResizeIsDeclinedWhateverItCallsItself() {
-        // Zoom's toolbar popups claim `AXStandardWindow` and can be main; its menus and toasts share the
-        // shape under other subroles. The subrole is the app's claim, the shape is AppKit's.
+        // Zoom's toolbar popups, menus and toasts. The subrole is the app's claim, the shape is AppKit's.
         for subrole in ["AXStandardWindow", "AXSystemDialog", "AXFloatingWindow", "AXSubrole", nil] {
             #expect(WindowRole(axRole: "AXWindow", axSubrole: subrole,
                                isFullScreen: false, canBecomeMain: true,
@@ -206,8 +183,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func anUnknownWindowThatCanBeMainIsKeptWhateverItsShape() {
-        // IntelliJ's Confirm Exit and Trust Project: `AXUnknown`, a settable `AXMain`, no title bar, fixed
-        // size. Declined by shape, they were unmanaged dialogs — buried with nothing to bring them back.
+        // IntelliJ's Confirm Exit and Trust Project. Declined by shape, they would be unmanaged dialogs,
+        // buried with nothing to bring them back.
         #expect(WindowRole(axRole: "AXWindow", axSubrole: "AXUnknown",
                            isFullScreen: false, canBecomeMain: true,
                            isResizable: false, hasTitleBar: false) == .other)
@@ -218,8 +195,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aMainWindowBlockedByAModalIsStillAStandardWindow() {
-        // A JVM frame behind a modal answers `AXDialog` with `AXMain` unsettable, like a real dialog. Its
-        // full-screen button is what a dialog never has — a titled `NSPanel` and an `NSAlert` both lack it.
+        // A JVM frame behind a modal answers like a real dialog; a titled `NSPanel` and an `NSAlert` both
+        // lack the full-screen button.
         #expect(WindowRole(axRole: "AXWindow", axSubrole: "AXDialog",
                            isFullScreen: false, canBecomeMain: false,
                            isResizable: true, hasTitleBar: true, canFullScreen: true) == .standard)
@@ -284,7 +261,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func subPointDisagreementBetweenAXAndTheWindowListStillBinds() {
-        // The tolerance's whole job: two subsystems describing one rectangle can round differently.
         let windows = [observed(frame: Rect(x: 100, y: 50, width: 640, height: 460))]
         let entries = [entry(7, frame: Rect(x: 100.4, y: 49.7, width: 640, height: 460.2))]
 
@@ -292,8 +268,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aWindowThatMovedBetweenTheTwoReadsIsRejectedNotGuessed() {
-        // Nearest-match would bind these and be wrong forever. 40 pt is far outside the rounding
-        // tolerance, so it is a different window or a stale read; either way we decline.
         let windows = [observed(frame: rect(0))]
         let entries = [entry(9, frame: rect(40))]
 
@@ -304,7 +278,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func theOwnerNarrowsTheJoinBeforeFramesAreCompared() {
-        // Two apps' windows at the same place (one behind the other) must not cross-bind.
         let windows = [observed(pid: 100, frame: rect(0))]
         let entries = [entry(9, pid: 200, frame: rect(0))]
 
@@ -323,9 +296,7 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aDuplicateEntryIsSeparatedByWhichOneIsActuallyOnScreen() {
-        // Observed: a Safari window carries two layer-0 entries with byte-identical bounds and only
-        // one of them on screen. Owner + frame call it ambiguous; the window server's own opinion of
-        // what is visible settles it.
+        // A Safari window carries two layer-0 entries with identical bounds, only one of them on screen.
         let windows = [observed(frame: rect(0))]
         let entries = [entry(1027, frame: rect(0), onScreen: false),
                        entry(2220, frame: rect(0), onScreen: true)]
@@ -337,8 +308,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func onScreenNarrowingOnlyBreaksTiesItCanActuallyBreak() {
-        // On-screen is evidence, not a preference: consulted only after owner and frame have failed,
-        // and still declining when it doesn't separate them either.
         let windows = [observed(frame: rect(0))]
         let bothLive = [entry(1, frame: rect(0), onScreen: true), entry(2, frame: rect(0), onScreen: true)]
         let neither = [entry(1, frame: rect(0), onScreen: false), entry(2, frame: rect(0), onScreen: false)]
@@ -350,8 +319,7 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aPanelOnTheWindowsFrameIsSeparatedByTheNumberAXNames() {
-        // Observed: Rex glues a cursor-effect panel over each terminal — same frame, on screen, declined
-        // as chrome on the AX side. Owner, frame and visibility all tie; the window's own number does not.
+        // Rex glues a cursor-effect panel over each terminal: owner, frame and visibility all tie.
         let windows = [observed(frame: rect(0), number: 23471)]
         let entries = [entry(23471, frame: rect(0)), entry(23478, frame: rect(0))]
 
@@ -362,8 +330,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func theNumberOutranksTheOnScreenGuess() {
-        // Visibility is evidence about which entry is the window; the number is the answer, so where
-        // both are present and disagree, the number is the one believed.
         let windows = [observed(frame: rect(0), number: 1027)]
         let entries = [entry(1027, frame: rect(0), onScreen: false), entry(2220, frame: rect(0), onScreen: true)]
 
@@ -372,8 +338,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aLoneCandidateTheNumberDoesNotNameIsSomeoneElsesEntry() {
-        // A stale read puts window 1 where window 2 now stands, and AX has yet to list window 2. The frame
-        // alone takes 2's entry — permanently, and invisibly; the number refuses it, and the scan retries.
+        // A stale read puts window 1 where window 2 now stands, before AX lists window 2. The frame alone
+        // would take 2's entry.
         let stale = observed(frame: rect(700), number: 1)
         let entries = [entry(1, frame: rect(0)), entry(2, frame: rect(700))]
 
@@ -386,9 +352,7 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func theNumberOnlyChoosesAmongEntriesOnTheWindowsFrame() {
-        // It only narrows, never a match on its own. A number none of the candidates carries puts the
-        // window's own entry elsewhere — the window moved between the reads — so neither the number's entry
-        // nor the on-screen guess among the others is taken.
+        // A number none of the candidates carries means the window moved between the reads.
         let windows = [observed(frame: rect(0), number: 99)]
         let entries = [entry(1, frame: rect(0), onScreen: false), entry(2, frame: rect(0)),
                        entry(99, frame: rect(700))]
@@ -417,9 +381,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
             == [WindowIdentity.Match(observed: 0, number: 2), WindowIdentity.Match(observed: 1, number: 1)])
     }
 
-    /// `WindowListEntry.current()` needs a window server, so what is pinned is the decision it turns
-    /// on: an open/save panel stands at the modal-panel level, and a window the join never sees is one
-    /// emira scans for forever.
+    /// An open/save panel stands at the modal-panel level, and a window the join never sees is scanned
+    /// for forever.
     @Test func theListCoversEveryLevelAnAppsOwnWindowsStandAt() {
         for key in [CGWindowLevelKey.normalWindow, .floatingWindow, .modalPanelWindow] {
             #expect(WindowListEntry.windowLevels.contains(Int(CGWindowLevelForKey(key))), "\(key)")
@@ -431,8 +394,7 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func anUnambiguousOffScreenWindowStillBinds() {
-        // A minimized window, or one on another Space, has no on-screen entry at all — and is still
-        // identifiable, because nothing competes.
+        // A minimized window, or one on another Space, has no on-screen entry at all.
         let windows = [observed(frame: rect(0), minimized: true)]
         let entries = [entry(9, frame: rect(0), onScreen: false)]
 
@@ -441,9 +403,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func twoWindowsClaimingOneEntryContestItAndBothAreRejected() {
-        // The second uniqueness direction: each window sees exactly one candidate, so a per-window
-        // check passes — but they see the same one, because the second window's entry is missing from
-        // the list. Nothing can say which is entry 9, so neither is bound.
+        // Each window sees one candidate, the same one: the second window's entry is missing from the
+        // list.
         let windows = [observed(frame: rect(0)), observed(frame: rect(0.5))]
         let entries = [entry(9, frame: rect(0))]
 
@@ -455,8 +416,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func oneUnbindableWindowDoesNotCostTheOthersTheirIdentity() {
-        // A scan is all-or-nothing per window and never per app: a Chrome window that moved mid-scan
-        // must not take the rest of the desktop down with it.
         let windows = [observed(frame: rect(0)), observed(frame: rect(700)), observed(frame: rect(1400))]
         let entries = [entry(1, frame: rect(0)), entry(3, frame: rect(1400))]
 
@@ -492,9 +451,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func reAdoptingAKnownWindowReusesItsIdAndRefreshesItsElement() {
-        // An AX element can go stale (an app relaunching its UI) while the window number does not,
-        // which is why identity keys on the number. A re-scan must refresh the handle without minting
-        // a second id, or the strip shows the same window twice.
+        // An element can go stale (an app relaunching its UI) while the number does not, and a second id
+        // would show the window twice.
         let registry = WindowRegistry()
         let stale = AXWindow(AXUIElementCreateApplication(100))
         let fresh = AXWindow(AXUIElementCreateApplication(200))
@@ -524,8 +482,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func forgettingAWindowReleasesItsNumberSoARecycledOneIsANewWindow() {
-        // The window server reuses `CGWindowID`s after a window is destroyed, so a stale number → id
-        // entry would hand a dead window's identity, and its place on the strip, to a new window.
+        // The window server reuses `CGWindowID`s, so a stale entry would hand a dead window's place on
+        // the strip to a new one.
         let registry = WindowRegistry()
         let first = registry.adopt(observed(frame: rect(0)), element: element(41), number: 41)!
 
@@ -539,10 +497,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aForgottenWindowsNumberStaysDepartedUntilTheWindowServerDropsIt() {
-        // AX destroys the element before the window server has finished fading the window out, so a
-        // base photographed in between would carry it. The capture plane cuts departed numbers from
-        // every base until the list stops carrying them — the whole list, since a background tab is
-        // off screen and still a window.
+        // AX destroys the element before the window server has finished fading the window out. The
+        // whole list counts, since a background tab is off screen and still a window.
         let registry = WindowRegistry()
         let first = registry.adopt(observed(frame: rect(0)), element: element(41), number: 41)!
         _ = registry.adopt(observed(frame: rect(700)), element: element(42), number: 42)!
@@ -557,8 +513,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aRecycledNumberIsNoLongerDeparted() {
-        // Bound again, the number is a live window's, whoever held it last — cutting it from a base
-        // would put a hole where a window is.
         let registry = WindowRegistry()
         let first = registry.adopt(observed(frame: rect(0)), element: element(41), number: 41)!
         registry.forget(first.id)
@@ -583,7 +537,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func rebindingToAnotherWindowSaysSoAndRefreshingDoesNot() {
-        // Whatever holds a picture by id holds one of the window the id named before.
         let registry = WindowRegistry()
         var told: [WindowId] = []
         registry.onRebound = { told.append($0) }
@@ -608,9 +561,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func anElementResolvesBackToItsWindowId() {
-        // The reverse map is what lets an AX notification, which carries only an element, become an
-        // `Event` without the private `_AXUIElementGetWindow`. It rests on `AXUIElement` comparing
-        // structurally: the notification's element is a different allocation from the stored one.
+        // A notification carries only an element, a different allocation from the stored one, so this
+        // rests on `AXUIElement` comparing structurally.
         let registry = WindowRegistry()
         let a = AXWindow(AXUIElementCreateApplication(100))
         let b = AXWindow(AXUIElementCreateApplication(200))
@@ -620,7 +572,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
 
         #expect(registry.id(for: AXWindow(AXUIElementCreateApplication(100))) == first.id)
         #expect(registry.id(for: AXWindow(AXUIElementCreateApplication(200))) == second.id)
-        // An element we never bound is not an error — it is a window emira does not manage.
         #expect(registry.id(for: AXWindow(AXUIElementCreateApplication(300))) == nil)
     }
 
@@ -638,16 +589,13 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
 
 @Suite @MainActor struct AXEnumeratorTests {
 
-    /// A `WindowSource` answering from arrays, with the option to hold app answers open so the test can
-    /// deliver them in whatever order it likes.
     @MainActor final class FakeSource: WindowSource {
         var targets: [ScanTarget] = []
         var windowsByPid: [pid_t: [ScannedWindow]] = [:]
         var entries: [WindowListEntry] = []
-        /// When true, `windows(of:then:)` parks its completion in `pending` instead of answering.
         var holdsAnswers = false
         var pending: [(pid_t, @MainActor (ScanAnswer) -> Void)] = []
-        /// How many app answers carried a window list — the real source reads one per app, on the lane.
+        /// The real source reads one list per app answer, on the lane.
         private(set) var listReadsInAnswers = 0
         private(set) var windowListCalls = 0
 
@@ -667,9 +615,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
             return entries
         }
 
-        /// Answer one parked app. The list is read *now*, as the real source does — so a test that
-        /// changes `entries` between two apps answering reproduces exactly the skew this seam exists to
-        /// keep out of the join.
+        /// The list is read now, as the real source does, so changing `entries` between two answers
+        /// reproduces the skew.
         func answer(pid: pid_t) {
             guard let index = pending.firstIndex(where: { $0.0 == pid }) else { return }
             let (_, completion) = pending.remove(at: index)
@@ -682,7 +629,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
         }
     }
 
-    /// Two apps, two windows each, all four present in the window list.
     private func populated() -> (FakeSource, WindowRegistry, AXEnumerator) {
         let source = FakeSource()
         source.targets = [ScanTarget(pid: 100, bundleId: "com.test.a"),
@@ -715,9 +661,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aScanWithNoAppsStillCompletes() {
-        // Usually this means the Accessibility grant is missing: every AX read answers nothing,
-        // without an error. The empty case is a real path — a callback that never fires would leave
-        // the daemon waiting forever.
+        // A missing Accessibility grant looks like this, and a callback that never fired would leave the
+        // daemon waiting forever.
         let source = FakeSource()
         let enumerator = AXEnumerator(source: source, registry: WindowRegistry())
         var completions = 0
@@ -740,15 +685,13 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func appsAnsweringOutOfOrderCompleteTheScanExactlyOnce() {
-        // Apps are independent processes on independent lanes, so arrival order is arbitrary and
-        // whichever answer is last must be the one that finishes the scan.
         let (source, _, enumerator) = populated()
         source.holdsAnswers = true
         var completions = 0
         var report: AXEnumerator.Report?
 
         enumerator.enumerate { completions += 1; report = $0 }
-        #expect(completions == 0)              // nothing has answered yet
+        #expect(completions == 0)
 
         source.answer(pid: 200)
         #expect(completions == 0)              // one app still out — the join must not run yet
@@ -756,21 +699,15 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
         source.answer(pid: 100)
         #expect(completions == 1)
         #expect(report?.snapshots.count == 4)
-        // One list read per app, taken with that app's AX reads — and none for the scan as a whole.
-        // An app's windows are still all matched against one view of the world, which is what makes
-        // `.contested` a real signal rather than an artifact; that view was only ever per-app, since
-        // `bind` narrows by owner before it compares frames and a window number belongs to one process.
+        // One list read per app, with that app's AX reads, and none for the scan: `bind` narrows by owner
+        // first, so one view per app is all `.contested` needs to be a real signal.
         #expect(source.listReadsInAnswers == 2)
         #expect(source.windowListCalls == 0)
     }
 
     @Test func eachAppIsJoinedAgainstItsOwnListRatherThanTheSlowestApps() {
-        // The boot failure this exists for. Apps answer in parallel but one list read lands after the
-        // *slowest* of them, so every app that answered early is joined against a picture of the world
-        // taken much later — and `bind` matches on the frame, so a window that moved in between matches
-        // nothing and is never managed. The gap is the slowest app's latency, which is why the symptom
-        // grows with the number of windows on the desktop rather than with anything about the window
-        // that goes missing.
+        // One list read after the slowest app would join every early app against a later picture, and
+        // a window that moved in between would match nothing and never be managed.
         let (source, registry, enumerator) = populated()
         source.holdsAnswers = true
         var report: AXEnumerator.Report?
@@ -790,8 +727,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func onlyTheAppsThatFailedAreWorthAskingAgain() {
-        // The retry target set. Re-scanning the whole desktop to re-confirm what already bound is seven
-        // round trips per window per attempt, on exactly the machines where the attempts are needed.
+        // Re-scanning the whole desktop to re-confirm what already bound costs several round trips per
+        // window per attempt, on exactly the machines where the attempts are needed.
         let (source, _, enumerator) = populated()
         source.entries.removeAll { $0.number == 2 }   // app A's second window is not listed yet
         var report: AXEnumerator.Report?
@@ -804,8 +741,7 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func anUnidentifiableWindowIsReportedWithEnoughDetailToRecogniseIt() {
-        // "emira is not managing that window" must never be silent: this report line is the only way a
-        // user finds out, so it carries who and why.
+        // This report line is the only way a user finds out emira is not managing a window.
         let (source, registry, enumerator) = populated()
         source.entries.removeAll { $0.number == 2 }
         var report: AXEnumerator.Report?
@@ -821,10 +757,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
         #expect(report?.summary.contains("noCandidate") == true)
     }
 
-    /// **A scan announces back to front**, because the core's only record of stacking is the order
-    /// focus reports arrive in and a scan focuses nothing: adopting along the window server's own
-    /// front-to-back list, reversed, is what makes `World.focusedAt` describe the desktop it found
-    /// rather than tie every window at zero.
+    /// A scan focuses nothing, so the order it announces in is all `World.focusedAt` learns of the
+    /// desktop it found.
     @Test func aScanAnnouncesTheDesktopBackToFront() {
         let (source, _, enumerator) = populated()
         // Front to back, as `CGWindowListCopyWindowInfo` answers — deliberately not the order the two
@@ -840,9 +774,8 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func aSecondEnumerationAdoptsNothingAndAnnouncesNothing() {
-        // Re-enumeration must be idempotent and silent: a re-scan is the standing response to "a
-        // window appeared in this app", so re-announcing the app's other windows would hand focus to
-        // whichever sorted last every time the user opened one.
+        // A re-scan answers every window appearing in an app, so re-announcing the app's others would hand
+        // focus to whichever sorted last every time the user opened one.
         let (_, registry, enumerator) = populated()
         var first: AXEnumerator.Report?
         var second: AXEnumerator.Report?
@@ -853,9 +786,7 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
         #expect(registry.count == 4)
         #expect(first?.snapshots.count == 4)
         #expect(second?.snapshots.isEmpty == true)
-        // Still bound, still the same ids — refreshed rather than re-born. As a set, because the two
-        // lists are in different orders on purpose: `rebound` is the order AX answered in, while
-        // `snapshots` is the order the desktop stacks them.
+        // As a set: `rebound` is the order AX answered in, `snapshots` the order the desktop stacks them.
         #expect(Set(second?.rebound ?? []) == Set(first?.snapshots.map(\.id) ?? []))
         #expect(second?.boundWindows == 4)
         #expect(second?.summary.contains("4/4 windows bound") == true)
@@ -866,7 +797,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
         let (source, registry, enumerator) = populated()
         enumerator.enumerate { _ in }
 
-        // A third window appears in app A, and only app A is asked about it.
         source.windowsByPid[100]?.append(
             scanned(pid: 100, bundle: "com.test.a", title: "a3", frame: rect(2800)))
         source.entries.append(entry(5, pid: 100, frame: rect(2800)))
@@ -923,8 +853,6 @@ private func entry(_ number: CGWindowID, pid: pid_t = 100, frame: Rect,
     }
 
     @Test func workLeavesTheMainThreadAndTheAnswerComesBackToIt() async {
-        // AX IPC must not run where the display link lives, and the result must come back to main.
-        // The work is trivially fast; what is asserted is where it ran.
         let client = AXClient()
         let (pid, ranOnMain) = await withCheckedContinuation { continuation in
             client.perform(app: 4242) { application in

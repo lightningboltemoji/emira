@@ -1,13 +1,8 @@
 import EmiraCore
 
-// The layer `override` lays over the config file, for this run of the daemon only. It sits between the
-// file's reading and `applyEnvironment`, so a reload keeps it on top of what the file now says; and it
-// reads values through the codecs `emira config set` uses, so it refuses them in the same words.
-
-/// Settings laid over the config file, in the order they were laid.
+/// In the order they were laid.
 public struct ConfigOverrides {
 
-    /// One setting and the value laid over it.
     public struct Entry {
         public let setting: Setting
         public let value: TOMLValue
@@ -19,12 +14,9 @@ public struct ConfigOverrides {
 
     public var isEmpty: Bool { entries.isEmpty }
 
-    /// Each entry as the file would spell it: `focus.unfocused-opacity = 1`.
     public var lines: [String] { entries.map { "\($0.setting.key) = \($0.value.spelled)" } }
 
-    /// Carry out `intent`, and say whether the layer changed — a caller reloads only for something.
-    /// - Throws: `ConfigSyntaxError` for a key the schema does not have or a value it refuses — the
-    ///   complaint `emira config set` makes, without a line.
+    /// Whether the layer changed, so a caller reloads only for something.
     @discardableResult
     public mutating func apply(_ intent: OverrideIntent) throws -> Bool {
         switch intent {
@@ -49,7 +41,6 @@ public struct ConfigOverrides {
         }
     }
 
-    /// `config` with every entry written over it.
     public func applied(to config: Config) -> Config {
         var config = config
         // Each value went through this setting's codec when it was laid, and a codec's verdict does not
@@ -58,8 +49,7 @@ public struct ConfigOverrides {
         return config
     }
 
-    /// Whether `intent` names settings and values the schema takes — what a binding and the CLI check
-    /// before anything is sent, so a typo is caught where it was typed.
+    /// Checked by a binding and the CLI before anything is sent, so a typo is caught where it was typed.
     public static func check(_ intent: OverrideIntent) throws {
         switch intent {
         case .set(let key, let text), .toggle(let key, let text): _ = try read(key, text)
@@ -82,7 +72,6 @@ public struct ConfigOverrides {
 
     private func index(of key: String) -> Int? { entries.firstIndex { $0.setting.key == key } }
 
-    /// Lay `value` over `setting`, in place if the setting already has an entry.
     private mutating func lay(_ setting: Setting, _ value: TOMLValue) -> Bool {
         let entry = Entry(setting: setting, value: value)
         guard let index = index(of: setting.key) else {

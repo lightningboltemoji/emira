@@ -1,20 +1,12 @@
 import Carbon.HIToolbox
 import EmiraCore
 
-// The system hotkey registry. `RegisterEventHotKey` is still the only public API that *consumes* a
-// keystroke without a `CGEventTap` — the chord is claimed at the window server, and a hung emira cannot
-// stall the event stream the way a tap can. (Carbon's deprecated *UI* is not this; the hotkey registry
-// has no replacement.)
-//
-// The keycode table this spends is `Key.virtualKeyCode`, in `EmiraCore`: the settings window records
-// keystrokes and needs the same map read backwards, and it cannot reach a Carbon-spelled one.
-// `HotkeyTests` is what pins it against `kVK_*`, which is the checking the spelling used to do.
+// Carbon's UI is deprecated, but its hotkey registry has no replacement, and a hung emira can't stall
+// the event stream through it the way it could through a tap.
 
-/// Ours, in the registry's four-character-code namespace: `'emir'`. File-scope rather than a static
-/// member because the C event handler below is not on the main actor and cannot touch one.
+/// `'emir'`. At file scope, since the C event handler below isn't on the main actor.
 private let hotkeySignature: OSType = 0x656D_6972
 
-/// One application-wide Carbon event handler plus one registry entry per live binding.
 @MainActor
 public final class CarbonHotkeyBinder: HotkeyBinder {
 
@@ -30,8 +22,8 @@ public final class CarbonHotkeyBinder: HotkeyBinder {
 
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                  eventKind: UInt32(kEventHotKeyPressed))
-        // One handler for every hotkey; the press carries the id back. The callback is a C function
-        // pointer, so `self` travels unretained as the user-data pointer — the binder outlives it.
+        // The callback is a C function pointer, so `self` travels unretained as the user data; the
+        // binder outlives the handler.
         InstallEventHandler(
             GetApplicationEventTarget(),
             { _, event, context in
@@ -54,8 +46,6 @@ public final class CarbonHotkeyBinder: HotkeyBinder {
     }
 
     public func bind(_ chord: KeyChord, to id: HotkeyId) -> Bool {
-        // `nil` is a chord this registry cannot express — only fn, and only if something bypassed
-        // the router. Refusing beats registering it: see `carbonFlags`.
         guard let modifiers = chord.modifiers.carbonFlags else { return false }
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
@@ -89,14 +79,8 @@ public final class CarbonHotkeyBinder: HotkeyBinder {
 }
 
 extension KeyModifiers {
-    /// Our modifier set in the registry's own bit layout, or `nil` for a set the registry cannot
-    /// express. Neither side distinguishes left from right.
-    ///
-    /// **There is no fn bit.** `EventModifiers` is a `UInt16` topping out at `rightControlKey`, and
-    /// `RegisterEventHotKey` matches on that width: handed a wider word it registers cleanly, returns
-    /// `noErr`, and then answers to the *unmodified* key — `fn-h` would take plain `h` from every app
-    /// on the machine. So an fn chord is refused here and routed to the tap by `SplitHotkeyBinder`,
-    /// which is what makes this `nil` unreachable in the daemon.
+    /// `nil` for a set with fn, which the registry can't express. Neither side distinguishes left from
+    /// right.
     var carbonFlags: UInt32? {
         guard !contains(.function) else { return nil }
         var flags: UInt32 = 0

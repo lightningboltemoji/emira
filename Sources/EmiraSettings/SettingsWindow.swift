@@ -3,17 +3,6 @@ import EmiraConfig
 import EmiraCore
 import EmiraMotion
 
-// The settings window, which is not a window: a scrim over **every** display, the user's own desktop
-// drawn small and floating above it, and the controls floating below that.
-//
-// One borderless window per screen. Dimming one monitor and leaving the other bright reads as a bug, so
-// every display is scrimmed; the monitor and the slab go on the display holding the pointer, and the
-// mock is *that* display's geometry.
-//
-// **A borderless window answers `false` to `canBecomeKey`** and the controls need the keyboard, so the
-// content window overrides it. The symptom of forgetting is a control that silently will not take a
-// keystroke rather than anything that looks like an error.
-
 @MainActor
 public final class SettingsWindow: NSObject, NSWindowDelegate {
 
@@ -25,43 +14,31 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
     private var draft: Draft
     private var take: Take
     private var motion = PreviewMotion()
-    /// The camera, travelling on the window's own fixed curve. **Deliberately not in `PreviewMotion`**:
-    /// the desktop moves on the user's springs and the furniture moves on ours, and mixing the two is
-    /// what would let a sludgy `movement.stiffness` hide behind an equally sludgy lens.
     private var camera: CameraTravel
     private var projection: Projection
 
-    /// Seconds into the take. Advanced by the clock, and held still while a control is being dragged so
-    /// the loop is never fighting the hand.
+    /// Held still while a control is being dragged, so the loop never fights the hand.
     private var elapsed: Double = 0
     private var isDragging = false
     /// The file's text as of the change the banner is asking about, or `nil` when it is not up.
     private var pendingFile: String?
     private let environment = SettingsEnvironment()
-    /// Bumped by every hover, so a dwell that has been superseded knows not to take the stage.
     private var hoverGeneration = 0
 
-    /// Save this text — but only if the file still holds `basedOn`. The window never writes, so the
-    /// caller owning the path is the one that can check nobody got there first — `ConfigDocument`'s
-    /// no-I/O rule, one level out. **Saving is not closing**, and its being a callback of its own is
-    /// what keeps a caller from letting go of a window that is still up.
+    /// Write `rendered` only if the file still holds `basedOn`.
     private let onSave: @MainActor (_ rendered: String, _ basedOn: String) -> Void
     /// The composition is off the screen, and is sent exactly once.
     private let onClose: @MainActor () -> Void
 
-    /// The window's own reference to itself, held from `show()` to `close()`. **Being on screen is what
-    /// keeps this object alive**: AppKit owns a window that is ordered in, so a caller letting go of the
-    /// last one buys no teardown — only a dim that nothing is listening to.
+    /// Held from `show()` to `close()`. AppKit owns a window that's ordered in, so a caller letting go of
+    /// this buys no teardown, only a dim nobody answers.
     private var presented: SettingsWindow?
-    /// `close()` is one-way, and a second one would tell the caller twice. A quadruple click on the dim
-    /// is three `mouseDown`s past the threshold, so this is reachable by ordinary use.
+    /// A quadruple click on the dim is three `mouseDown`s past the threshold, so a second `close()` is
+    /// ordinary.
     private var isClosing = false
 
-    /// Open over every attached display, with the content on the one holding the pointer. The window
-    /// owns itself while it is up: the value returned is for *talking* to, and `dismiss()` ends one.
-    ///
-    /// - Parameter text: the config file's text. An absent file is the caller's to turn into the starter
-    ///   document, for the reason nothing here does I/O.
+    /// The window owns itself while it's up: the value returned is for talking to, and `dismiss()` ends
+    /// it. An absent file is the caller's to turn into the starter document.
     @discardableResult
     public static func open(text: String,
                             onSave: @escaping @MainActor (_ rendered: String, _ basedOn: String) -> Void,
@@ -83,12 +60,10 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
                                         * SettingsStyle.mockWidthFraction)
         self.projection = projection
         self.camera = CameraTravel(projection.displayFrame)
-        // The section's set is what the window opens on, which is a static take.
         self.take = Catalog.take(for: .layout)
         super.init()
     }
 
-    /// The screen the pointer is on — where the user is looking, and the display the mock portrays.
     private static func screenUnderPointer() -> NSScreen {
         let location = NSEvent.mouseLocation
         return NSScreen.screens.first { $0.frame.contains(location) }
@@ -123,12 +98,6 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         content?.makeKeyAndOrderFront(nil)
     }
 
-    /// Set the composition down on the desktop, or lift it off again — one motion run in either
-    /// direction, and `SettingsStyle`'s presentation section is the argument for it.
-    ///
-    /// **Reduce Motion keeps the dissolve and drops the travel.** A cross-fade is what the preference
-    /// asks a zoom to become; removing the transition altogether would make the window arrive by
-    /// replacing the desktop in a single frame, which is the thing it is least willing to sit through.
     private func present(_ placement: Stage.Placement, on windows: [NSWindow],
                          then completion: @escaping @MainActor () -> Void = {}) {
         stage?.move(to: placement, over: animates ? SettingsStyle.present : 0)
@@ -160,10 +129,8 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         backdrop.state = .active
         backdrop.autoresizingMask = [.width, .height]
 
-        // A **double** click on the dim dismisses, and the dim is the view that takes it. An
-        // `NSClickGestureRecognizer` on the effect view does *not* receive these — the visual-effect
-        // view is not in the routing path a click takes to the dim above it — so the dismissal is an
-        // explicit `mouseDown` rather than a recognizer.
+        // The dim takes the double click in `mouseDown`: a click recognizer on the effect view never
+        // receives it.
         let dim = ScrimView(frame: backdrop.bounds)
         dim.wantsLayer = true
         dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(SettingsStyle.dim).cgColor
@@ -175,9 +142,8 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         return window
     }
 
-    /// The two ways down, as one closure. **It answers whether anyone was there to ask**: a `false` is
-    /// this object having gone while its scrims are still up, which `presented` exists to make
-    /// impossible — and which the views treat as their own to survive rather than as nothing happening.
+    /// Answers whether anyone was there: `false` means this object is gone with its scrims still up,
+    /// and the views tear the scrims down themselves.
     private func dismissal() -> @MainActor () -> Bool {
         { [weak self] in
             guard let self else { return false }
@@ -201,7 +167,6 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         slab.onReload = { [weak self] in self?.acceptFile() }
         slab.onKeepEditing = { [weak self] in self?.dismissBanner() }
 
-        // The stage is the stack; centring it on the display is all that is left.
         let stage = Stage(desktop: desktop, slab: slab)
         let size = screen.frame.size
         stage.setFrameOrigin(CGPoint(x: ((size.width - stage.frame.width) / 2).rounded(),
@@ -213,23 +178,13 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
 
     // Editing
 
-    /// How long the pointer has to rest on a control before what it names takes the stage. Without it,
-    /// crossing the panel strobes the mock through every take on the way.
+    /// Without it, crossing the panel strobes the mock through every take on the way.
     static let hoverDwell: TimeInterval = 0.25
 
-    /// A tab was picked. The section's set goes up at once — no dwell, since the panel under the
-    /// pointer changed wholesale.
     private func sectionChanged(to section: Setting.Section) {
         play(Catalog.take(for: section))
     }
 
-    /// The pointer entered a row, which named the setting or the surface under it. Held for
-    /// `hoverDwell` before it counts, and superseded by anything the pointer reaches in the meantime.
-    ///
-    /// **A row with nothing to show holds the stage.** `Catalog` answering `nil` means "leave whatever
-    /// is playing alone" rather than "fall back to the section": crossing `hold-timeout` on the way down
-    /// the panel must not tear the mock away from the setting above it, which the user would read as
-    /// that setting having no picture either.
     private func hovered(_ key: String) {
         hoverGeneration &+= 1
         let mine = hoverGeneration
@@ -240,17 +195,13 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    /// **An edit restarts the take it edited.** A ladder is walked one beat per rung, so committing a
-    /// new list must play the new ladder from the top rather than resuming three rungs into a script
-    /// that no longer exists.
+    /// Restarts the take it edited: a new ladder plays from the top, not three rungs into a script that
+    /// no longer exists.
     private func edit(_ edit: Draft.Edit) {
         draft.apply(edit)
-        // No dwell: you touched it, you meant it. And a setting with no picture still holds the stage.
-        // Looked up **after** the edit has landed, because the draft is an input to the catalog: a
-        // fourth width typed has to walk a four-rung ladder, not the three that were there before.
+        // Looked up after the edit lands, since the draft is an input to the catalog.
         if let take = Catalog.take(for: edit.key, config: draft.config) { play(take, restarting: true) }
-        // The draft is the authority: every control re-reads it, so a refused edit shows the file's
-        // value rather than the one that was typed.
+        // Every control re-reads the draft, so a refused edit shows the file's value, not the typed one.
         stage?.slab.show(draft)
         renderNow(settle: false)
     }
@@ -261,23 +212,14 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         renderNow(settle: false)
     }
 
-    /// Hand the text to whoever owns the file, with the baseline it was built on so a foreign edit
-    /// cannot be clobbered. **The window stays up** — `saved()` comes back and the draft goes on being
-    /// edited, which is why this is not a way out of here.
     private func commit() {
         onSave(draft.rendered, draft.baseline.rendered)
     }
 
-    /// Told by the shell that the file on disk changed.
-    ///
-    /// **Ours is not a change.** A save writes text the draft already holds as its baseline, and the
-    /// watcher cannot tell that write from anyone else's — so the draft's own text is what says whether
-    /// this was somebody else.
+    /// The watcher can't tell our own save from anyone else's write; the draft's baseline can.
     public func fileChanged(text: String) {
         guard text != draft.baseline.rendered else { return }
         pendingFile = text
-        // With nothing unsaved, re-reading is silent: there is no edit to lose and a banner would be
-        // asking permission to do the only sensible thing.
         if draft.isDirty {
             stage?.slab.showBanner(true)
         } else {
@@ -306,12 +248,8 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         stage?.slab.show(draft)
     }
 
-    /// Put a different take on the mock, from wherever the last one had got to.
-    ///
-    /// **A retarget, not a cut**: the mock windows travel from the old arrangement to the new one under
-    /// the draft's own springs, so every hover is itself a small demonstration of the animation
-    /// settings. The same take again is left alone — restarting its loop would be a jump nobody asked
-    /// for, and it is what makes crossing between two settings that share a set cost nothing.
+    /// A retarget, not a cut, so every hover travels under the draft's springs. The same take again is
+    /// left alone: restarting its loop would be a jump nobody asked for.
     private func play(_ take: Take, restarting: Bool = false) {
         guard take != self.take || restarting else { return }
         self.take = take
@@ -319,8 +257,6 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         renderNow(settle: false)
     }
 
-    /// Derive the preview and hand it to the layers. `settle` snaps rather than springs — the first
-    /// frame, where a preview that sprang into place would be animating the act of opening.
     private func renderNow(settle: Bool) {
         let state = PreviewModel.state(of: take, at: elapsed,
                                        config: draft.config, workingArea: projection.workingArea)
@@ -333,9 +269,8 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
             camera.retarget(to: framing(of: state))
         }
         syncClock()
-        // A snap is a teleport, not motion, and a teleport smeared is a lie about speed. And under a
-        // running clock the tick draws: a retarget between two frames changes where the next one goes,
-        // not what is on the glass, and a second render of one frame is a frame the panes stood still for.
+        // A snap is a teleport, not motion, so it isn't smeared. Under a running clock the tick draws, or
+        // the panes would stand still for a frame.
         if settle || clock?.isRunning != true { draw(state, smeared: !settle) }
     }
 
@@ -344,14 +279,11 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         let state = PreviewModel.state(of: take, at: elapsed,
                                        config: draft.config, workingArea: projection.workingArea)
 
-        // **Retargeted every frame, before advancing.** A beat that fired since the last one changes the
-        // arrangement, and without this the panes would cut to it rather than travel. `retarget` is
-        // idempotent when nothing moved — every delta is zero and no animator is touched — so the
-        // ordinary frame costs a comparison and the beat costs a spring, with no flag between them.
+        // Retargeted every frame, before advancing, so a beat that fired since the last one travels
+        // rather than cuts. With nothing moved, `retarget` touches no animator.
         if animates {
-            // **`animation.transition` governs every take, not only its own.** It is what the desktop
-            // will do once saved, so a preview that exempted itself would be showing a different
-            // machine — the same discipline the springs keep.
+            // `animation.transition` governs every take, not only its own: it's what the desktop will do
+            // once saved.
             motion.retarget(to: state, springs: PreviewSprings(draft.config),
                             mode: draft.config.transitionMode, head: state.head)
             camera.retarget(to: framing(of: state))
@@ -367,9 +299,7 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         syncClock()
     }
 
-    /// Where the take wants the camera, resolved against this display. Off the **layout's** frames and
-    /// not the animated ones: the lens travels to where the desktop is going, so the two arrive
-    /// together rather than the camera chasing the strip.
+    /// Off the layout's frames, not the animated ones, so the lens and the desktop arrive together.
     private func framing(of state: PreviewState) -> Rect {
         state.camera.frame(of: state, in: projection)
     }
@@ -386,23 +316,15 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
                               guides: motion.guides(of: state), mark: state.mark)
     }
 
-    /// **Reduce Motion turns the springs off, not the demonstration.** A take still plays and its beats
-    /// still fire; what goes away is the travel between arrangements, so the mock steps rather than
-    /// glides. Removing the beats too would leave the behaviour settings with nothing to show at all,
-    /// which is a worse answer than showing it without the movement.
+    /// Reduce Motion drops the travel, not the demonstration: the beats still fire and the mock steps.
     private var animates: Bool { !SettingsEnvironment.prefersReducedMotion }
 
-    /// The appearance changed under an open window.
     private func restyle() {
         stage?.desktop.restyle()
         renderNow(settle: true)
     }
 
-    /// The displays changed. The scrim covers every one of them, so a screen that arrived with no scrim
-    /// is a hole in the composition and a screen that left has a window over nothing.
-    ///
-    /// Rebuilt wholesale rather than reconciled: the draft is the state worth keeping and it lives
-    /// outside the views entirely, so tearing the composition down costs nothing but a frame.
+    /// Rebuilt wholesale rather than reconciled: the draft lives outside the views, so it costs a frame.
     private func rebuildForScreens() {
         guard !scrims.isEmpty else { return }
         for window in scrims { window.orderOut(nil) }
@@ -432,8 +354,6 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         content?.makeKeyAndOrderFront(nil)
     }
 
-    /// The link runs only while there is something to draw — a settled preview on a static take costs
-    /// nothing at idle, which is most of a settings window's life.
     private func syncClock() {
         if take.isStatic && motion.isSettled() && camera.isSettled() {
             clock?.stop()
@@ -444,8 +364,7 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
 
     // Coming down
 
-    /// Take the composition off the screen. The only way to end one from outside: a release cannot,
-    /// which is the point of `presented`.
+    /// The only way to end one from outside: letting go of it doesn't.
     public func dismiss() {
         close()
     }
@@ -459,31 +378,23 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         let windows = scrims
         scrims = []
         content = nil
-        // The stage is left where it is: its superview is one of `windows`, which the completion holds
-        // until it is off the screen, so the composition is still there to be lifted.
+        // The stage stays: `windows` holds it until the lift is over.
         present(.lifted, on: windows) {
             for window in windows { window.orderOut(nil) }
         }
         onClose()
-        // Last, and the object may not survive it: `show()` took this reference and nothing else is
-        // required to hold one. Every path in gets here through a `self` the caller keeps alive.
+        // Last, since this object may not survive it.
         presented = nil
     }
 }
 
-/// The dim over the blur, and the thing a click outside the content lands on.
 @MainActor
 final class ScrimView: NSView {
-    /// Take the window down, answering whether there was anything left to take it. See
-    /// `ScrimWindow.tearDownOrphans()` for what a `false` means and why it is not simply ignored.
     var onDismiss: (@MainActor () -> Bool)?
 
-    /// A single click is far too easy to spend by accident on a window that covers every display, and
-    /// what it costs is an edit. Two is a thing you meant.
     static let clicksToDismiss = 2
 
-    /// Without this the first click into a window that isn't already active is swallowed to activate
-    /// it — so the count would restart, and dismissing would take three.
+    /// Or the first click only activates the window, and dismissing takes three.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
@@ -492,17 +403,11 @@ final class ScrimView: NSView {
     }
 }
 
-/// A borderless scrim, one per display. The host's takes the keyboard — borderless answers `false` by
-/// default, and the symptom of forgetting is a control that silently ignores a keystroke — and owns
-/// Escape, which is what a scrim asking to be dismissed is called in the responder chain.
-///
-/// **Both ways down answer even when there is nobody to ask**, skipping the teardown rather than the
-/// way out. `PRINCIPLES.md` §4 is the rule and `tearDownOrphans()` is the answer.
+/// Borderless answers `false` to `canBecomeKey` by default, and the symptom is a control that silently
+/// ignores keystrokes.
 @MainActor
 final class ScrimWindow: NSWindow {
     var onCancel: (@MainActor () -> Bool)?
-    /// Only the display holding the pointer carries the controls, and only that one may take the
-    /// keyboard: a key window on another screen would put the focus ring somewhere nobody is looking.
     var takesKey = false
 
     override var canBecomeKey: Bool { takesKey }
@@ -512,9 +417,7 @@ final class ScrimWindow: NSWindow {
         if onCancel?() != true { Self.tearDownOrphans() }
     }
 
-    /// Every scrim on the screen, straight off it — the whole composition and not the one window that
-    /// was pressed on, because the scrims are one thing to whoever is looking at them and a display
-    /// that keeps its dim has nothing left to press.
+    /// Every scrim, not only the one pressed: a display left dimmed has nothing left to press.
     static func tearDownOrphans() {
         for window in NSApp.windows.compactMap({ $0 as? ScrimWindow }) { window.orderOut(nil) }
     }

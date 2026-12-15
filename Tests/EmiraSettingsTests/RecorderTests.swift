@@ -3,13 +3,8 @@ import Testing
 import EmiraCore
 @testable import EmiraSettings
 
-// The recorder's decision, which is a pure function and is therefore the whole of what a suite can
-// reach. What it cannot: whether the monitor is installed at the right moments, and whether a chord it
-// recorded actually fires after a save — both want the daemon running.
-//
-// The one line here worth the file is the fn strip. macOS marks the arrows, the F-keys and
-// home/end/page-up/page-down with the fn flag whether or not fn is held, so a recorder that trusted
-// `modifierFlags` would compose `fn-left` out of a bare left arrow — and `[keys]` refuses that by name.
+// What a suite can't reach: whether the monitor is installed at the right moments, and whether a
+// recorded chord fires after a save. Both want the daemon running.
 
 @MainActor
 @Suite struct RecorderTests {
@@ -36,40 +31,33 @@ import EmiraCore
         #expect(try Self.chord(.h, [.option, .command]).description == "alt-cmd-h")
     }
 
-    /// An unmodified key is a chord — `f13` alone is a legitimate binding, which is what the empty
-    /// modifier set means.
     @Test func anUnmodifiedKeyIsStillAChord() throws {
         #expect(try Self.chord(.f13, []) == KeyChord([], .f13))
     }
 
-    /// Everything AppKit carries that a binding cannot say is dropped: caps lock, the keypad flag,
-    /// which side of the keyboard the modifier was on.
     @Test func flagsABindingCannotSayAreDropped() throws {
         #expect(try Self.chord(.h, [.option, .capsLock, .numericPad]) == KeyChord([.option], .h))
     }
 
     // The fn strip
 
-    /// **The subtlest line in the feature.** Every function-class key, pressed bare, arrives with the
-    /// fn flag set — and `fn` on one of them is refused by `KeyChord.parse`, so a recorder that kept it
-    /// would hand the file a chord it will not read back.
+    /// macOS sets the fn flag on the arrows, the F-keys and home/end/page-up/page-down whether or not
+    /// fn is held, and `KeyChord.parse` refuses `fn` on them, so a recorder that kept it would hand the
+    /// file a chord it will not read back.
     @Test func theFunctionFlagIsStrippedFromEveryFunctionClassKey() throws {
         for key in Key.allCases where key.isFunctionClass {
             let chord = try Self.chord(key, [.function])
             #expect(chord == KeyChord([], key), "\(key.rawValue) kept its fn flag")
-            // …and the proof it matters: the spelling has to parse back.
             #expect(try KeyChord.parse(chord.description) == chord)
         }
     }
 
-    /// The strip is only ever the fn bit — the real modifiers held alongside it survive.
     @Test func strippingFnKeepsTheModifiersHeldWithIt() throws {
         #expect(try Self.chord(.left, [.function, .option, .shift])
                 == KeyChord([.option, .shift], .left))
     }
 
-    /// …and on a key that is *not* function-class, fn is a modifier like any other. `fn-h` is a legal
-    /// binding and the whole reason `SplitHotkeyBinder` exists.
+    /// `fn-h` is a legal binding, and the reason `SplitHotkeyBinder` exists.
     @Test func fnSurvivesOnAKeyThatIsNotFunctionClass() throws {
         #expect(try Self.chord(.h, [.function]) == KeyChord([.function], .h))
         #expect(try Self.chord(.space, [.function]) == KeyChord([.function], .space))
@@ -77,8 +65,7 @@ import EmiraCore
 
     // The two refusals
 
-    /// A key with no name is refused rather than dropped: the user pressed something, and a recorder
-    /// that sat there looks broken.
+    /// The user pressed something, and a recorder that sat there would look broken.
     @Test func aKeyWithNoNameIsRefusedRatherThanIgnored() {
         // The keypad, a media key, and the fn key itself — none of which `Key` enumerates.
         for code: UInt16 in [0x52, 0x48, 0x3F, 0x39] {
@@ -88,8 +75,6 @@ import EmiraCore
         }
     }
 
-    /// Every keycode the vocabulary *does* name reads back as itself — the reverse table, exercised
-    /// through the thing that spends it. Option rather than nothing, so the chord is a chord.
     @Test func everyNamedKeycodeReadsBackAsItsKey() throws {
         for key in Key.allCases {
             #expect(try Self.chord(key, [.option]) == KeyChord([.option], key))
@@ -106,15 +91,13 @@ import EmiraCore
         let reading = recorder.flagsChanged([])
 
         #expect(reading == .systemHeld([.command]))
-        // **Offered as a possibility, not asserted as a fact.** The same two events in the same order
-        // are also what a hand that let go without pressing anything looks like, and there is nothing
-        // in here that can tell them apart — so the sentence must not claim to.
+        // The same two events are also what a hand that let go without pressing anything looks like,
+        // so the sentence offers a possibility rather than asserting a fact.
         #expect(reading?.refusal == "Nothing arrived — macOS may already own that combination.")
     }
 
-    /// …and a bare `⌥` or `⇧` let go says **nothing**. Deciding what to bind means resting a hand on the
-    /// keyboard, and every combination the window server keeps carries `⌘` or `⌃` — so answering a
-    /// hesitation with a diagnostic is answering a question nobody asked.
+    /// Deciding what to bind means resting a hand on the keyboard, and every combination the window
+    /// server keeps carries `⌘` or `⌃`.
     @Test func aLoneOptionOrShiftIsAHesitationRatherThanATell() {
         let recorder = ChordRecorder()
         #expect(recorder.flagsChanged([.option]) == nil)
@@ -128,18 +111,14 @@ import EmiraCore
         #expect(recorder.flagsChanged([]) == .systemHeld([.option, .command]))
     }
 
-    /// A press between them is an ordinary chord, and the tell must not fire after it.
     @Test func aKeyBetweenTheModifiersIsAnOrdinaryChord() {
         let recorder = ChordRecorder()
         #expect(recorder.flagsChanged([.option]) == nil)
         #expect(recorder.keyDown(keyCode: Key.h.virtualKeyCode, flags: [.option])
                 == .chord(KeyChord([.option], .h)))
-        // …and letting go afterwards is not a second, contradictory answer.
         #expect(recorder.flagsChanged([]) == nil)
     }
 
-    /// The modifiers are accumulated, so `⌘` then `⌘⇧` then nothing reports both — the combination the
-    /// user was building, not the last flag word before they let go.
     @Test func theTellNamesEveryModifierThatWasHeld() {
         let recorder = ChordRecorder()
         #expect(recorder.flagsChanged([.command]) == nil)
@@ -148,8 +127,6 @@ import EmiraCore
         #expect(recorder.flagsChanged([]) == .systemHeld([.command, .shift]))
     }
 
-    /// …and the tell does not repeat itself: the next rest is a fresh combination, not the last one
-    /// again.
     @Test func theTellFiresOncePerCombination() {
         let recorder = ChordRecorder()
         _ = recorder.flagsChanged([.command])

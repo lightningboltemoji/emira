@@ -3,32 +3,20 @@ import ApplicationServices
 import EmiraCore
 import Foundation
 
-// `ObservationSource` against the real system. Three sources, each knowing something the others don't:
-//
-//  · `AXObserver`, per app — the only thing that reports windows, registered against *two* different
-//    elements: AX delivers window creation and in-app focus changes only for registrations made on the
-//    application element, and destruction/movement/miniaturization only for registrations made on the
-//    window element. Registering the window set on the app element silently delivers nothing.
-//  · `NSWorkspace` — the only thing that reports apps launching, terminating, activating. AX cannot
-//    speak for a process that has no observer yet, which is every process the moment it starts.
-//  · A global mouse monitor — the only thing that reports the two ends of a drag. AX says a window
-//    moved, never that a hand was on it or that the user let go.
-//
-// Registration is IPC and goes on the app's lane: `AXObserverCreate` and `CFRunLoopAddSource` are local
-// and main-thread, but `AXObserverAdd/RemoveNotification` are round trips that answer `.cannotComplete`
-// when the app is busy or still starting. Callback *delivery* stays on the main run loop.
+// AX delivers window creation and in-app focus changes only to registrations on the application element,
+// and destruction, movement and miniaturisation only to registrations on the window element; registered
+// on the wrong one, a notification silently never comes. `AXObserverCreate` is local, but adding or
+// removing a notification is a round trip that a busy or starting app answers with `.cannotComplete`, so
+// it goes on the app's lane.
 
-// Split by the element they must be registered against.
 private enum AXNotification {
 
-    /// Registered on the *application* element.
     static let application = [
-        "AXWindowCreated",              // a window was born — which one, only a re-scan can say
-        "AXFocusedWindowChanged",       // focus moved between this app's own windows
-        "AXMainWindowChanged",          // …from an app that posts only this, or a native tab came forward
+        "AXWindowCreated",
+        "AXFocusedWindowChanged",
+        "AXMainWindowChanged",
     ]
 
-    /// Registered on each *window* element.
     static let window = [
         "AXUIElementDestroyed",
         "AXWindowMoved",
@@ -47,11 +35,8 @@ private enum AXNotification {
     static let windowDeminiaturized = "AXWindowDeminiaturized"
 }
 
-/// What an `AXObserver` calls, on the run loop its source was added to — the main one.
-///
-/// The `refcon` is an unretained pointer to the source, which owns every observer that could call this;
-/// retaining would be a cycle. The element is wrapped and the `CFString` copied *before* the hop, since
-/// neither is `Sendable` and Swift 6 checks the crossing even on one thread.
+/// The `refcon` is unretained: the source owns every observer that could call this. The element is
+/// wrapped and the name copied before the hop, since Swift 6 checks the crossing even on one thread.
 private func axObserverCallback(_ observer: AXObserver, _ element: AXUIElement,
                                 _ notification: CFString, _ refcon: UnsafeMutableRawPointer?) {
     guard let refcon else { return }
@@ -63,8 +48,7 @@ private func axObserverCallback(_ observer: AXObserver, _ element: AXUIElement,
     }
 }
 
-/// The facts about an app that a `NSWorkspace` notification carries, extracted as values because
-/// `NSRunningApplication` is not `Sendable` and cannot travel into the main-actor hop.
+/// Values, because `NSRunningApplication` isn't `Sendable` and can't cross into the main-actor hop.
 private struct AppFacts: Sendable {
     let pid: pid_t
     let appId: String?
@@ -78,19 +62,15 @@ private struct AppFacts: Sendable {
         isRegular = app.activationPolicy == .regular
     }
 
-    /// Ours, or a process id the kernel never issued. Neither is an app to manage.
     var isSelfOrInvalid: Bool {
         pid <= 0 || pid == ProcessInfo.processInfo.processIdentifier
     }
 }
 
-/// The live `ObservationSource`: per-app `AXObserver`s, `NSWorkspace` notifications, and a global
-/// mouse monitor, translated into `WorldObservation`s.
 @MainActor
 public final class AXObservationSource: ObservationSource {
 
-    /// An `AXObserver` and its callback context, boxed to cross onto an app's lane. Thread-safe by
-    /// construction, which Swift cannot see through a C type.
+    /// Thread-safe by construction, which Swift can't see through a C type.
     private struct ObserverHandle: @unchecked Sendable {
         let observer: AXObserver
         let refcon: UnsafeMutableRawPointer
@@ -99,23 +79,19 @@ public final class AXObservationSource: ObservationSource {
     private let client: AXClient
     private let registry: WindowRegistry
 
-    /// Where observations go. Set by `start`; before that the source is inert.
     private var deliver: (@MainActor (WorldObservation) -> Void)?
 
     private var observers: [pid_t: AXObserver] = [:]
 
-    /// The window elements currently registered, per app. Kept so registration is idempotent and so a
-    /// closing window's notifications can be removed without asking the registry, which by then may have
+    /// Holds the elements, so a closing window's notifications can be removed after the registry has
     /// forgotten it.
     private var watchedWindows: [pid_t: [WindowId: AXWindow]] = [:]
 
-    /// Held only to be released.
     private var workspaceTokens: [any NSObjectProtocol] = []
 
-    /// One app's LaunchServices watch, owning both halves: `NSKeyValueObservation` holds its object
-    /// weakly and `NSRunningApplication(processIdentifier:)` mints a fresh one per call, so the app is
-    /// held here. A class for the ordering — `deinit` invalidates while the app it names is still
-    /// alive, and a registration outliving its object crashes rather than leaks.
+    /// Holds the app, since a KVO observation holds its object weakly and
+    /// `NSRunningApplication(processIdentifier:)` mints a fresh one per call. A class so `deinit`
+    /// invalidates while the app is still alive: a registration outliving its object crashes.
     private final class AppWatch {
         let app: NSRunningApplication
         let tokens: [NSKeyValueObservation]
@@ -128,15 +104,10 @@ public final class AXObservationSource: ObservationSource {
         deinit { tokens.forEach { $0.invalidate() } }
     }
 
-    /// The LaunchServices facts watched per app (`observeApp`). Separate from `observers`: an
-    /// `AXObserver` registration can fail and be retried, while these cannot fail and must not be
-    /// registered twice.
+    /// Separate from `observers`: an `AXObserver` registration can fail and be retried, while these
+    /// can't fail and mustn't be registered twice.
     private var appWatches: [pid_t: AppWatch] = [:]
 
-    /// The two global mouse monitors, and they are two because they are wanted on different terms.
-    /// Buttons are always: they bracket a possible drag, which is a fact about the desktop and
-    /// predates the pointer plane. Motion is a *setting*: it fires at the pointer's sample rate, and
-    /// nothing wants it unless the pointer plane is switched on.
     private var buttonMonitor: Any?
     private var motionMonitor: Any?
 
@@ -151,15 +122,12 @@ public final class AXObservationSource: ObservationSource {
     public func start(_ deliver: @escaping @MainActor (WorldObservation) -> Void) {
         self.deliver = deliver
         observeWorkspace()
-        // Buttons are watched whether or not anybody asked: drag-end predates the pointer plane and must
-        // not become a thing a call site can forget. Motion is the opposite and is not started here —
-        // nothing wants it until a setting does.
         observeMouse()
     }
 
     public func watch(app target: ScanTarget, then completion: @escaping @MainActor (Bool) -> Void) {
-        // Ahead of the guard below, and deliberately: this is a second register with its own
-        // idempotence, and an app whose `AXObserver` is already up must not be left without it.
+        // Ahead of the guard: it has its own idempotence, and an app whose observer is already up must
+        // not be left without it.
         observeApp(target.pid)
         if observers[target.pid] != nil {
             completion(true)
@@ -180,8 +148,6 @@ public final class AXObservationSource: ObservationSource {
 
         let handle = ObserverHandle(observer: observer, refcon: selfPointer())
         client.perform(app: target.pid) { application in
-            // Every notification attempted, not `allSatisfy`: a short-circuit leaves an app observed for
-            // half of what it does, and the retry skips it because an observer exists.
             var ok = true
             for name in AXNotification.application {
                 let result = AXObserverAddNotification(
@@ -200,22 +166,20 @@ public final class AXObservationSource: ObservationSource {
         guard let observer = observers[app] else { return }
         var fresh: [WindowId: AXWindow] = [:]
         for id in ids where watchedWindows[app]?[id] == nil {
-            // `record.pid == app` is not paranoia: a mismatched pair would register a notification on
-            // the wrong app's observer and the window would be silently unobservable.
+            // A mismatched pair would register on the wrong app's observer, and the window would
+            // silently go unobserved.
             guard let record = registry.record(id), record.pid == app else { continue }
             fresh[id] = record.element
         }
         guard !fresh.isEmpty else { return }
         watchedWindows[app, default: [:]].merge(fresh) { existing, _ in existing }
 
-        // A failed registration is rolled back so it can be retried: `AXObserverAddNotification` is a
-        // round trip and a busy app answers `.cannotComplete`. Leaving `watchedWindows` marked makes that
-        // permanent and silent — no `uiElementDestroyed`, so the strip carries an empty slot forever.
+        // A failed registration is rolled back so it can be retried: left marked, the window would never
+        // report its destroy, and the strip would carry an empty slot for good.
         let handle = ObserverHandle(observer: observer, refcon: selfPointer())
         let elements = fresh
         client.perform(app: app) { _ in
             elements.compactMap { id, element in
-                // Every notification attempted rather than short-circuiting, as in `watch(app:)`.
                 var ok = true
                 for name in AXNotification.window {
                     let result = AXObserverAddNotification(
@@ -236,8 +200,8 @@ public final class AXObservationSource: ObservationSource {
         else { return }
         let handle = ObserverHandle(observer: observer, refcon: selfPointer())
         client.perform(app: app) { _ in
-            // The element is usually already dead and every removal fails, hence the ignored results.
-            // The ones that come off keep a long-lived app from accumulating a set per window.
+            // The element is usually already dead and every removal fails. The ones that come off keep a
+            // long-lived app from accumulating a set per window.
             for name in AXNotification.window {
                 _ = AXObserverRemoveNotification(handle.observer, element.element, name as CFString)
             }
@@ -246,19 +210,14 @@ public final class AXObservationSource: ObservationSource {
 
     public func unwatch(app pid: pid_t) {
         dropObserver(of: pid)
-        // The one place a lane is dropped: the process is gone, so its application element holds a Mach
-        // port to nothing. Dropped for any lesser reason it is worse than kept — work already queued
-        // runs on, and the next call mints a second serial queue beside it.
         client.forget(app: pid)
     }
 
-    /// Release an app's observer and everything registered through it, leaving its lane alone.
     private func dropObserver(of pid: pid_t) {
         watchedWindows[pid] = nil
         appWatches[pid] = nil
         if let observer = observers.removeValue(forKey: pid) {
-            // Releasing the observer invalidates every registration it holds, so window elements need
-            // no individual removal — unlike `unwatch(window:of:)`, where the observer lives on.
+            // Releasing the observer invalidates every registration it holds.
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         }
     }
@@ -310,31 +269,23 @@ public final class AXObservationSource: ObservationSource {
             guard let self, case .success(let focused) = read else { return completion(.unanswered) }
             guard let (window, parent) = focused else { return completion(.unreadable) }
             if let id = registry.id(for: window) { return completion(.window(id)) }
-            // A focused sheet is focus in the window it is attached to, which is the one emira manages,
-            // so a window with no id and no answer about its parent is not yet focus on nothing.
+            // A window with no id may be a sheet, so without an answer about its parent it isn't yet
+            // focus on nothing.
             guard case .success(let above) = parent else { return completion(.unanswered) }
             completion(.window(above.flatMap { registry.id(for: $0) }))
         }
     }
 
-    // The callback's landing point
-
-    /// Turn one AX notification into a `WorldObservation`. An unmanaged element produces silence.
     fileprivate func received(_ notification: String, about element: AXWindow) {
         switch notification {
         case AXNotification.windowCreated:
-            // No id to resolve — this element has never been joined to a window number.
             deliver?(.windowAppeared(element.ownerPid))
 
         case AXNotification.mainWindowChanged:
-            // Selecting a tab the group has shown before posts *only* this — not `AXWindowCreated`,
-            // which fires once per tab and never again, and not `AXFocusedWindowChanged`, which a tab
-            // switch does not post at all. So this is the sole notice that the window standing for a
-            // group has changed, and it arrives naming a window AX may never have listed before.
-            //
-            // An element we already manage is a raise between an app's own windows, which the watcher
-            // may need as a focus report. Anything else means the app's window set may have moved under
-            // us, and only a re-scan can say how.
+            // Selecting a tab the group has shown before posts only this, never `AXWindowCreated` or
+            // `AXFocusedWindowChanged`, so it's the sole notice that the window standing for a group has
+            // changed. An element we don't manage means the app's window set may have moved under us,
+            // which only a re-scan can say.
             guard let id = registry.id(for: element) else {
                 deliver?(.windowAppeared(element.ownerPid))
                 return
@@ -342,8 +293,6 @@ public final class AXObservationSource: ObservationSource {
             deliver?(.windowBecameMain(id))
 
         case AXNotification.focusedWindowChanged:
-            // An element the registry does not know may still be focus in a window it does — a sheet —
-            // and only a read of the app can say which, so that is the watcher's to ask.
             guard let id = registry.id(for: element) else {
                 deliver?(.focusMovedUnmanaged(element.ownerPid, element: element))
                 return
@@ -371,8 +320,6 @@ public final class AXObservationSource: ObservationSource {
         }
     }
 
-    // NSWorkspace + the mouse
-
     private func observeWorkspace() {
         let center = NSWorkspace.shared.notificationCenter
         workspaceTokens = [
@@ -398,16 +345,12 @@ public final class AXObservationSource: ObservationSource {
         ]
     }
 
-    /// Watch the two LaunchServices facts that know an app is leaving before anything else does:
-    /// `.prohibited` (a quit, well before the process goes) and `isHidden` (⌘H). Neither moves when an
-    /// app merely loses focus. `isTerminated` is left to `didTerminateApplicationNotification`.
     private func observeApp(_ pid: pid_t) {
         guard appWatches[pid] == nil,
               let app = NSRunningApplication(processIdentifier: pid) else { return }
         appWatches[pid] = AppWatch(app: app, tokens: [
             app.observe(\.activationPolicy, options: [.new]) { [weak self] app, _ in
-                // `.accessory` is not a departure — an agent with a window is a legitimate place for
-                // focus to sit. Only the app saying it cannot be activated at all.
+                // `.accessory` isn't a departure: an agent with a window is a fine place for focus.
                 guard app.activationPolicy == .prohibited else { return }
                 self?.fromLaunchServices(.appDeparting(pid))
             },
@@ -417,9 +360,7 @@ public final class AXObservationSource: ObservationSource {
         ])
     }
 
-    /// Deliver one KVO observation on the main actor. A branch rather than a bare `assumeIsolated`
-    /// because KVO has no delivery contract — it calls back on whichever thread mutated the property,
-    /// and these landing on the main one is measured rather than promised.
+    /// KVO calls back on whichever thread mutated the property: the main one is observed, not promised.
     private nonisolated func fromLaunchServices(_ observation: WorldObservation) {
         if Thread.isMainThread {
             MainActor.assumeIsolated { deliver?(observation) }
@@ -428,13 +369,9 @@ public final class AXObservationSource: ObservationSource {
         }
     }
 
-    /// A global mouse-down opens a possible drag and a mouse-up closes it. Being *global*, the monitor
-    /// never sees events destined for our own overlay, and the Accessibility grant already covers it —
-    /// no new permission.
-    ///
-    /// One monitor for both ends, since they are one bracket: a down that opens without the up that
-    /// closes it would leave the core reading every frame change as a hand movement, so the two must
-    /// not be separately forgettable.
+    /// A global monitor never sees events bound for our own windows, and the Accessibility grant
+    /// already covers it. One monitor for both ends of a drag: a down without its up would leave the core
+    /// reading every frame change as a hand.
     private func observeMouse() {
         let masks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown,
                                             .leftMouseUp, .rightMouseUp]
@@ -444,23 +381,13 @@ public final class AXObservationSource: ObservationSource {
         }
     }
 
-    /// Watch — or stop watching — the pointer itself, and answer whether it is now observed. Driven by
-    /// `applyShellConfig`, so it tracks the two settings that want samples across every reload.
+    /// A monitor of its own, installed only while something wants it: motion fires at the pointer's
+    /// sample rate. Answers whether the pointer is now observed, which both pointer settings are clamped
+    /// against, since the only exit from a hidden pointer is seeing it move. Callable before `start`,
+    /// which waits on the config; samples before then are dropped.
     ///
-    /// **A monitor of its own, because motion is the one observation with a standing idle cost**: it
-    /// fires at the pointer's sample rate for as long as it is installed, and with both settings off —
-    /// the default — every sample would reach two readers that refuse it. So it is not installed until
-    /// something wants it.
-    ///
-    /// The answer is what both settings are clamped against, and it must be *this* monitor's rather than
-    /// the button monitor's: the only exit from a hidden pointer is seeing the mouse move, and buttons
-    /// could only stand in for that question. Callable *ahead of* `start` for the same reason — the
-    /// capability has to exist before the config is finished, and `start` waits on the config parsing.
-    /// Samples arriving before `start` are dropped, `deliver` being the switch.
-    ///
-    /// Motion is three masks besides `mouseMoved`, since moving with a button held posts `*MouseDragged`
-    /// and a pointer hidden by a command must not survive a window drag. Locations come off the
-    /// `CGEvent`, already top-left global — the core's own space, and the one seam here with no Y-flip.
+    /// Moving with a button held posts `*MouseDragged`, and a pointer hidden by a command must not
+    /// survive a window drag. Locations come off the `CGEvent`, already in the core's space.
     @discardableResult
     public func observePointerMotion(_ observed: Bool) -> Bool {
         guard observed != (motionMonitor != nil) else { return motionMonitor != nil }
@@ -480,22 +407,19 @@ public final class AXObservationSource: ObservationSource {
         return motionMonitor != nil
     }
 
-    /// A launched app becomes a scan target if it is the kind we manage. Must stay the same filter
-    /// `AXWindowSource.applications()` applies at boot; the two have to agree about which apps exist.
+    /// The same filter as `AXWindowSource.applications()`: the two have to agree about which apps exist.
     private func launched(_ app: AppFacts) {
         guard app.isRegular, !app.isSelfOrInvalid, let appId = app.appId else { return }
         deliver?(.appLaunched(ScanTarget(pid: app.pid, bundleId: appId)))
     }
 
-    /// An app came forward. Every app but us, whatever its activation policy: what the notification
-    /// means here is "the cursor has a new owner", which is as true of an accessory app. Which window
-    /// has focus is the watcher's to ask (`focusedWindow(of:)`), not reported from here.
+    /// Whatever its activation policy: this means the cursor has a new owner, which is as true of an
+    /// accessory app.
     private func activated(_ app: AppFacts) {
         guard !app.isSelfOrInvalid else { return }
         deliver?(.appActivated(app.pid))
     }
 
-    /// The callback context. Unretained on purpose — see `axObserverCallback`.
     private func selfPointer() -> UnsafeMutableRawPointer {
         Unmanaged.passUnretained(self).toOpaque()
     }

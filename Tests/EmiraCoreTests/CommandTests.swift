@@ -2,13 +2,11 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-/// The command vocabulary and its supporting enums. These types cross the socket and land in the
-/// replay log, so the load-bearing property is a faithful `Codable` round-trip.
 @Suite struct CommandTests {
 
     @Test func directionOppositeIsInvolutive() {
         for d in Direction.allCases {
-            #expect(d.opposite.opposite == d)          // flipping twice is identity
+            #expect(d.opposite.opposite == d)
             #expect(d.opposite != d)
         }
         #expect(Direction.left.opposite == .right)
@@ -38,8 +36,6 @@ import Testing
 
     // Codable round-trips — the contract that matters
 
-    /// Every command, including one carrying each supporting-enum shape, survives encode→decode
-    /// unchanged — the guarantee the CLI↔daemon wire and the replay log depend on.
     @Test func everyCommandRoundTrips() throws {
         let commands: [Command] = [
             .focus(.left), .focus(.right), .focus(.up), .focus(.down),
@@ -81,8 +77,6 @@ import Testing
         }
     }
 
-    /// Pin the committed wire shape for one payload-carrying case and one bare case, so a change to the
-    /// serialized contract is a deliberate, test-visible act.
     @Test func commandWireShapeIsStable() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

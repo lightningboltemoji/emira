@@ -4,24 +4,16 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// The truth plane's write half — `AXExecutor`, the hold-timeout the pump arms around a transition, and
-// struts. Everything with a decision in it sits above `WindowWriter` and is tested against arrays; the
-// framework calls below it need a real desktop. So what is proved here is how a batch is carved up
-// between apps, what happens to an effect naming a window nobody knows, and the difference between a
-// window that failed to move and one that moved somewhere else.
-
 @Suite @MainActor struct WritePathTests {
 
-    /// A 1000×800 display at the origin.
     static let display = Rect(x: 0, y: 0, width: 1000, height: 800)
 
-    /// One full-width preset, so every cross-column focus genuinely scrolls and opens a transition.
+    /// So every cross-column focus scrolls and opens a transition.
     static let fullWidth = Config(widthPresets: PresetCycle([.proportion(1.0)]))
 
     static func rect(_ x: Double) -> Rect { Rect(x: x, y: 0, width: 200, height: 100) }
 
-    /// Take a window into a registry and hand back its minted id. The AX element is addressed to a pid
-    /// that isn't running — nothing here writes through it — and seeded from the window number, since
+    /// The element is addressed to a pid that isn't running, seeded from the window number, since
     /// `adopt` refuses to bind one element to two window numbers.
     @discardableResult
     static func adopt(_ registry: WindowRegistry, pid: pid_t, number: CGWindowID) -> WindowId {
@@ -33,8 +25,7 @@ import EmiraCore
         )!.id
     }
 
-    /// A state with one display and one tiled window per entry in `apps`, each adopted into `registry`
-    /// first so the core's ids and the shell's records agree, as they do after a real enumeration.
+    /// Each window is adopted into `registry` first, so the core's ids and the shell's records agree.
     static func boot(_ registry: WindowRegistry, apps: [pid_t]) -> State {
         var s = State(config: fullWidth)
         (s, _) = Engine.reduce(s, .screensChanged([MonitorInfo(id: MonitorId(1), frame: display)]))
@@ -149,9 +140,8 @@ import EmiraCore
 
     @Test("a tiled window the app clamped reports the question and the answer, and still counts as landed")
     func aClampedWindowReportsRealityAndStillLands() {
-        // A terminal quantizing to character cells accepts every write and lands short of the request
-        // on every placement. Calling that `axFailed` would flood the transition machinery with false
-        // alarms, and drop terminals from the layout once `axFailed` grows a retry/drop policy.
+        // A terminal quantizing to character cells lands short of the request on every placement, and
+        // as `axFailed` that would be a false alarm every time.
         let registry = WindowRegistry()
         let id = Self.adopt(registry, pid: 100, number: 1)
         let clamped = Rect(x: 40, y: 0, width: 188, height: 100)
@@ -163,8 +153,7 @@ import EmiraCore
             .execute([.setFrame(id, Self.rect(40))], feedback: events.sink)
 
         // Truth first, then the verdict: `axLanded` can close a transition and snap the viewport, so
-        // the frame it snaps against must already be the real one. The request rides along because an
-        // answer is only evidence in relation to its question.
+        // the frame it snaps against must already be the real one.
         #expect(events.events == [
             .placementCorrected(id, requested: Self.rect(40), actual: clamped),
             .axLanded(id),
@@ -173,10 +162,8 @@ import EmiraCore
 
     @Test("a parked window that drifted is a park correction, not a placement one")
     func aParkedWindowThatDriftedIsAParkCorrection() {
-        // A park slot is a 1 px sliver at the working area's edge, and a window can refuse a resize
-        // there that it accepts once it scrolls back into view. So the *size* half of this answer
-        // describes off-viewport geometry rather than the window, and it must not reach `corrections` —
-        // which is why a drifted park is its own event and not a `placementCorrected`.
+        // A window can refuse a resize in its park slot that it accepts once back in view, so the size
+        // here describes the slot rather than the window, and must not reach `corrections`.
         let registry = WindowRegistry()
         let id = Self.adopt(registry, pid: 100, number: 1)
         let asked = Rect(x: -199, y: 0, width: 200, height: 100)
@@ -187,8 +174,6 @@ import EmiraCore
 
         AXExecutor(registry: registry, writer: writer).execute([.park(id, asked)], feedback: events.sink)
 
-        // The request rides along here too: how much of itself the window kept on screen is only
-        // readable against how much the slot asked it to.
         #expect(events.events == [.parkCorrected(id, requested: asked, actual: refused), .axLanded(id)])
     }
 
@@ -318,15 +303,9 @@ import EmiraCore
 
     @Test("a write that went through but could not be read back is not a landing")
     func aWriteWithNoReadBackIsNotALanding() {
-        // `AXWindow.place(at:)` reads the window back over the same messaging timeout the sets ran
-        // under, so an app that took both writes and then went busy answers
-        // `(accepted: true, actual: nil)`. The sets happened; where they left the window is unknown.
-        //
-        // Reported as `axLanded` this is the one shape nothing else can catch: the frame
-        // `writeTruthPlane` wrote optimistically would stand as truth, `isAlreadyPlaced` would match it
-        // forever, and a window that refused the size *without moving* posts no AX notification for the
-        // watcher to correct it with. The strip would then be laid out around a width no window in it
-        // has — permanently, with no `SizeCorrection` on file to say why.
+        // An app that took both writes and then went busy answers the read-back with nothing. As
+        // `axLanded`, the frame written optimistically would stand as truth, and a window that refused
+        // the size without moving posts no notification for the watcher to correct it with.
         let registry = WindowRegistry()
         let id = Self.adopt(registry, pid: 100, number: 1)
         let writer = ScriptedWriter()
@@ -336,9 +315,8 @@ import EmiraCore
         AXExecutor(registry: registry, writer: writer)
             .execute([.setFrame(id, Self.rect(0))], feedback: events.sink)
 
-        // `axFailed`, whose whole job is `World.unverified`: the recorded frame is a guess, and the
-        // next placement pass asks again. It marks the landing too, so one unreadable window cannot
-        // hold a cover open.
+        // `axFailed` leaves the frame unverified for the next pass to ask again, and marks the landing
+        // too, so one unreadable window cannot hold a cover open.
         #expect(events.events == [.axFailed(id)])
     }
 
@@ -405,10 +383,9 @@ import EmiraCore
             .execute([.focus(a)], feedback: events.sink)
         scheduler.drain()
 
-        // Not `focusChanged` — which window has focus is the observers' to say. This is the bare fact
-        // that an app was brought forward, and the pointer plane is the only thing that cares: an
-        // activation discards a background hide, and the one emira makes for a focus inside the app
-        // already in front is announced by nothing else on the system.
+        // Not `focusChanged`, which is the observers' to say. Only the pointer plane cares: an activation
+        // discards a background hide, and one inside the app already in front is announced by nothing
+        // else on the system.
         #expect(events.events == [.appActivated])
     }
 
@@ -423,7 +400,6 @@ import EmiraCore
         AXExecutor(registry: registry, writer: writer, scheduler: scheduler)
             .execute([.focus(a)], feedback: events.sink)
 
-        // The writer has activated the app and said so *synchronously*; the event has not gone out.
         // The window server re-establishes the cursor after the activation call returns, so a hide
         // re-asserted on an ack level with the ask would be discarded along with the one it replaced.
         #expect(writer.focused == [a])
@@ -433,8 +409,7 @@ import EmiraCore
         #expect(events.events == [.appActivated])
     }
 
-    /// A superseded focus never activates, so there is nothing to defer and nothing is scheduled —
-    /// the deferral must not become a way for a dropped activation to be reported late.
+    /// The deferral must not become a way for a dropped activation to be reported late.
     @Test("a focus the writer declines to activate schedules nothing")
     func aDeclinedFocusReportsNothing() {
         let registry = WindowRegistry()
@@ -452,9 +427,8 @@ import EmiraCore
 
     // The refusal's correction (`Effect.restoreFocus`)
 
-    /// Which of the writer's two focus routes an effect takes *is* the claim above this seam: a
-    /// correction asks whether the window can still hold focus, a command never does. What the answer
-    /// is comes from LaunchServices and the window server, and needs a real departing app.
+    /// A correction asks whether the window can still hold focus and a command never does; the answer
+    /// itself needs a real departing app.
     @Test("a restore takes the writer's asking route, and a focus takes the plain one")
     func aRestoreAndAFocusTakeDifferentRoutes() {
         let registry = WindowRegistry()
@@ -481,8 +455,7 @@ import EmiraCore
         AXExecutor(registry: registry, writer: writer, scheduler: scheduler)
             .execute([.restoreFocus(a)], feedback: events.sink)
 
-        // A turn behind, for `focus`'s reason: an activation is an activation whatever asked for it,
-        // and the cursor hide it discards is re-established after the call returns.
+        // A turn behind, for `focus`'s reason.
         #expect(events.events.isEmpty)
         scheduler.drain()
         #expect(events.events == [.appActivated])
@@ -524,8 +497,7 @@ import EmiraCore
         #expect(events.events == [.appActivated])
     }
 
-    /// A display that left between the reducer and here has nowhere to stand the sink, and the next
-    /// verb decides again; guessing a screen would put the keyboard somewhere nobody asked for.
+    /// Guessing a screen would put the keyboard somewhere nobody asked for; the next verb decides again.
     @Test("focus on nothing for a display that is not attached is dropped")
     func focusOnNothingForADetachedDisplayIsDropped() {
         let writer = ScriptedWriter()
@@ -647,7 +619,7 @@ import EmiraCore
         let registry = WindowRegistry()
         let state = Self.boot(registry, apps: [100, 200])
         let writer = ScriptedWriter()
-        writer.defersCompletion = true              // the truth plane answers when we say so
+        writer.defersCompletion = true
         let clock = ManualFrameClock()
         let runtime = Runtime(state: state,
                               executor: InstantCover(AXExecutor(registry: registry, writer: writer)),
@@ -776,7 +748,7 @@ import EmiraCore
         #expect(hold.armCount == 2)
     }
 
-    // Struts (the number the write path made load-bearing)
+    // Struts
 
     @Test("struts are the screen minus its visible area, with the vertical edges swapped")
     func strutsSwapTheVerticalEdges() {
@@ -817,8 +789,6 @@ import EmiraCore
     }
 }
 
-/// Runs scheduled work when a test says so, which is what turns `AXExecutor`'s one-turn deferral of
-/// `appActivated` into a step that can be asserted on either side of rather than waited out.
 @MainActor
 private final class ManualScheduler: DelayScheduler {
     private var pending: [@MainActor () -> Void] = []
@@ -834,7 +804,6 @@ private final class ManualScheduler: DelayScheduler {
     }
 }
 
-/// Records the `Event`s a subsystem feeds back — the reply address, without a pump behind it.
 @MainActor
 final class Recorder {
     private(set) var events: [Event] = []
@@ -842,12 +811,9 @@ final class Recorder {
 }
 
 extension EventSink {
-    /// A reply address nothing reads — for a test about what a subsystem does, not what it reports.
     static let nowhere = EventSink { _ in }
 }
 
-/// A `WindowWriter` that answers from a script instead of a desktop. `defersCompletion` models real
-/// AX answering later, from another process's run loop — the gap the hold-timeout exists to bound.
 @MainActor
 final class ScriptedWriter: WindowWriter {
 
@@ -862,17 +828,13 @@ final class ScriptedWriter: WindowWriter {
     private(set) var broughtForward: [WindowId] = []
     private(set) var raised: [WindowId] = []
     private(set) var closed: [WindowId] = []
-    /// The displays `focusNothing` stood the sink on, in order.
     private(set) var nothingFocused: [Rect] = []
 
-    /// How each move answers. Default: accepted, landed exactly where it was asked to.
     var landing: ((WindowMove) -> WindowLanding)?
 
-    /// How many closes go unanswered before the app says anything, and what happens as each is asked.
     var unansweredCloses = 0
     var onClose: (@MainActor () -> Void)?
 
-    /// Hold every completion until `flush()`.
     var defersCompletion = false
     private var held: [@MainActor () -> Void] = []
 
@@ -886,8 +848,8 @@ final class ScriptedWriter: WindowWriter {
         held.append { completion(answer) }
     }
 
-    /// Synchronously, always: the writer's contract is "call this once you have activated the app", and
-    /// the turn `AXExecutor` waits before reporting it is that type's, not this one's.
+    /// Synchronous: the turn before the activation is reported is `AXExecutor`'s to wait, not the
+    /// writer's.
     func focus(_ window: WindowRegistry.Record, then completion: @escaping @MainActor () -> Void) {
         focused.append(window.id)
         completion()
@@ -899,8 +861,6 @@ final class ScriptedWriter: WindowWriter {
         completion()
     }
 
-    /// Recorded apart from `focus`, because which of the two the executor reaches for *is* the claim:
-    /// whether the system is asked about the window is decided by the effect, not inside the write.
     func restoreFocus(_ window: WindowRegistry.Record,
                       then completion: @escaping @MainActor () -> Void) {
         restored.append(window.id)
@@ -922,7 +882,6 @@ final class ScriptedWriter: WindowWriter {
         completion(false)
     }
 
-    /// Deliver every held answer, in the order the placements were made.
     func flush() {
         let pending = held
         held = []
@@ -930,9 +889,8 @@ final class ScriptedWriter: WindowWriter {
     }
 }
 
-/// A writer whose `focus` activates nothing and therefore reports nothing — the real one's two silent
-/// cases: a newer focus took the ticket while this one was out on its lane, or every route to the front
-/// was refused.
+/// The real writer's two silent cases: a newer focus took the ticket while this one was out on its
+/// lane, or every route to the front was refused.
 @MainActor
 private final class SilentFocusWriter: WindowWriter {
     func place(_ moves: [WindowMove], of app: pid_t,
@@ -947,10 +905,7 @@ private final class SilentFocusWriter: WindowWriter {
     func close(_ window: WindowRegistry.Record, then completion: @escaping @MainActor (Bool) -> Void) {}
 }
 
-/// Answers the two planes `AXExecutor` does not own, instantly, and forwards everything else — the
-/// stub that lets a test drive a whole transition through the pump. A transition raises no cover until
-/// every scoped `captureReady` is in, and teleports no real window until the cover reports itself on
-/// screen; a test with neither plane wired up would sit in `.capturing` forever.
+/// Answers capture and the cover at once: a transition teleports no real window until both have.
 @MainActor
 final class InstantCover: Executor {
     private let inner: any Executor
@@ -969,8 +924,6 @@ final class InstantCover: Executor {
     }
 }
 
-/// Records an effect stream on its way to a real executor — so a test can assert both what the core
-/// asked for and what the executor did with it.
 @MainActor
 final class TeeExecutor: Executor {
     private let inner: any Executor
@@ -988,7 +941,6 @@ final class TeeExecutor: Executor {
     }
 }
 
-/// A hold timer that fires on command.
 @MainActor
 final class ManualHoldTimer: HoldTimer {
     private(set) var armCount = 0
@@ -998,7 +950,6 @@ final class ManualHoldTimer: HoldTimer {
 
     var isArmed: Bool { sink != nil }
 
-    /// The display the last arm named — one deadline per cover, so a test can say *whose* wait it is.
     private(set) var lastMonitor: MonitorId?
 
     func arm(after seconds: TimeInterval, on monitor: MonitorId, sink: EventSink) {
@@ -1013,8 +964,6 @@ final class ManualHoldTimer: HoldTimer {
         sink = nil
     }
 
-    /// Deliver the deadline. `false` when nothing was armed, which makes "the hold stayed silent"
-    /// assertable rather than merely unobserved.
     @discardableResult
     func fire() -> Bool {
         guard let sink else { return false }

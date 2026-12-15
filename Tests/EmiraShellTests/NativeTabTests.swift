@@ -4,18 +4,10 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// Native macOS tabs, which arrive as a shape nothing else on the desktop has: several real `NSWindow`s
-// that AX describes as *one*. `kAXWindowsAttribute` lists only the selected tab, so a tab switch reaches
-// emira as a window it has never seen appearing while the one it holds silently stops being described —
-// no destroy notification, because nothing was destroyed.
-//
-// These pin the two halves of the answer. `WindowIdentity.succeed` decides, on frames alone, which
-// newcomer is standing where a departed window stood; `WindowRegistry.rebind` moves the id onto it, so
-// the core is never told anything happened and the group keeps its one column. What must stay true
-// throughout: a tab switch is not a `windowCreated`, and an app that goes quiet is not a desktop that
-// emptied.
+// `kAXWindowsAttribute` lists only a tab group's selected tab, so a tab switch is a window appearing
+// while the one emira holds stops being described, with no destroy notification.
 
-/// Where the tab group sits — every member of a group reports the group's rectangle.
+/// Every tab in a group reports the group's rectangle.
 private let groupFrame = Rect(x: 0, y: 39, width: 600, height: 1100)
 
 private let ghostty = ScanTarget(pid: 100, bundleId: "com.mitchellh.ghostty")
@@ -43,7 +35,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
     var windowsByPid: [pid_t: [ScannedWindow]] = [:]
     var entries: [WindowListEntry] = []
     var screens: [Rect] = []
-    /// Whether the app answers for every window it lists (`ScanAnswer.isComplete`).
     var answersInFull = true
 
     func applications() -> [ScanTarget] { targets }
@@ -56,14 +47,12 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
     func screenAreas() -> [Rect] { screens }
 }
 
-/// A registry with one adopted tab group, ready for the second scan to change under it.
 @MainActor private struct Group {
     let registry = WindowRegistry()
     let source = StubSource()
     let enumerator: AXEnumerator
     let id: WindowId
 
-    /// Adopts tab 1 (element seed 1, number 1) as the group's window, standing on `frame`.
     init(at frame: Rect = groupFrame) {
         enumerator = AXEnumerator(source: source, registry: registry)
         source.windowsByPid = [ghostty.pid: [tab(1, title: "tab one", frame: frame)]]
@@ -73,7 +62,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         id = report!.snapshots[0].id
     }
 
-    /// Re-scan with whatever the source now says, and hand back the report.
     func rescan(ignoring unmanageable: AXEnumerator.Unmanageable = .none) -> AXEnumerator.Report {
         var report: AXEnumerator.Report?
         enumerator.enumerate(apps: [ghostty], ignoring: unmanageable) { report = $0 }
@@ -83,12 +71,9 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
 
 @Suite @MainActor struct NativeTabSuccessionTests {
 
-    /// The whole point: ⌘T, or selecting a tab, keeps one window on the strip.
     @Test func selectingAnotherTabKeepsTheGroupsIdAndAnnouncesNothing() {
         let group = Group()
 
-        // AX now describes tab 2 and has stopped describing tab 1 — which still exists, still holds a
-        // window number, and is simply not the selected one any more.
         group.source.windowsByPid = [ghostty.pid: [tab(2, title: "tab two")]]
         group.source.entries = [entry(1, onScreen: false), entry(2, onScreen: true)]
         let report = group.rescan()
@@ -97,15 +82,12 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(report.snapshots.isEmpty, "a tab switch is not a new window")
         #expect(report.departed.isEmpty, "nor is it a closed one")
 
-        // The id survived; everything under it moved to the newly selected tab.
         let record = group.registry.record(group.id)
         #expect(record?.number == 2)
         #expect(record?.element == element(2))
         #expect(group.registry.count == 1)
     }
 
-    /// The reverse lookups have to move together, or a notification about the new tab resolves to
-    /// nothing and one about the retired tab resolves to the group.
     @Test func rebindingMovesBothDirectionsOfTheLookup() {
         let group = Group()
         group.source.windowsByPid = [ghostty.pid: [tab(2, title: "tab two")]]
@@ -118,12 +100,11 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.registry.id(forNumber: 1) == nil)
     }
 
-    /// Closing the *selected* tab: its element dies and its window number goes with it, so the frame is
-    /// the only evidence left that the newcomer belongs to the same group. The column must not move.
+    /// The closed tab's number goes with it, so the frame is the only evidence that the newcomer
+    /// belongs to the group.
     @Test func closingTheSelectedTabKeepsTheColumnTheGroupWasIn() {
         let group = Group()
 
-        // Tab 1 is gone from the window list entirely — destroyed, not backgrounded.
         group.source.windowsByPid = [ghostty.pid: [tab(3, title: "tab three")]]
         group.source.entries = [entry(3)]
         let report = group.rescan()
@@ -133,13 +114,8 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.registry.record(group.id)?.number == 3)
     }
 
-    /// Dragging the selected tab out of the group makes AX describe two windows where it described one,
-    /// and needs no succession at all: the window emira holds is the one that left, still the same
-    /// element, just somewhere else. It keeps its column and the group's next tab is genuinely new.
-    ///
-    /// Here because it is the case a frame-matching rule could plausibly get wrong — the newcomer is
-    /// sitting exactly where the departed window's rectangle used to be — and does not, because nothing
-    /// departed.
+    /// The newcomer stands exactly where the held window stood, which a frame-matching rule could take
+    /// for a succession; but nothing departed.
     @Test func tearingTheSelectedTabOutIsAMoveAndACreation() {
         let group = Group()
         let tornOff = Rect(x: 900, y: 200, width: 600, height: 1100)
@@ -158,19 +134,16 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.registry.count == 2)
     }
 
-    /// "Merge All Windows": two separate windows become one tab group, so one of them stops being
-    /// described with nothing arriving to stand for it. It leaves the strip.
+    /// "Merge All Windows": one window stops being described with nothing arriving to stand for it.
     @Test func aWindowMergedIntoAnotherGroupDepartsRatherThanSucceeding() {
         let group = Group()
         let elsewhere = Rect(x: 900, y: 39, width: 600, height: 1100)
 
-        // Second scan adopts a second, separate window.
         group.source.windowsByPid = [ghostty.pid: [tab(1, title: "tab one"),
                                                    tab(2, title: "other", frame: elsewhere)]]
         group.source.entries = [entry(1), entry(2, frame: elsewhere)]
         let other = group.rescan().snapshots[0].id
 
-        // Now they merge: only the survivor is described, on its own unchanged rectangle.
         group.source.windowsByPid = [ghostty.pid: [tab(1, title: "tab one")]]
         group.source.entries = [entry(1), entry(2, frame: groupFrame, onScreen: false)]
         let report = group.rescan()
@@ -182,9 +155,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.registry.record(group.id) != nil)
     }
 
-    /// **An app that stopped answering partway has said nothing about the windows it never reached.** A
-    /// minimized one is off screen, so the window server cannot speak for it, and believing the absence
-    /// would take a live window off the strip for good.
     @Test func aWindowAnAppNeverGotToIsNoDeparture() {
         let group = Group()
         let elsewhere = Rect(x: 900, y: 39, width: 600, height: 1100)
@@ -208,9 +178,8 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
 
 @Suite @MainActor struct NativeTabAmbiguityTests {
 
-    /// The rule this suite exists for. "One left and one arrived, so they are the same window" would
-    /// pair these, and a window would silently inherit a stranger's column — permanently, since a
-    /// binding is never revisited.
+    /// "One left and one arrived, so they are the same window" would pair these, and a binding is
+    /// never revisited.
     @Test func aWindowClosingWhileAnotherOpensElsewhereIsNotASuccession() {
         let group = Group()
         let elsewhere = Rect(x: 900, y: 200, width: 500, height: 700)
@@ -225,16 +194,13 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(report.snapshots[0].id != group.id, "a fresh identity, not an inherited one")
     }
 
-    /// Uniqueness in both directions, as in `bind`: two departures sitting on one rectangle cannot both
-    /// be the newcomer, and there is nothing to say which is.
     @Test func twoDeparturesOnOneRectangleBothDepartRatherThanOneWinning() {
         let registry = WindowRegistry()
         let source = StubSource()
         let enumerator = AXEnumerator(source: source, registry: registry)
         let stacked = Rect(x: 400, y: 39, width: 600, height: 1100)
 
-        // Adopted apart, because the join cannot separate two windows on one rectangle in the first
-        // place (they contest their entry and neither binds).
+        // Adopted apart: two windows on one rectangle contest their entry and neither binds.
         source.windowsByPid = [ghostty.pid: [tab(1, title: "one"),
                                              tab(2, title: "two", frame: stacked)]]
         source.entries = [entry(1), entry(2, frame: stacked)]
@@ -256,8 +222,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(report?.snapshots.count == 1, "the newcomer gets an identity of its own")
     }
 
-    /// An app that answers with nothing is the shape of a timeout, a missing grant, and a process on
-    /// its way out. Believing it would take the app's whole strip down on a slow frame.
     @Test func anAppThatDescribesNoWindowsIsNotEvidenceThatItHasNone() {
         let group = Group()
 
@@ -270,8 +234,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.registry.record(group.id) != nil, "the group is still on the strip")
     }
 
-    /// Only the apps this scan covered are reconciled — a one-app re-scan says nothing about anybody
-    /// else's windows.
     @Test func anUnscannedAppsWindowsAreNeverTreatedAsDeparted() {
         let registry = WindowRegistry()
         let source = StubSource()
@@ -287,7 +249,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         enumerator.enumerate(apps: [ghostty, textEdit]) { first = $0 }
         #expect(first?.snapshots.count == 2)
 
-        // Ghostty alone is re-scanned, and switches tab.
         source.windowsByPid[ghostty.pid] = [tab(3, title: "term two")]
         source.entries = [entry(3), entry(2, frame: other, pid: textEdit.pid)]
         var report: AXEnumerator.Report?
@@ -298,8 +259,7 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(registry.count == 2)
     }
 
-    /// A minimized window keeps being described by AX — the one shape that looks like a background tab
-    /// from the outside and must not be treated as one.
+    /// Off screen like a background tab, but still described by AX.
     @Test func aMinimizedWindowStaysListedAndSoIsNeverADeparture() {
         let group = Group()
 
@@ -321,15 +281,12 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
 
 // A tab shown for the first time
 
-/// AppKit fits a window onto the screen the first time it shows it, and a tab nobody has selected has
-/// never been shown — so the group's next tab can land on the group's rectangle slid onto the display.
-/// The fixtures are the 2560×1440 display, with its 30-point menu bar, that this was measured on.
+/// The fixtures are a measured 2560×1440 display with a 30-point menu bar.
 @Suite @MainActor struct NativeTabFirstShowTests {
 
     static let display = Rect(x: 0, y: 0, width: 2560, height: 1440)
     static let visible = Rect(x: 0, y: 30, width: 2560, height: 1410)
 
-    /// A peeking column: the group hangs off the right edge, and the tab it shows lands flush with it.
     @Test func aNeverShownTabSlidOntoTheScreenStillSucceedsTheGroup() {
         let hanging = Rect(x: 2000, y: 100, width: 900, height: 700)
         let group = Group(at: hanging)
@@ -345,7 +302,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.registry.record(group.id)?.number == 2)
     }
 
-    /// A parked column hangs off the bottom right, so the slide is on both axes.
     @Test func aParkedGroupsTabSlidesOnBothAxes() {
         let parked = Rect(x: 2559, y: 1400, width: 887, height: 1374)
         let group = Group(at: parked)
@@ -358,7 +314,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.rescan().succeeded == [group.id])
     }
 
-    /// The slide is one place, not a size match: the same size anywhere else is a different window.
     @Test func theSameSizeAnywhereButTheSlidRectangleIsNotASuccessor() {
         let hanging = Rect(x: 2000, y: 100, width: 900, height: 700)
         let group = Group(at: hanging)
@@ -374,7 +329,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(report.snapshots.count == 1)
     }
 
-    /// A group already on the screen has nowhere to slide to, so its successor stands on it exactly.
     @Test func aGroupOnTheScreenIsSucceededOnlyWhereItStands() {
         let group = Group()
         group.source.screens = [Self.display, Self.visible]
@@ -444,8 +398,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         }
     }
 
-    /// The core's whole experience of a tab switch: nothing. No column is built, none is torn down, so
-    /// the group's width, workspace and float state are never touched.
     @Test func aTabSwitchReachesTheCoreAsSilence() {
         let harness = Harness()
         let created = harness.recorder.events.count
@@ -458,9 +410,8 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(harness.registry.count == 1)
     }
 
-    /// The observer follows the id onto its new element. Without the un-watch first, `watch(windows:)`
-    /// would see the id already registered and skip it — leaving the group's live window unobserved and
-    /// its eventual destruction unheard.
+    /// Without the un-watch first, `watch(windows:)` would skip an id it already has, leaving the live
+    /// tab unobserved.
     @Test func aSuccessionRewatchesTheIdOnItsNewElement() {
         let harness = Harness()
         let id = harness.registry.ids[0]
@@ -474,8 +425,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(harness.registry.record(id)?.element == element(2))
     }
 
-    /// A window AX stopped describing with nothing to replace it leaves the strip like a close — the
-    /// blank column is the bug this whole seam exists to prevent.
     @Test func aDepartureBecomesAWindowDestroyedAndIsForgotten() {
         let harness = Harness()
         let id = harness.registry.ids[0]
@@ -493,8 +442,7 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(harness.registry.record(id) == nil)
     }
 
-    /// A departure is retired before an arrival is announced, so the reducer never holds both the
-    /// window leaving the strip and the one taking its place.
+    /// So the reducer never holds both the window leaving the strip and the one taking its place.
     @Test func aDepartureIsAnnouncedBeforeTheCreationThatDisplacedIt() {
         let harness = Harness()
         let elsewhere = Rect(x: 900, y: 200, width: 500, height: 700)
@@ -514,8 +462,8 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(kinds == ["destroyed", "created"])
     }
 
-    /// A drag moves a window without a scan, so the registry has to hear about it — otherwise the next
-    /// tab switch looks for the group at the rectangle it left.
+    /// A drag moves a window without a scan, so without the read the next tab switch would look for the
+    /// group at the rectangle it left.
     @Test func aFrameReadKeepsTheRegistrysRectangleInStep() {
         let harness = Harness()
         let id = harness.registry.ids[0]
@@ -525,7 +473,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         harness.watcher.handle(.windowMoved(id))
         #expect(harness.registry.record(id)?.frame == dragged)
 
-        // …and a tab selected from there is recognised at the frame the drag left behind.
         harness.windows.windowsByPid = [ghostty.pid: [tab(2, title: "tab two", frame: dragged)]]
         harness.windows.entries = [entry(1, frame: dragged, onScreen: false),
                                    entry(2, frame: dragged)]
@@ -540,13 +487,10 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
 
 @Suite @MainActor struct NativeTabIncompleteScanTests {
 
-    /// A window AX described that the window list has not caught up with means the scan cannot see
-    /// every arrival — so it cannot be trusted about what left either. The successor here is real and
-    /// simply unbindable yet; retiring the group on this evidence would destroy a live column.
+    /// A scan that can't see every arrival can't be trusted about what left either.
     @Test func anUnbindableArrivalSuspendsJudgementAboutTheAppsDepartures() {
         let group = Group()
 
-        // The newly selected tab is described by AX but has no window-list entry yet.
         group.source.windowsByPid = [ghostty.pid: [tab(2, title: "tab two")]]
         group.source.entries = []
         let report = group.rescan()
@@ -557,8 +501,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.registry.record(group.id) != nil)
     }
 
-    /// The mirror: the window list carries an on-screen window of this app that AX did not describe.
-    /// Same conclusion from the other side of the join.
     @Test func anOnScreenWindowAXDidNotDescribeSuspendsJudgementToo() {
         let group = Group()
         let elsewhere = Rect(x: 900, y: 39, width: 600, height: 1100)
@@ -572,10 +514,9 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(report.unclaimed == 1)
     }
 
-    /// A disagreement that is not a race. An app can keep an on-screen window emira will never manage
-    /// for as long as it lives, and read as a successor still to be placed it holds every other window
-    /// of that app on the strip after it has closed. Whether it is one of those is its history, which
-    /// the caller has and a scan does not (`Unmanageable`).
+    /// An app can keep an on-screen window emira will never manage. Read as a successor still to be
+    /// placed, it would hold every other window of that app on the strip after it closed, and only the
+    /// caller knows its history.
     @Test func anEntryTheCallerHasWrittenOffDoesNotSuspendJudgement() {
         let group = Group()
         let elsewhere = Rect(x: 900, y: 39, width: 600, height: 1100)
@@ -586,8 +527,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         group.source.entries = [entry(1), entry(2, frame: elsewhere), entry(9, frame: panel)]
         let other = group.rescan().snapshots[0].id
 
-        // It closes unheard: AX stops describing it and the window server has ordered it out. The panel
-        // AX never describes is still there, as it always is.
         group.source.windowsByPid = [ghostty.pid: [tab(1, title: "tab one")]]
         group.source.entries = [entry(1), entry(2, frame: elsewhere, onScreen: false),
                                 entry(9, frame: panel)]
@@ -614,8 +553,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.rescan(ignoring: AXEnumerator.Unmanageable(windows: [element(7)])).departed == [other])
     }
 
-    /// Writing one window off writes off nothing else: a tab switch still succeeds, and a newly made
-    /// tab the window list has not caught up with still holds the group's column.
     @Test func aWrittenOffWindowLeavesTheRaceForEveryOther() {
         let panel = Rect(x: 1500, y: 800, width: 300, height: 200)
         let unmanageable = AXEnumerator.Unmanageable(entries: [9])
@@ -633,25 +570,18 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(made.registry.record(made.id) != nil)
     }
 
-    /// A managed window can fall out of its app's own answer without having gone anywhere: `snapshot`
-    /// is seven round trips under a messaging timeout, and a busy app can fail one of them for one
-    /// window while answering for the rest. Nothing on the AX side distinguishes that from a
-    /// backgrounded tab — but the window server does, and the list has already been read: an entry
-    /// still on screen is a live window. Retiring it instead would be unrecoverable, since no second
-    /// `AXWindowCreated` is coming for a window that never closed.
+    /// A busy app can fail one window's snapshot while answering for the rest. Retiring it would be for
+    /// good, since no second `AXWindowCreated` comes for a window that never closed.
     @Test func aWindowTheWindowServerStillShowsOnScreenIsNotADeparture() {
         let group = Group()
         let elsewhere = Rect(x: 900, y: 39, width: 600, height: 1100)
 
-        // A second window of the same app, adopted normally.
         group.source.windowsByPid = [ghostty.pid: [tab(1, title: "tab one"),
                                                    tab(2, title: "other", frame: elsewhere)]]
         group.source.entries = [entry(1), entry(2, frame: elsewhere)]
         let other = group.rescan().snapshots[0].id
 
-        // Now AX drops it from the answer while the window server still shows it, on screen, exactly
-        // where it has always been. (Contrast `aWindowMergedIntoAnotherGroupDepartsRatherThanSucceeding`,
-        // where the same silence comes with an entry that has gone off screen, and is believed.)
+        // Unlike `aWindowMergedIntoAnotherGroupDepartsRatherThanSucceeding`, the entry stays on screen.
         group.source.windowsByPid = [ghostty.pid: [tab(1, title: "tab one")]]
         group.source.entries = [entry(1), entry(2, frame: elsewhere)]
         let report = group.rescan()
@@ -662,9 +592,8 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.registry.record(other) != nil, "the column is still on the strip")
     }
 
-    /// The corroboration is asked only about departures with *no* successor. A tab switch has one — a
-    /// window standing on the departed tab's rectangle — and that is the stronger evidence, so a window
-    /// server that has not yet flipped the retired tab off screen cannot veto it.
+    /// A successor on the departed tab's rectangle is stronger evidence than a window list that hasn't
+    /// yet taken the retired tab off screen.
     @Test func aSuccessionIsNotSecondGuessedByAWindowServerThatHasNotCaughtUp() {
         let group = Group()
 
@@ -677,8 +606,6 @@ private func entry(_ number: CGWindowID, frame: Rect = groupFrame, onScreen: Boo
         #expect(group.registry.record(group.id)?.number == 2)
     }
 
-    /// The guard is per app, not global: one app answering badly must not freeze everyone else's
-    /// reconciliation.
     @Test func oneAppsIncompleteAnswerDoesNotSuspendAnothersSuccession() {
         let registry = WindowRegistry()
         let source = StubSource()

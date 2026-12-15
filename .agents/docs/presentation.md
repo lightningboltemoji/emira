@@ -6,13 +6,13 @@ With no transition running there's no cover, but four things still draw over the
 
 - macOS stacks windows by last activation and `AXRaise` orders only within an app, so a click on a tiled window buries a float. A buried float is drawn back over the desktop from its own pictures, one non-activating panel per float, and a click on the picture focuses the real window.
 - Only while something covers it, only for floats the user chose (a float toggle, or a rule, `role = "dialog"` included; never the dialogs macOS floats on its own), and only when emira placed the window covering it.
-- A standby picture is filmed while the float is in the open, so the hoist is up the instant the float is buried; it then cross-fades to a picture filmed after the burial. Neither is live, which is hoisting's standing cost.
+- A standby picture is filmed while the float is in the open, so the hoist is up the instant the float is buried; it then cross-fades to a picture filmed after the burial. Neither is live, which is hoisting's standing cost: an `SCStream` would keep the screen-recording indicator lit for as long as a float is buried.
 - **Decided on focus reports, checked against the window server.** The order is reconstructed from focus reports and can be wrong (a JVM lifts a dialog over its frame; a click can raise a window and report nothing), so `StackProbe` reads the real order after each burial, click and activation, when a cover comes down, and periodically while a float is on screen, and a disagreement corrects the core. A released hoist fades only once nothing foreign is over the float, within a bound.
 - One window per hoist because the window server routes clicks by window frame only; a transparent region swallows a click. A panel that can't join all Spaces stays out of full-screen apps with nothing watching Spaces.
 
 ## Peeks
 
-- A column most of which hangs onto the next display is parked, and its own display shows the part it would hold: a borderless panel at the back of the normal level, cut to the display, painted from the column's pictures. Floats and dialogs stack over it as they would over the column. A click on it reveals the column.
+- A column most of which hangs onto the next display is parked, and its own display shows the part it would hold: a borderless panel at the back of the normal level, cut to the display, painted from the column's pictures. Floats and dialogs stack over it as they would over the column, and the veils read it as the column, cut at the column's whole frame. A click on it reveals the column.
 - Its picture is borrowed from the transition that put it there, then its own, then frozen; it's filmed again only when its size changes.
 
 ## Veils: unfocused windows see-through
@@ -26,6 +26,7 @@ With no transition running there's no cover, but four things still draw over the
 - The mask is a layer tree, one shape per window, so where a window is and how see-through it is change separately and a correction can land mid-fade. The window's own alpha is only a gate.
 - The cover carries the same veil through the same photograph, so a transition doesn't flash unfocused windows solid. It doesn't carry the cut-outs.
 - A window in the hand lifts every veil until the drag has ended and settled: a mask is cut once per set.
+- A window AX has let go of stays on screen through its app's teardown, unannounced, so the mask ignores it (as a cover's base cuts it out) until the window list stops carrying its number.
 - Nothing is filmed or cut while a full-screen app's Space is in front, and at `unfocused-opacity = 1` nothing is filmed at all.
 - A sheet wholly inside a veiled window takes that window's veil. Shapes are rounded by each window's measured corner; a window no cover has filmed at rest is measured by `CornerSurvey`.
 

@@ -5,24 +5,15 @@ import EmiraCore
 import EmiraGuide
 @testable import EmiraShell
 
-// What the controller puts on the panel, and for how long — the half of `Guide` that is decisions
-// rather than AppKit, driven through the `GuideSurface` seam so none of it needs a window server.
-//
-// The claim under most of it is that **a guide with nothing to draw shows nothing**, which is the same
-// answer the settings window gives by leaving that style out of its frame. A style left carrying its
-// last frame would answer *where am I* with the workspace you just left.
-
 @MainActor
 @Suite struct GuideShowTests {
 
-    /// A recording `GuideSurface`: what each style was last told, where its panel went, and every fade.
     final class Surface: GuideSurface {
         let backingScale: CGFloat = 2
         var shown: [GuideStyle: Bool] = [:]
         var placed: [GuideStyle: Rect] = [:]
         var fades: [(GuideStyle, TimeInterval)] = []
 
-        /// Whether anything is on the panel at all — the window's own state, derived rather than told.
         var isShown: Bool { shown.values.contains(true) }
 
         func adopt(_ renderer: any GuideRenderer) {}
@@ -40,8 +31,6 @@ import EmiraGuide
         }
     }
 
-    /// A `DelayScheduler` whose dwells fire only when a test says so, and one at a time — two guides
-    /// come due at two moments, which is the whole of what a shared arming could not express.
     final class ManualScheduler: DelayScheduler {
         private var work: [(TimeInterval, @MainActor () -> Void)] = []
         var scheduledDelays: [TimeInterval] { work.map(\.0) }
@@ -50,7 +39,6 @@ import EmiraGuide
             self.work.append((seconds, work))
         }
 
-        /// Fire everything due at or before `seconds`, oldest first — the clock reaching that mark.
         func fire(through seconds: TimeInterval = .infinity) {
             let due = work.filter { $0.0 <= seconds }
             work.removeAll { $0.0 <= seconds }
@@ -62,15 +50,13 @@ import EmiraGuide
     static let first = MonitorId(1)
     static let second = MonitorId(2)
 
-    /// Both guides on, asking for different dwells — the pair that has to keep its own time.
     static func settings() -> GuideSettings {
         GuideSettings(preview: PreviewGuideSettings(enabled: true, position: .topRight, width: 0.3,
                                                     span: 3, gap: 16, duration: 1),
                       names: NamesGuideSettings(enabled: true, position: .bottomCenter, duration: 2))
     }
 
-    /// Two displays and two windows, all of them on the first. The second shows an empty address,
-    /// which is a strip the minimap draws as an empty ribbon and the names guide cannot name at all.
+    /// Both windows are on the first display; the second shows an empty workspace.
     static func world(_ guide: GuideSettings = settings()) -> State {
         var state = State(config: Config(widthPresets: PresetCycle([.proportion(1.0)]),
                                          transitionMode: .off, guide: guide))
@@ -100,13 +86,10 @@ import EmiraGuide
 
         #expect(surface.isShown)
         #expect(surface.shown == [.preview: true, .names: true])
-        // Two panels, and each is its own: they were placed at the two corners the tables ask for.
         #expect(surface.placed[.preview]?.maxX ?? 0 > Self.working.midX)
         #expect(surface.placed[.names]?.maxY ?? 0 > Self.working.midY)
     }
 
-    /// A style whose model has nothing to say is **taken down rather than left carrying the frame it
-    /// last drew** — the answer the settings window gives by leaving it out of its own frame.
     @Test func aGuideThatRunsOutOfSomethingToSayIsTakenDown() {
         let surface = Surface()
         let guide = Self.guide(surface, ManualScheduler())
@@ -114,8 +97,7 @@ import EmiraGuide
         guide.stateChanged(state)
         #expect(surface.shown[.names] == true)
 
-        // Both windows leave. The strip is still a screen you are on, so the minimap draws an empty
-        // ribbon; a row of names has no column left to name.
+        // The minimap still draws the empty strip; the names guide has no column left to name.
         for raw in UInt64(1)...2 {
             state = Engine.reduce(state, .windowDestroyed(WindowId(raw))).0
         }
@@ -125,7 +107,6 @@ import EmiraGuide
         #expect(surface.shown[.preview] == true)
     }
 
-    /// The same thing on a display that never had anything to say.
     @Test func aDisplayShowingAnEmptyWorkspaceNamesNothing() {
         let surface = Surface()
         let guide = Self.guide(surface, ManualScheduler(), on: Self.second)
@@ -149,8 +130,6 @@ import EmiraGuide
         #expect(surface.placed[.names] == nil)
     }
 
-    /// **A dwell is one guide's**: each style is armed for its own table's `duration`, so a pair asking
-    /// for different ones is two timers rather than one reconciliation.
     @Test func eachGuideIsArmedForItsOwnDuration() {
         let scheduler = ManualScheduler()
         let guide = Self.guide(Surface(), scheduler)
@@ -160,8 +139,6 @@ import EmiraGuide
         #expect(scheduler.scheduledDelays == [1, 2])
     }
 
-    /// And the shorter of the two leaves first, over the fade both hosts run — the minimap goes while
-    /// the row of names is still up, which is what two settings mean.
     @Test func theShorterGuideLeavesWhileTheOtherStaysUp() {
         let scheduler = ManualScheduler()
         let surface = Surface()
@@ -180,8 +157,7 @@ import EmiraGuide
         #expect(!surface.isShown)
     }
 
-    /// A guide the dwell has taken down is not redrawn until something raises it again — the frame a
-    /// blit would spend on it is the one thing a per-style dwell must not go on spending.
+    /// A guide that has gone mustn't go on costing a blit every frame.
     @Test func aGuideThatHasGoneIsNotDrawnAgainUntilTheTriggerChanges() {
         let scheduler = ManualScheduler()
         let surface = Surface()
@@ -191,12 +167,10 @@ import EmiraGuide
         scheduler.fire(through: 1)
         surface.placed.removeValue(forKey: .preview)
 
-        // The same desktop again: nothing has moved, so nothing raises the minimap.
         guide.stateChanged(state)
         #expect(surface.placed[.preview] == nil)
         #expect(surface.shown[.preview] == false)
 
-        // A column arrives, which is a trigger change, and both guides are up again.
         let moved = Engine.reduce(state, .windowCreated(
             WindowSnapshot(id: WindowId(3), bundleId: "com.test.app", title: "w", role: .standard,
                            frame: Rect(x: 0, y: 0, width: 10, height: 10)))).0
@@ -205,7 +179,6 @@ import EmiraGuide
         #expect(surface.shown == [.preview: true, .names: true])
     }
 
-    /// Every guide switched off is not a dwell — they go at once, and nothing is armed.
     @Test func switchingEveryGuideOffTakesThePanelDownImmediately() {
         let scheduler = ManualScheduler()
         let surface = Surface()

@@ -3,23 +3,13 @@ import Foundation
 import EmiraConfig
 import EmiraCore
 
-// The imperative half of the config file: read it, watch it. What a key means, what the diagnostic
-// says, and where the file lives are pure and belong to `EmiraConfig`.
-//
-// A missing file is not an error — it loads as `Config()`. A broken file changes nothing: falling back
-// to defaults on a syntax error would rearrange the whole desktop as the side effect of a typo.
-
-/// Something that says "the config file may have changed". Tests hand-fire it.
 @MainActor
 public protocol FileWatcher: AnyObject {
-    /// Begin watching. `onChange` may fire several times for one logical save; coalescing is the
-    /// caller's job.
+    /// `onChange` may fire several times for one save; the caller coalesces.
     func start(_ onChange: @escaping @MainActor () -> Void)
     func stop()
 }
 
-/// Why a config file couldn't be loaded, rendered as a `path:line: message` diagnostic an editor's
-/// error parser can act on.
 public enum ConfigLoadError: Error, CustomStringConvertible {
     case unreadable(path: String, reason: String)
     case syntax(path: String, error: ConfigSyntaxError)
@@ -29,34 +19,29 @@ public enum ConfigLoadError: Error, CustomStringConvertible {
         case .unreadable(let path, let reason):
             return "\(path): \(reason)"
         case .syntax(let path, let error):
-            // `description` opens with "line N: " because `EmiraConfig` doesn't know the file. Here we
-            // do, so the line is hoisted into the path prefix and the complaint is asked for on its own.
+            // The line goes in the path prefix, so the message is asked for without `description`'s
+            // `line N: `.
             return "\(path):\(error.line): \(error.message)"
         }
     }
 }
 
-/// Loads `~/.config/emira/config.toml` and keeps the daemon in step with it.
 @MainActor
 public final class ConfigLoader {
 
     public let path: String
 
-    /// Where a load's outcome goes. The daemon dispatches `Event.configChanged` on success and logs
-    /// the diagnostic on failure; the loader has no opinion either way.
     public var onLoad: (@MainActor (Result<Config, ConfigLoadError>) -> Void)?
 
     private let watcher: (any FileWatcher)?
     private let scheduler: any DelayScheduler
-    /// How long to wait after a filesystem event before re-reading, so one save is one reload.
     private let coalesce: TimeInterval
-    /// `DelayScheduler` has no cancellation, so this flag *is* the coalescing: extra events in the
-    /// window are dropped and the one scheduled read sees the file's final state.
+    /// `DelayScheduler` can't cancel, so this flag is the coalescing: the one scheduled read sees the
+    /// file's final state.
     private var reloadPending = false
-    /// The last config successfully read — the yardstick for "did this event change anything?".
     private var lastLoaded: Config?
 
-    /// A `nil` `watcher` disables hot reload; `coalesce` is the coalescing window in seconds.
+    /// A `nil` `watcher` disables hot reload.
     public init(path: String = Config.defaultPath(),
                 watcher: (any FileWatcher)? = nil,
                 scheduler: any DelayScheduler,
@@ -67,8 +52,6 @@ public final class ConfigLoader {
         self.coalesce = coalesce
     }
 
-    /// Read and parse now; a missing file is `.success(Config())`. Called once at boot, before there
-    /// is a pump to send events to.
     public func load() -> Result<Config, ConfigLoadError> {
         let result = read()
         if case .success(let config) = result { lastLoaded = config }
@@ -92,13 +75,8 @@ public final class ConfigLoader {
         }
     }
 
-    /// Re-read after a filesystem event — the only thing that ever asks, now that the config file is
-    /// the whole interface and there is no `reload-config` verb to ask on a user's behalf.
-    ///
-    /// A file that parses to the config we already have is **not** reported: *any* activity in the
-    /// watched directory wakes us, so unrelated temp files would otherwise reload every few seconds.
-    /// Failures are always reported, because a suppressed repeat would make a save that *didn't* fix
-    /// the problem look like one that did.
+    /// Failures are always reported: suppressing a repeat would make a save that didn't fix the file
+    /// look like one that did.
     func reload() {
         let result = read()
         if case .success(let config) = result {
@@ -109,7 +87,6 @@ public final class ConfigLoader {
         onLoad?(result)
     }
 
-    /// Begin hot reload. A burst of filesystem events collapses into one `reload()` a window later.
     public func start() {
         watcher?.start { [weak self] in self?.fileChanged() }
     }
@@ -129,10 +106,8 @@ public final class ConfigLoader {
     }
 }
 
-/// Kernel vnode sources on the config file *and* on its directory, because each half of "the file
-/// changed" is invisible to the other watch: an atomic save kills the file watch with the inode it
-/// held, and an in-place rewrite never touches the directory entry. So the file source is re-armed
-/// *by path* whenever its inode is renamed or unlinked. A file that doesn't exist yet is fine.
+/// The file source is re-armed by path whenever its inode is renamed or unlinked. A file that doesn't
+/// exist yet is fine.
 @MainActor
 public final class ConfigWatcher: FileWatcher {
 
@@ -170,13 +145,10 @@ public final class ConfigWatcher: FileWatcher {
         onChange = nil
     }
 
-    /// Watch the file at `path` — following the *path*, not the inode, so an atomic save is survived.
     private func armFileSource() {
         fileSource?.cancel()
         fileSource = source(for: path, mask: [.write, .extend, .rename, .delete, .attrib]) { [weak self] events in
             guard let self else { return }
-            // A rename or unlink means the inode we hold is no longer what `path` names; re-open it.
-            // A plain write keeps the same file, so re-arming there would be churn.
             if events.contains(.rename) || events.contains(.delete) { self.armFileSource() }
             self.onChange?()
         }

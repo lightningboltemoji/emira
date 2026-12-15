@@ -1,14 +1,7 @@
 import Foundation
 
-// The daemon→CLI message: exactly one per `Request`, then the connection closes — except for `watch`,
-// whose connection stays open and carries one more whenever the desktop changes. "Accepted", not
-// "completed" — a command's real work finishes long after the CLI has exited.
-
-/// Why a request wasn't accepted. `CustomStringConvertible` because the message is what the user reads.
 public struct ReplyError: Sendable, Equatable, Codable, Error, CustomStringConvertible {
 
-    /// The machine-readable kind, so a script can branch without matching on prose. `String` raw
-    /// values keep the wire readable and make an unknown future code fail decoding loudly.
     public enum Code: String, Sendable, Codable, CaseIterable, Equatable {
         case versionMismatch
         case malformedRequest
@@ -25,8 +18,6 @@ public struct ReplyError: Sendable, Equatable, Codable, Error, CustomStringConve
     }
 
     public var description: String { message }
-
-    // Canonical errors (the wording lives here, once)
 
     /// The one part of this protocol whose shape must never change — a peer of *any* version has to
     /// be able to read it.
@@ -45,21 +36,16 @@ public struct ReplyError: Sendable, Equatable, Codable, Error, CustomStringConve
     }
 }
 
-/// The daemon's answer to one request. A struct rather than a bare enum so the reply carries the same
-/// flat top-level `version` a request does, and `Wire.probeVersion` works in both directions.
+/// A struct, so a reply carries the same flat top-level `version` a request does for `Wire.probeVersion`.
 public struct Reply: Sendable, Equatable, Codable {
 
     public enum Outcome: Sendable, Equatable, Codable {
         case ok
         case failed(ReplyError)
-        /// The answer to `dumpState`. An opaque string, not a decoded `State`, so a CLI one release
-        /// behind still prints a newer daemon's state instead of failing on an unknown field.
         case state(json: String)
-        /// One line of `watch`: a `DesktopStatus`, already encoded. A string for `state`'s reason — the
-        /// CLI prints it rather than reading it, so it prints fields it has never heard of.
+        /// A `DesktopStatus`, already encoded.
         case desktop(json: String)
-        /// One line of `watch presentation`: a `PresentationStatus`, already encoded, for `desktop`'s
-        /// reason.
+        /// A `PresentationStatus`, already encoded.
         case presentation(json: String)
     }
 
@@ -81,7 +67,6 @@ public struct Reply: Sendable, Equatable, Codable {
 
     public static func presentation(json: String) -> Reply { Reply(.presentation(json: json)) }
 
-    /// The error, if this reply is a failure.
     public var error: ReplyError? {
         if case .failed(let error) = outcome { return error }
         return nil

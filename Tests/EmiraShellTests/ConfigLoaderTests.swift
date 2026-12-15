@@ -3,26 +3,17 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// The shell's half of the config file — the part that needs a disk; the parse itself is tested in
-// `EmiraCoreTests`. The policy: a missing file is the zero-config strip, not an error; a broken file
-// changes nothing and says why; a saved file reloads once however many filesystem events the editor
-// produced. Real temp files, because a temp directory is a perfectly good fixture. The change source
-// is faked — a kernel event has no place in a unit test, which is why `FileWatcher` is a protocol.
-
 @Suite @MainActor struct ConfigLoaderTests {
 
-    /// A `FileWatcher` a test fires by hand.
     final class ManualWatcher: FileWatcher {
         private var onChange: (@MainActor () -> Void)?
         private(set) var isStopped = false
 
         func start(_ onChange: @escaping @MainActor () -> Void) { self.onChange = onChange }
         func stop() { isStopped = true; onChange = nil }
-        /// Model one filesystem event.
         func fire() { onChange?() }
     }
 
-    /// A `DelayScheduler` whose work runs only when a test says so.
     final class ManualScheduler: DelayScheduler {
         private var work: [(TimeInterval, @MainActor () -> Void)] = []
         var scheduledDelays: [TimeInterval] { work.map(\.0) }
@@ -38,7 +29,6 @@ import EmiraCore
         }
     }
 
-    /// A scratch directory that cleans itself up, so a test can write, rewrite and delete a real file.
     final class Scratch {
         let directory: URL
         var path: String { directory.appendingPathComponent("config.toml").path }
@@ -63,7 +53,6 @@ import EmiraCore
         ConfigLoader(path: scratch.path, watcher: watcher, scheduler: scheduler)
     }
 
-    /// The outcomes a loader reported, in order.
     @MainActor final class Reports {
         private(set) var configs: [Config] = []
         private(set) var errors: [String] = []
@@ -79,7 +68,6 @@ import EmiraCore
         }
     }
 
-    /// emira must run before it is configured.
     @Test func aMissingFileIsTheDefaultConfigAndNotAnError() throws {
         let scratch = Scratch()
         let result = Self.loader(scratch).load()
@@ -92,8 +80,7 @@ import EmiraCore
         #expect(try Self.loader(scratch).load().get().columnGap == 14)
     }
 
-    /// The diagnostic is `path:line: message`, the shape an editor's error parser reads. The core's
-    /// own wording opens with "line N: " since it doesn't know the file; here the line moves up front.
+    /// `path:line: message` is the shape an editor's error parser reads.
     @Test func aBrokenFileReportsThePathAndTheLine() {
         let scratch = Scratch()
         scratch.write("[layout]\ncolumn-gap = 8\ncolum-gap = 4\n")
@@ -131,8 +118,6 @@ import EmiraCore
         #expect(reports.configs.map(\.columnGap) == [3, 9])
     }
 
-    /// A failed reload reports an error and no config at all, so the daemon has nothing to dispatch
-    /// and the running settings stand.
     @Test func aBrokenReloadReportsNoConfigSoTheRunningOneStands() {
         let scratch = Scratch()
         scratch.write("[layout]\ncolumn-gap = 3\n")
@@ -143,12 +128,11 @@ import EmiraCore
 
         scratch.write("[layout]\ncolumn-gap = oops\n")
         loader.reload()
-        #expect(reports.configs.map(\.columnGap) == [3])     // still just the good one
+        #expect(reports.configs.map(\.columnGap) == [3])
         #expect(reports.errors.count == 1)
     }
 
-    /// One save is several filesystem events (a temp file, then a rename over the target), so a burst
-    /// collapses into one read of the file's final state rather than re-placing every window twice.
+    /// One save is several filesystem events: a temp file, then a rename over the target.
     @Test func aBurstOfFilesystemEventsIsOneReload() {
         let scratch = Scratch()
         scratch.write("[layout]\ncolumn-gap = 1\n")
@@ -162,16 +146,14 @@ import EmiraCore
         watcher.fire()
         watcher.fire()
         watcher.fire()
-        #expect(reports.count == 0)                          // nothing has been read yet
-        #expect(scheduler.scheduledDelays.count == 1)         // and only one read is pending
+        #expect(reports.count == 0)
+        #expect(scheduler.scheduledDelays.count == 1)
 
-        scratch.write("[layout]\ncolumn-gap = 7\n")           // the editor's last write wins
+        scratch.write("[layout]\ncolumn-gap = 7\n")
         scheduler.fire()
         #expect(reports.configs.map(\.columnGap) == [7])
     }
 
-    /// After the window closes, the *next* save schedules its own read — the pending flag is a
-    /// coalescing window, not a one-shot.
     @Test func aLaterSaveReloadsAgain() {
         let scratch = Scratch()
         scratch.write("[layout]\ncolumn-gap = 1\n")
@@ -190,7 +172,6 @@ import EmiraCore
         #expect(reports.configs.map(\.columnGap) == [1, 2])
     }
 
-    /// Deleting the config file is the missing-file rule arriving through the watcher, not an error.
     @Test func deletingTheFileReloadsTheDefaults() {
         let scratch = Scratch()
         scratch.write("[layout]\ncolumn-gap = 5\n")
@@ -208,9 +189,6 @@ import EmiraCore
         #expect(reports.configs == [Config()])
     }
 
-    /// Watching a directory is the only way to see an atomic save, and the price is that unrelated
-    /// activity in it wakes us too. So the filter is the parsed value, not the file: the file
-    /// changing is a guess, the config changing is a fact.
     @Test func aFilesystemEventThatChangedNothingIsNotReported() {
         let scratch = Scratch()
         scratch.write("[layout]\ncolumn-gap = 5\n")
@@ -219,7 +197,7 @@ import EmiraCore
         let loader = Self.loader(scratch, watcher: watcher, scheduler: scheduler)
         let reports = Reports()
         reports.attach(to: loader)
-        _ = loader.load()                                     // boot read, as the daemon does
+        _ = loader.load()
         loader.start()
 
         watcher.fire()                                        // some other file in the directory
@@ -229,7 +207,7 @@ import EmiraCore
         scratch.write("[layout]\ncolumn-gap = 5   # only a comment changed\n")
         watcher.fire()
         scheduler.fire()
-        #expect(reports.count == 0)                           // same config, different bytes
+        #expect(reports.count == 0)
 
         scratch.write("[layout]\ncolumn-gap = 9\n")
         watcher.fire()
@@ -237,9 +215,7 @@ import EmiraCore
         #expect(reports.configs.map(\.columnGap) == [9])
     }
 
-    /// The daemon manages nothing until a parse succeeds, so the *first* success after a failed boot
-    /// read has to reach it — including when what finally parses is the default config. `lastLoaded`
-    /// is the suppression yardstick and a failed boot never sets it, which is what makes this hold.
+    /// The daemon manages nothing until a parse succeeds, so this one has to reach it.
     @Test func theFirstParseAfterAFailedBootIsReportedEvenWhenItIsTheDefault() {
         let scratch = Scratch()
         scratch.write("[layout]\ncolum-gap = 4\n")
@@ -266,20 +242,14 @@ import EmiraCore
         #expect(watcher.isStopped)
     }
 
-    /// A loader with no watcher is hot reload turned off, not a crash: the daemon still reads the file
-    /// at boot. Without a watcher nothing ever asks it again, which is the whole of the degradation.
     @Test func aLoaderWithoutAWatcherStillReadsTheFileAtBoot() {
         let scratch = Scratch()
         scratch.write("[layout]\ncolumn-gap = 6\n")
         let loader = Self.loader(scratch)
-        loader.start()                                        // no watcher: nothing to start
+        loader.start()
         guard case .success(let config) = loader.load() else { return #expect(Bool(false)) }
         #expect(config.columnGap == 6)
     }
-
-    //
-    // Handing the file to an editor is a `NSWorkspace.open` that a unit test must not make. What is
-    // testable — and what the menu item actually needs — is that there is a file there to open.
 
     @Test func openingAFileThatIsntThereCreatesIt() throws {
         let scratch = Scratch()
@@ -298,8 +268,7 @@ import EmiraCore
         #expect(FileManager.default.fileExists(atPath: nested))
     }
 
-    /// Including a broken one, which is the file most worth opening: creation must never be a write
-    /// over work the user is in the middle of.
+    /// Even a broken one, which is the file most worth opening.
     @Test func anExistingFileIsLeftExactlyAsItIs() throws {
         let scratch = Scratch()
         scratch.write("[layout]\ncolum-gap = ")
@@ -307,8 +276,6 @@ import EmiraCore
         #expect(try String(contentsOfFile: scratch.path, encoding: .utf8) == "[layout]\ncolum-gap = ")
     }
 
-    /// The file appearing is a filesystem event like any other, and it parses to what the absent file
-    /// already meant — so a running daemon reloads nothing when the menu item creates one.
     @Test func creatingTheFileIsNotAReload() throws {
         let scratch = Scratch()
         scratch.remove()

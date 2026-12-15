@@ -1,25 +1,13 @@
 import Foundation
 
-// The surface syntax of the command vocabulary — how a `Command` is spelled as words and parsed back.
-// In the core because two surfaces in different targets need the identical mapping: the CLI
-// (`emira focus left`) and the config file (`alt-h = "focus left"`). Parsing is strict and
-// case-sensitive; unknown verb, missing/bad argument and trailing junk are distinct printable errors.
-
-/// Why a string couldn't be read as a `Command`. The CLI prints the `description` to stderr; the config
-/// loader prefixes it with a file and line.
+/// The config loader prefixes `description` with a file and line.
 public enum CommandSyntaxError: Error, Equatable, CustomStringConvertible {
-    /// Nothing to parse — an empty argument list.
     case noVerb
-    /// The first word isn't a known verb.
     case unknownVerb(String)
-    /// The verb needs an argument that wasn't supplied. `expected` is the grammar fragment.
+    /// `expected` is the grammar fragment.
     case missingArgument(verb: String, expected: String)
-    /// The argument was supplied but isn't one of the accepted words/numbers.
     case badArgument(verb: String, value: String, expected: String)
-    /// Trailing words the verb doesn't take — a typo we refuse to silently discard.
     case tooManyArguments(verb: String, extra: [String])
-    /// A debug command where only the vocabulary is accepted — a `[keys]` binding, or anything else that
-    /// is not the CLI.
     case debugCommand(String)
 
     public var description: String {
@@ -41,33 +29,16 @@ public enum CommandSyntaxError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-// The vocabulary as a table
-//
-// **The grammar is data, not prose.** A surface that has to *offer* the vocabulary — a keybinding editor
-// picking a verb and then whatever that verb takes — cannot read `usage` and cannot call `parse`, because
-// both answer only after the user has already typed something. So the table carries each verb's argument
-// as a shape, and the printed grammar falls out of it: `Grammar.direction = "<left|right|up|down>"` and
-// `Direction(rawValue:)` were two statements of one fact, and now there is one.
-//
-// The shape is `Argument`, and the rule is `Setting.Kind`'s one vocabulary over: **one case per shape of
-// control, never per verb.** Five cases carry twenty-five verbs.
-
-/// The command vocabulary: every verb emira answers to, and the grammar of what each one takes.
-///
-/// Top-level rather than nested in `Command` because a consumer of the *spellings* is not a consumer of
-/// the reducer's input — the settings window offers `focus left` as four words and never names the type
-/// that parses back to.
+/// Not nested in `Command`: the settings window offers the spellings and never names the reducer's
+/// input.
 public enum Vocabulary {
 
-    /// The verb `word` names.
     public static func verb(named word: String) -> Verb? {
         verbs.first { $0.name == word }
     }
 
-    /// One indented line per verb, columns aligned. The CLI adds its own header.
     public static var usage: String { usage(of: verbs) }
 
-    /// The same, for some of them — a help that lists a verb under another heading leaves it out here.
     public static func usage(of verbs: [Verb]) -> String {
         let width = verbs.map(\.signature.count).max() ?? 0
         return verbs.map { verb in
@@ -77,18 +48,14 @@ public enum Vocabulary {
     }
 }
 
-/// One spelling of one command: its name, what it takes, and a summary.
-///
-/// `build` is deliberately **not public**. The vocabulary is offerable outside this module; turning
-/// words into the reducer's input is not.
+/// `build` isn't public: the vocabulary is offered outside this module, but only `parse` turns words
+/// into the reducer's input.
 public struct Verb: Sendable {
     public let name: String
     public let summary: String
-    /// The grammar of this verb's argument — what a control has to ask for, and what `signature` prints.
     public let argument: Argument
 
-    /// How this verb builds its command. Gets the whole verb, so a diagnostic can name the canonical
-    /// spelling and the grammar without either being restated at the call site.
+    /// Takes its own verb, so a diagnostic names the spelling and the grammar without restating them.
     let build: @Sendable (Verb, [String]) throws -> Command
 
     init(_ name: String, argument: Argument = .none, summary: String,
@@ -99,59 +66,38 @@ public struct Verb: Sendable {
         self.build = build
     }
 
-    /// `"focus <left|right|up|down>"` — the left column of `usage`, derived from the argument.
     public var signature: String {
         let grammar = argument.signature
         return grammar.isEmpty ? name : "\(name) \(grammar)"
     }
 
-    /// This verb's argument is the rest of the line, verbatim — `parse(line:)` hands it over unsplit.
-    /// Only a `.line` takes one, and only because what it carries owns its own whitespace.
     var takesRawTail: Bool {
         if case .line = argument { return true }
         return false
     }
 
-    /// What a verb takes after its name — **one case per shape of control**, which is why five of them
-    /// cover twenty-five verbs. A case serving a single verb is the sign the table has stopped paying for
-    /// itself; `.line` is the field, for the arguments that are genuinely open.
+    /// One case per shape of control, never per verb.
     public enum Argument: Sendable, Equatable {
-        /// Nothing. The verb is the whole command, and a word after it is a typo.
         case none
 
-        /// One of a fixed set of words. `fallback` is what an omitted argument means — which is what
-        /// makes a bare `fullscreen` flip it — and `nil` is an argument the verb requires.
+        /// `default` is what an omitted word means; `nil` means the verb requires one.
         case words([String], default: String?)
 
-        /// A relative motion, or a specific address. Two halves because that is what the control is: a
-        /// popup of the motions plus one rung that reveals a field for `name`.
-        ///
-        /// `grammar` is spelled rather than derived, and it is the one place in this type that is.
-        /// `words` is what may be *offered* — the canonical relative spellings — while the printed
-        /// grammar compresses an accepted set that also holds aliases and a 36-address alphabet:
-        /// `(next|prev)[-non-empty]` is editorial, and listing the set flat widens every usage line by
-        /// sixteen columns to say the same thing.
+        /// A popup of the relative motions plus a rung that reveals a field for `name`. `grammar` is
+        /// spelled rather than derived: listing the accepted set flat, aliases and 36 addresses, would
+        /// widen every usage line.
         case address(words: [String], name: Name, grammar: String)
 
-        /// A positive magnitude carrying one of `units`. Nothing to hint: a number field and a unit
-        /// toggle cannot be spelled wrong.
         case magnitude(units: [String])
 
-        /// The rest of the line, verbatim. Open text has no shape to derive a grammar from, so it is
-        /// spelled; `placeholder` is an example the field shows, and parses; `hint` is what it means.
+        /// `placeholder` is an example the field shows, and parses.
         case line(grammar: String, placeholder: String, hint: String)
 
-        /// What the field beside an address popup takes.
         public enum Name: Sendable, Equatable {
-            /// One of a fixed alphabet of one-character addresses — the 36 workspaces.
             case alphabet([String])
-            /// A whole number at or above a floor — a display's place in the enumeration.
             case number(atLeast: Int)
         }
 
-        /// The grammar fragment `usage` prints and a diagnostic names. **Angle brackets for an argument
-        /// the verb needs, square for one it can do without** — the distinction `[on|off|toggle]` has
-        /// always carried, now falling out of the default rather than being spelled beside it.
         public var signature: String {
             switch self {
             case .none:
@@ -172,10 +118,8 @@ public struct Verb: Sendable {
 
 extension Command {
 
-    // Rendering (the canonical spelling)
-
-    /// This command written as argv words — the spelling `parse` accepts back. Exhaustive on purpose:
-    /// a new `Command` case fails to compile here until it is given a spelling and a `verbs` entry.
+    /// The canonical spelling, which `parse` reads back. Exhaustive, so a new case can't compile
+    /// without one.
     public var words: [String] {
         switch self {
         case .focus(let direction):           return ["focus", direction.rawValue]
@@ -209,8 +153,6 @@ extension Command {
         }
     }
 
-    /// Read a `Command` from argv-style words (verb first, then its arguments).
-    /// - Throws: `CommandSyntaxError`, whose `description` is already a printable diagnostic.
     public static func parse(_ words: [String]) throws -> Command {
         guard let word = words.first, !word.isEmpty else { throw CommandSyntaxError.noVerb }
         guard !DebugCommand.opens(word) else { throw CommandSyntaxError.debugCommand(word) }
@@ -220,13 +162,10 @@ extension Command {
         return try verb.build(verb, Array(words.dropFirst()))
     }
 
-    /// Convenience for a whole command line as one string (a config binding's right-hand side). Splits
-    /// on whitespace runs; there is no quoting, because no argument in the vocabulary contains a space
-    /// — except a raw-tail verb's, which is why the split is skipped entirely for those.
+    /// No quoting: no argument holds a space but a raw tail's, which is never split.
     public static func parse(line: String) throws -> Command {
         let text = line.drop(while: \.isWhitespace)
         let head = text.prefix(while: { !$0.isWhitespace })
-        // `exec`'s argument is a shell line, so the whitespace in it is the user's, not a separator.
         if let verb = Vocabulary.verb(named: String(head)), verb.takesRawTail {
             let tail = text.dropFirst(head.count).trimmed
             return try verb.build(verb, tail.isEmpty ? [] : [String(tail)])
@@ -237,13 +176,7 @@ extension Command {
 
 extension Vocabulary {
 
-    /// Every verb, in the order `usage` prints them. Not `private`: the compiler can't check this table
-    /// against `Command`'s cases, so a test does.
-    ///
-    /// **Every choice is read off the type that parses it back.** `Direction.allCases` is what `.words`
-    /// carries and what `Direction(rawValue:)` accepts, so the grammar in `usage` and the set the parser
-    /// admits cannot drift; the addresses are the one pair that also needs an editorial spelling, and
-    /// `Argument.address` says why.
+    /// In `usage` order. A test, not the compiler, checks it against `Command`'s cases.
     public static let verbs: [Verb] = [
         Verb("focus", argument: .direction,
              summary: "Focus the neighbouring column or window.",
@@ -331,8 +264,6 @@ extension Vocabulary {
              summary: "Run a shell command line, without waiting for it.",
              build: { verb, args in .exec(try commandLine(args, verb: verb)) }),
 
-        // The one `config` subcommand that is a verb: the rest read and write the file, so the CLI keeps
-        // them, and a binding that names one is refused here rather than reaching a file it cannot.
         Verb("config", argument: .configOverride,
              summary: "Change a setting in memory, until reset — the file is left alone.",
              build: { verb, args in .override(try overrideIntent(args, verb: verb)) }),
@@ -342,7 +273,6 @@ extension Vocabulary {
              build: { verb, args in .watch(try watchStream(args, verb: verb)) }),
     ]
 
-    /// A verb that takes no arguments: any word after it is a typo, not something to ignore.
     private static func bare(_ command: Command) -> @Sendable (Verb, [String]) throws -> Command {
         { verb, args in
             try noMore(args[...], verb: verb.name)
@@ -350,8 +280,6 @@ extension Vocabulary {
         }
     }
 
-    /// Exactly one argument, or a precise complaint about which way it was wrong. The grammar named in
-    /// either complaint is the verb's own, so the sentence and the usage line cannot disagree.
     private static func only(_ args: [String], verb: Verb) throws -> String {
         guard let first = args.first else {
             throw CommandSyntaxError.missingArgument(verb: verb.name,
@@ -377,8 +305,6 @@ extension Vocabulary {
         return direction
     }
 
-    /// `on|off|toggle`, defaulting to `.toggle` when omitted — what a keybind wants; the explicit forms
-    /// are for scripts and rules.
     private static func toggle(_ args: [String], verb: Verb) throws -> Toggle {
         guard let word = args.first else { return .toggle }
         try noMore(args.dropFirst(), verb: verb.name)
@@ -386,7 +312,6 @@ extension Vocabulary {
         return toggle
     }
 
-    /// `desktop|presentation`, defaulting to the desktop: a bare `watch` has always meant it.
     private static func watchStream(_ args: [String], verb: Verb) throws -> WatchStream {
         guard let word = args.first else { return .desktop }
         try noMore(args.dropFirst(), verb: verb.name)
@@ -394,28 +319,19 @@ extension Vocabulary {
         return stream
     }
 
-    /// `strip|stack` — which arrangement the focused workspace takes. Required: a bare `layout` names
-    /// no arrangement, and the one a workspace happens to be in is not something to guess back.
     private static func layoutKind(_ args: [String], verb: Verb) throws -> Layout.Kind {
         let word = try only(args, verb: verb)
         guard let kind = Layout.Kind(rawValue: word) else { throw badArgument(word, verb: verb) }
         return kind
     }
 
-    /// `left|toggle-left|right|toggle-right|off` — which edge, and whether pressing it again lets go.
-    /// Required, unlike `toggle`'s: a bare `pin` names no side and there is nothing sensible to default
-    /// it to.
     private static func pinIntent(_ args: [String], verb: Verb) throws -> PinIntent {
         let word = try only(args, verb: verb)
         guard let intent = PinIntent(rawValue: word) else { throw badArgument(word, verb: verb) }
         return intent
     }
 
-    /// `100px` / `100pt` / `100` / `10%` — the argument to `grow` and `shrink`; the non-percent spellings
-    /// all mean *points*. Strictly a magnitude, which also rejects `nan`, `inf` and `0`.
-    ///
-    /// `pt` and a bare number are accepted spellings of `px` rather than units in their own right —
-    /// aliases, so `.magnitude` lists what may be *offered*.
+    /// `pt` and a bare number are aliases of `px`, so `.magnitude` lists only what may be offered.
     private static func sizeDelta(_ args: [String], verb: Verb) throws -> SizeDelta {
         let word = try only(args, verb: verb)
         var digits = Substring(word)
@@ -432,9 +348,7 @@ extension Vocabulary {
         return isPercent ? .percent(value) : .points(value)
     }
 
-    /// The rest of the line as one string — `exec`'s shell command. From `parse(line:)` that already
-    /// *is* one element (the tail was never split); from argv it is what the user's own shell left
-    /// after quoting, rejoined, so both spellings of the same press agree.
+    /// From argv, the words the user's own shell left are rejoined, so both spellings of one line agree.
     private static func commandLine(_ args: [String], verb: Verb) throws -> String {
         let line = args.joined(separator: " ").trimmed
         guard !line.isEmpty else {
@@ -444,9 +358,7 @@ extension Vocabulary {
         return String(line)
     }
 
-    /// `override [toggle] <key> <value>`, or `override reset [<key>]`. The value is everything after the
-    /// key, because a list (`[0.5, 1]`) owns its spaces; whether the key exists and the value fits it is
-    /// the schema's to say, outside the core.
+    /// The value is everything after the key, since a list (`[0.5, 1]`) owns its spaces.
     private static func overrideIntent(_ args: [String], verb: Verb) throws -> OverrideIntent {
         var rest = args.joined(separator: " ").trimmed
         let missing = CommandSyntaxError.missingArgument(verb: verb.name, expected: verb.argument.signature)
@@ -467,7 +379,6 @@ extension Vocabulary {
         }
     }
 
-    /// The first word of `text`, leaving the rest with its leading whitespace stripped.
     private static func popWord(_ text: inout Substring) -> String? {
         let word = text.prefix(while: { !$0.isWhitespace })
         guard !word.isEmpty else { return nil }
@@ -475,8 +386,6 @@ extension Vocabulary {
         return String(word)
     }
 
-    /// A workspace address (`1`…`9`, `0`, `a`…`z`) or one of the four relative motions. `0` is a legal
-    /// address, not an off-by-one. `prev`/`prev-non-empty` parse; the long forms are what `words` emits.
     private static func workspaceRef(_ args: [String], verb: Verb) throws -> WorkspaceRef {
         let word = try only(args, verb: verb)
         switch word {
@@ -490,10 +399,8 @@ extension Vocabulary {
         }
     }
 
-    /// A display index (1-based), a direction, or one of the two enumeration steps. Numbers below 1
-    /// are refused rather than clamped: `focus-monitor 0` is a typo for `1`, and reading it as one
-    /// would make the off-by-one silent — the resolution, which clamps, is a different question from
-    /// the spelling.
+    /// An index below 1 is refused, not clamped: `focus-monitor 0` is a typo, and the resolution's
+    /// clamp would hide it.
     private static func monitorRef(_ args: [String], verb: Verb) throws -> MonitorRef {
         let word = try only(args, verb: verb)
         switch word {
@@ -508,49 +415,39 @@ extension Vocabulary {
 
 }
 
-// The grammars the table spends, each read off the type that parses it back — but the two open ones,
-// which have no type to read.
+// Each grammar is read off the type that parses it back, so `usage` and the parser can't drift.
 
 extension Verb.Argument {
 
-    /// `<left|right|up|down>` — the strip's two axes.
     static let direction = Verb.Argument.words(Direction.allCases.map(\.rawValue), default: nil)
 
-    /// `[on|off|toggle]`, and the default is what makes a bare `fullscreen` flip it.
     static let toggle = Verb.Argument.words(Toggle.allCases.map(\.rawValue),
                                             default: Toggle.toggle.rawValue)
 
-    /// `<Npx|N%>`. Points and a percentage of the working extent.
     static let delta = Verb.Argument.magnitude(units: ["px", "%"])
 
-    /// `<left|toggle-left|right|toggle-right|off>`. No default: a side is not something to guess.
+    /// No default: a side isn't something to guess.
     static let pin = Verb.Argument.words(PinIntent.allCases.map(\.rawValue), default: nil)
 
-    /// `[desktop|presentation]`, and a bare `watch` is the desktop.
     static let watchStream = Verb.Argument.words(WatchStream.allCases.map(\.rawValue),
                                                  default: WatchStream.desktop.rawValue)
 
     /// `<strip|stack>`. No default, for `pin`'s reason.
     static let layoutKind = Verb.Argument.words(Layout.Kind.allCases.map(\.rawValue), default: nil)
 
-    /// `exec`'s: a line `/bin/sh` reads, so emira has nothing to check in it.
     static let shellLine = Verb.Argument.line(grammar: "<shell command>", placeholder: "shell command",
                                               hint: "Run through /bin/sh, without waiting for it.")
 
-    /// `config override`'s: a key and a value as `config set` takes them, which only the schema can read.
     static let configOverride = Verb.Argument.line(
         grammar: "override [toggle] <key> <value> | override reset [<key>]",
         placeholder: "override toggle focus.unfocused-opacity 1",
         hint: "A setting as `emira config set` takes it, held in memory until reset. The file is left alone.")
 
-    /// One of the 36 addresses, or a relative motion. The relatives are spelled the way `words` emits
-    /// them; `usage` compresses the accepted set, aliases and all.
     static let workspace = Verb.Argument.address(
         words: [WorkspaceRef.next, .previous, .nextOccupied, .previousOccupied].map(\.word),
         name: .alphabet(WorkspaceName.all.map(\.description)),
         grammar: "0-9|a-z|(next|prev)[-non-empty]")
 
-    /// A display's place in the enumeration, a direction, or a step along it.
     static let monitor = Verb.Argument.address(
         words: Direction.allCases.map { MonitorRef.direction($0).word }
             + [MonitorRef.next, .previous].map(\.word),
@@ -559,8 +456,6 @@ extension Verb.Argument {
 }
 
 extension StringProtocol {
-    /// Both ends stripped of whitespace. Only a raw tail needs it — every other argument is a word
-    /// the split had already delimited.
     var trimmed: SubSequence {
         guard let first = firstIndex(where: { !$0.isWhitespace }),
               let last = lastIndex(where: { !$0.isWhitespace }) else { return self[endIndex...] }
@@ -568,11 +463,7 @@ extension StringProtocol {
     }
 }
 
-//
-// The inverse halves of `parse`'s argument readers; they exist to spell `Command.words`.
-
 extension SizeDelta {
-    /// How this delta is written as a single word. Canonical: `100` and `100pt` both re-emit as `100px`.
     var word: String {
         switch self {
         case .points(let points): return Self.number(points) + "px"
@@ -580,7 +471,6 @@ extension SizeDelta {
         }
     }
 
-    /// A number spelled the way it was typed — `100`, not `100.0`.
     private static func number(_ value: Double) -> String {
         guard value == value.rounded(), abs(value) < 1e15 else { return String(value) }
         return String(Int64(value))
@@ -588,11 +478,8 @@ extension SizeDelta {
 }
 
 extension OverrideIntent {
-    /// The `config` subcommand that names an override — the one the CLI sends rather than keeps.
     public static let word = "override"
 
-    /// The words after `config override`. The value stays one word whatever it holds — `parse` takes the rest of
-    /// the line as the value, so a list's spaces come back unchanged.
     var words: [String] {
         switch self {
         case .set(let key, let value):    return [key, value]
@@ -603,7 +490,6 @@ extension OverrideIntent {
 }
 
 extension WorkspaceRef {
-    /// How this reference is written as a single word (`"3"`, `"a"`, `"next"`, `"previous-non-empty"`).
     var word: String {
         switch self {
         case .name(let name): return name.description
@@ -616,7 +502,6 @@ extension WorkspaceRef {
 }
 
 extension MonitorRef {
-    /// How this reference is written as a single word (`"2"`, `"left"`, `"next"`, `"previous"`).
     var word: String {
         switch self {
         case .index(let n): return String(n)
@@ -629,17 +514,13 @@ extension MonitorRef {
 
 // The debug commands
 //
-// Spelled here for the reason the vocabulary is — one mapping, testable without the CLI — and parsed only by
-// the CLI, which reads `debug` the way it reads `config`: before the vocabulary is asked.
+// Spelled here so they test without the CLI, and parsed only by the CLI.
 
 extension DebugCommand {
-    /// The word that opens them.
     public static let name = "debug"
 
-    /// `debug`, or the alias it has always had.
     public static func opens(_ word: String) -> Bool { word == name || word == "dump-state" }
 
-    /// The words after `debug` — the spelling `parse` accepts back.
     public var words: [String] {
         switch self {
         case .state: return []
@@ -647,7 +528,6 @@ extension DebugCommand {
         }
     }
 
-    /// One indented line per command, columns aligned, for `emira --help`.
     public static var usage: String {
         let lines = [
             (name, "Print the daemon's live state as JSON."),
@@ -660,9 +540,6 @@ extension DebugCommand {
         }.joined(separator: "\n")
     }
 
-    /// Read the words after `debug`. A window is a number, the id the state dump prints; anything else is
-    /// an app's `bundleId`.
-    /// - Throws: `CommandSyntaxError`, naming `debug` or `debug move`.
     public static func parse(_ words: [String]) throws -> DebugCommand {
         guard let sub = words.first else { return .state }
         let verb = "\(name) move"
@@ -685,7 +562,6 @@ extension DebugCommand {
 }
 
 extension WindowSelector {
-    /// How this selector is written as a single word: the bare id, or the bundle id.
     var word: String {
         switch self {
         case .id(let id): return String(id.raw)

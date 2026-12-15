@@ -159,7 +159,6 @@ struct EmiraState {
 /// again after it.
 @MainActor
 struct DaemonHandover {
-    /// The executables of the daemons this stopped.
     private(set) var stopped: [String] = []
 
     /// Every running emira-daemon, by pid and executable.

@@ -1,31 +1,17 @@
 import AppKit
 import EmiraConfig
 
-// The controls, floating below the mock monitor and blurring the scrim beneath them.
-//
-// `.withinWindow` rather than `.behindWindow`: the slab sits *on* the backdrop, so what it blurs is the
-// already-blurred desktop plus the dim, which is what gives it a second step of depth. A second
-// `.behindWindow` view would sample the same thing the backdrop does and read as flat.
-//
-// **Nothing here describes a setting.** The rows are a fold over `ConfigSchema.settings` filtered by
-// section; the label, the sentence beneath it and the bounds all come off the entry. That is the
-// property `IMPLEMENTATION.md` §9 claims, finally collecting on it.
-//
-// The surfaces the table cannot describe fold too, off `ConfigSchema.bespoke` — the one thing that is
-// *not* automatic there is the editor, which `BespokeEditors` either has or names a reason for. What
-// this file still decides is order: settings, then surfaces, then the dials behind the disclosure.
+// `.withinWindow` rather than `.behindWindow`: the slab blurs the already-blurred desktop and the dim, a
+// second step of depth, where a second `.behindWindow` view would sample what the backdrop does and read
+// as flat.
 
 @MainActor
 final class ControlSlab: NSVisualEffectView {
 
-    /// A control moved. The window forwards it to the draft.
     var onChange: (@MainActor (Draft.Edit) -> Void)?
-    /// A drag began or ended — a take pauses while the hand is on a control.
     var onDragChanged: (@MainActor (Bool) -> Void)?
-    /// The section on screen changed, so the mock wants that section's set.
     var onSection: (@MainActor (Setting.Section) -> Void)?
-    /// The pointer came to rest on a row, which names the setting or the surface under it. The window
-    /// decides whether it has dwelt long enough.
+    /// Sent on entering a row; the window decides whether it has dwelt long enough.
     var onHover: (@MainActor (String) -> Void)?
     var onSave: (@MainActor () -> Void)?
     var onDiscard: (@MainActor () -> Void)?
@@ -35,33 +21,20 @@ final class ControlSlab: NSVisualEffectView {
 
     static let width: CGFloat = 720
 
-    // How tall the panel is, and it is **derived**: a scroller that is a whole number of rows tall is
-    // the strongest claim a list can make that it ends there, and this one was making it. 258 pt of
-    // scroller against a 52 pt row pitch is 4.96 rows, so the fifth row's bottom edge landed two points
-    // above the fold and eight rows of Layout read as five. Half a row of the sixth is the affordance —
-    // content rather than chrome, and the only one that survives someone who has turned scroll bars off.
-    //
-    // **The half is taken off rather than added on**, so the panel is 24 pt shorter than it was and not
-    // 28 taller. The mock, the gap and the slab are one centred stack, and its height is already close
-    // to a scaled display's: at 1352 × 878 — "Larger Text" on this machine — a 0.52-width mock plus the
-    // 44 pt gap plus a 380 pt slab is two points more than the screen. Growing the panel to show one
-    // more row would have bought the affordance by making that worse everywhere.
+    // The panel's height is derived, to end half a row into the list. The half is taken off rather than
+    // added on: the mock, the gap and the slab are one stack, already about as tall as a scaled display.
 
     static let rowSpacing: CGFloat = 6
-    /// One row's contribution to the scroller's height.
     static let rowPitch: CGFloat = ControlRow.height + rowSpacing
-    /// Rows before the fold. The half is the whole point; a whole number here undoes this.
+    /// The half is the point: a whole number of rows reads as the end of the list.
     static let visibleRows: CGFloat = 4.5
-    /// The scroller's height, which is what the fraction is really about.
     static let viewport: CGFloat = rowPitch * visibleRows
-    /// Everything that is not the scroller: the tabs, the banner's collapsed gap, the button row and
-    /// the insets between them. Measured rather than derived, and `ScrollFadeTests` measures it again —
-    /// AppKit owns a button's height, so a number taken from it needs a test that takes it again.
+    /// The tabs, the collapsed banner, the buttons and the insets between them. Measured, since AppKit
+    /// owns a button's height, and `ScrollFadeTests` measures it again.
     static let chrome: CGFloat = 122
     static let height: CGFloat = chrome + viewport
 
     private let tabs = NSSegmentedControl()
-    /// One segment per table the section spans, and the row it sits in — see `tables(of:)`.
     private let subtabs = NSSegmentedControl()
     private let subtabRow = NSView()
     private let scroll = NSScrollView()
@@ -75,9 +48,6 @@ final class ControlSlab: NSVisualEffectView {
     private let save = NSButton()
     private let discard = NSButton()
 
-    /// Every section with something to show, in schema order — a setting, or a bespoke surface that has
-    /// an editor. `keys` and `windowRules` have neither, so they never become a tab that opens on
-    /// nothing; `layout` would qualify either way, and does carry one.
     static let sections: [Setting.Section] = Setting.Section.allCases.filter { section in
         ConfigSchema.settings.contains { $0.section == section }
             || ConfigSchema.bespoke.contains {
@@ -85,9 +55,8 @@ final class ControlSlab: NSVisualEffectView {
             }
     }
 
-    /// The sub-tables a section's **main surface** spans, in schema order, or empty where it is one
-    /// table and the tab above already names it. The advanced dials are not read: they are behind a
-    /// disclosure, which is a place you have already gone, and they take headings instead.
+    /// Empty for a one-table section. Advanced dials don't count: they sit behind the disclosure, under
+    /// headings.
     static func tables(of section: Setting.Section) -> [String] {
         var tables: [String] = []
         for setting in ConfigSchema.settings
@@ -97,8 +66,6 @@ final class ControlSlab: NSVisualEffectView {
         return tables.count > 1 ? tables : []
     }
 
-    /// What a table is called on a tab or a heading: its last segment, capitalized. Derived from the
-    /// key, so there is no second list to drift.
     static func title(of table: String) -> String {
         guard let name = table.split(separator: ".").last else { return table }
         return name.prefix(1).uppercased() + name.dropFirst()
@@ -107,16 +74,12 @@ final class ControlSlab: NSVisualEffectView {
     private var section: Setting.Section
     /// Which of `tables(of:)` is on screen, or `nil` where the section is one table.
     private var table: String?
-    /// The rows on screen, in the order they are stacked. Readable so a test can ask what the
-    /// panel actually built rather than re-deriving what it should have.
+    /// In stacking order, and readable so a test can see what the panel built.
     private(set) var controls: [any PanelRow] = []
-    /// The group headings between them, in the same order and for the same reason.
     private(set) var groups: [String] = []
-    /// The sub-tabs on screen, likewise — empty for a section that is one table.
     private(set) var subtabTitles: [String] = []
     private var showsAdvanced = false
-    /// What was last shown. Held **only** to re-display it: switching section throws every control away
-    /// and builds new ones, and a fresh control has no value until it is told one.
+    /// Held only to show it to the new controls a section switch builds.
     private var shown: Draft?
 
     init() {
@@ -139,8 +102,7 @@ final class ControlSlab: NSVisualEffectView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
-    // The selector form takes a zeroing-weak reference, so this is belt and braces rather than a leak
-    // being closed — `Environment.swift` documents the block form, which is the one that does leak.
+    // Belt and braces: the selector form holds a zeroing weak reference.
     deinit { NotificationCenter.default.removeObserver(self) }
 
     private func build() {
@@ -165,9 +127,7 @@ final class ControlSlab: NSVisualEffectView {
         rows.spacing = Self.rowSpacing
         rows.translatesAutoresizingMaskIntoConstraints = false
 
-        // **Flipped**, or the stack sits at the bottom of the scroller and a short section opens with
-        // its rows pushed to the floor. A document view's origin is its bottom-left unless it says
-        // otherwise, and a settings list reads downward.
+        // Flipped, or a short section's rows sit at the bottom of the scroller.
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(rows)
@@ -253,9 +213,8 @@ final class ControlSlab: NSVisualEffectView {
         ])
     }
 
-    /// The sub-tabs, and the row they sit in. **The row collapses to nothing** where a section is one
-    /// table, which is what keeps `chrome` a number about the tabs and the buttons. Centred and small,
-    /// because two full-width segmented controls stacked read as one confused tab bar.
+    /// Collapsed to nothing for a one-table section, so `chrome` stays a number about the tabs and the
+    /// buttons.
     private func buildSubtabs() {
         subtabRow.translatesAutoresizingMaskIntoConstraints = false
         addSubview(subtabRow)
@@ -279,14 +238,10 @@ final class ControlSlab: NSVisualEffectView {
 
     private var subtabHeight: NSLayoutConstraint!
 
-    /// How much a section that has sub-tabs spends on them, off the scroller rather than off the slab:
-    /// the composition is a fixed stack, and a panel that grew on one tab would move the mock above it.
-    /// **Exactly one row pitch**, because the affordance is *where the fold cuts a row*, and any other
-    /// height slides that cut — into the gap between two rows, where the list looks like it ends.
+    /// Taken off the scroller rather than added to the slab, which would move the mock. Exactly one row
+    /// pitch, or the fold would cut between two rows and the list would look finished.
     static let subtabRowHeight: CGFloat = rowPitch
 
-    /// The changed-underneath-you banner. Hidden by collapsing its height, so the rows above it take the
-    /// space back rather than leaving a gap where it would have been.
     private func buildBanner() {
         banner.wantsLayer = true
         banner.layer?.cornerRadius = 8
@@ -327,7 +282,6 @@ final class ControlSlab: NSVisualEffectView {
 
     private var bannerHeight: NSLayoutConstraint!
 
-    /// Put the section's rows in the stack: the plain ones, then a disclosure holding the advanced ones.
     private func rebuildRows() {
         for view in rows.arrangedSubviews { view.removeFromSuperview() }
         for view in advanced.arrangedSubviews { view.removeFromSuperview() }
@@ -343,8 +297,6 @@ final class ControlSlab: NSVisualEffectView {
         for setting in entries where !setting.isAdvanced {
             groupBreak(into: rows, at: setting, from: &group)
             add(setting, to: rows)
-            // A surface goes where the entry says it goes, which is where the generated document puts
-            // it too — outer gaps under the two other gaps, not after the preset lists.
             for surface in surfaces where surface.after == setting.key { add(surface, to: rows) }
         }
         for surface in surfaces where surface.after == nil { add(surface, to: rows) }
@@ -380,7 +332,6 @@ final class ControlSlab: NSVisualEffectView {
         }
     }
 
-    /// Put the section's sub-tabs up, or take the row away where it has none.
     private func rebuildSubtabs() {
         let tables = Self.tables(of: section)
         subtabTitles = tables.map(Self.title(of:))
@@ -391,9 +342,8 @@ final class ControlSlab: NSVisualEffectView {
         subtabs.selectedSegment = table.flatMap(tables.firstIndex(of:)) ?? -1
     }
 
-    /// A titled break where a section's settings cross into a **sub**-table — the thing the tab above
-    /// cannot say. The table on screen gets none, whether that is the section's own or the one a sub-tab
-    /// has already named, so what is left is the advanced tables labelling themselves.
+    /// A heading where the settings cross into another table, except the one the tab or sub-tab already
+    /// names.
     private func groupBreak(into stack: NSStackView, at setting: Setting,
                             from group: inout String?) {
         let table = setting.table
@@ -408,18 +358,13 @@ final class ControlSlab: NSVisualEffectView {
         stack.addArrangedSubview(caption)
     }
 
-    /// Build the section's rows and put the draft's values in them. Every path that changes which
-    /// controls exist goes through here, so none of them can leave a control blank.
+    /// Every path that changes which controls exist comes through here, so none is left blank.
     private func rebuild() {
         rebuildRows()
         if let shown { for control in controls { control.show(shown) } }
-        // The content's height just changed, which is half of what the fade is computed from.
         updateFade()
     }
 
-    /// **Added first, constrained second.** A constraint between two views with no common ancestor is
-    /// not a layout the engine can hold an opinion about, and pinning a row's width to a stack it is not
-    /// yet in is exactly that.
     private func add(_ setting: Setting, to stack: NSStackView) {
         add(ControlFactory.control(
             for: setting,
@@ -428,8 +373,6 @@ final class ControlSlab: NSVisualEffectView {
             onHover: { [weak self] key in self?.onHover?(key) }), to: stack)
     }
 
-    /// A bespoke surface's editor, when it has one. A surface with none is silently absent here and
-    /// loudly absent in `BespokeTests`, which is the right way round.
     private func add(_ surface: Bespoke, to stack: NSStackView) {
         guard let editor = BespokeEditors.editor(
             for: surface,
@@ -439,15 +382,13 @@ final class ControlSlab: NSVisualEffectView {
         add(editor, to: stack)
     }
 
+    /// Added before it's constrained: pinned to a stack it isn't in yet, it would share no ancestor.
     private func add(_ control: any PanelRow, to stack: NSStackView) {
         controls.append(control)
         stack.addArrangedSubview(control.view)
         control.view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 
-    /// Show what the draft holds — every control, the refusal sentence, and whether there is anything to
-    /// save. **The one direction values travel**: a control never writes its own widget back from its
-    /// own callback, so a refused edit leaves the file's value on screen rather than the typed one.
     func show(_ draft: Draft) {
         shown = draft
         for control in controls { control.show(draft) }
@@ -458,30 +399,12 @@ final class ControlSlab: NSVisualEffectView {
 
     // The fade
     //
-    // A gradient mask, so a row at an overflowing edge dissolves into the blur behind the slab rather
-    // than into a painted colour — which is the reason a fade suits *this* panel and not merely any
-    // panel: the material is already what is behind it.
-    //
-    // **The scroller's own layer is geometry-flipped, and the mask must not flip itself.** AppKit sets
-    // `isGeometryFlipped` on the backing layer of a flipped view, and an `NSScrollView` is flipped when
-    // its document view is — so inside it `(0.5, 0)` is already the *top* edge, and a mask that flipped
-    // its own geometry as well would cancel that and put the fade at the wrong end. Which is what the
-    // first version did: a list scrolled to the top wore a fade at the top.
-    //
-    // On the scroll view rather than on the clip view inside it, because the scroller's bounds do not
-    // travel, so the mask holds still and only its stops move.
-    //
-    // **Two inputs, and both are watched.** How far it is scrolled is the clip view's bounds; how much
-    // there is to scroll is the document view's frame, and that one settles a layout pass *after* the
-    // rows go in — `rebuild()` asking for the fade is asking about a height that has not been resolved
-    // yet. Watching only the first is why the fade used to be missing until the first scroll: the real
-    // numbers arrived with nothing attached to them.
+    // A mask on the scroll view rather than the clip view, whose bounds travel. It's recomputed from two
+    // inputs: the clip view's bounds, and the document's frame, which settles a layout pass after the
+    // rows go in.
 
-    /// The fade at full strength. Just under half a row, so what it eats is the run of a row rather
-    /// than the row.
     static let fadeLength: CGFloat = 20
 
-    /// What the fade should be, from the two things it is made of.
     var wantedFade: ScrollFade {
         let clip = scroll.contentView
         return ScrollFade.over(offset: Double(clip.bounds.origin.y),
@@ -490,17 +413,12 @@ final class ControlSlab: NSVisualEffectView {
                                length: Double(Self.fadeLength))
     }
 
-    /// Recompute the fade and put it on the scroller.
-    ///
-    /// **The layer is the fact.** This used to skip its work whenever the numbers matched what it last
-    /// wrote — a remembered value standing in for the thing it remembers, and one that says "already
-    /// correct" while the scroller carries no mask at all is a fade that never appears. Doing it anyway
-    /// costs four numbers.
+    /// Writes the layer every time rather than skipping when the numbers match: a remembered value can
+    /// say "already correct" of a scroller with no mask at all.
     private func updateFade() {
         let wanted = wantedFade
         guard let mask = self.mask(for: wanted) else { return }
-        // **No implicit animation.** A gradient that animates its locations turns every scroll tick
-        // into a quarter-second cross-fade, and the fade lags the content it is describing.
+        // No implicit animation, or every scroll tick becomes a quarter-second cross-fade.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mask.frame = scroll.bounds
@@ -508,8 +426,6 @@ final class ControlSlab: NSVisualEffectView {
         CATransaction.commit()
     }
 
-    /// The mask layer, installed when there is something to fade and taken off when there is not — a
-    /// list that fits is not masked at all, rather than masked with a gradient that hides nothing.
     private func mask(for wanted: ScrollFade) -> CAGradientLayer? {
         guard wanted != .none else {
             scroll.layer?.mask = nil
@@ -517,8 +433,7 @@ final class ControlSlab: NSVisualEffectView {
         }
         if let existing = scroll.layer?.mask as? CAGradientLayer { return existing }
         let gradient = CAGradientLayer()
-        // Top to bottom — the scroller's layer is already geometry-flipped, so this runs downward, and
-        // `isGeometryFlipped` is deliberately left alone rather than set to say so twice.
+        // Runs downward: the scroller's layer is already geometry-flipped, so this one isn't.
         gradient.startPoint = CGPoint(x: 0.5, y: 0)
         gradient.endPoint = CGPoint(x: 0.5, y: 1)
         gradient.colors = [NSColor.clear.cgColor, NSColor.black.cgColor,
@@ -529,7 +444,6 @@ final class ControlSlab: NSVisualEffectView {
         return gradient
     }
 
-    /// The scroller moved, or what is in it changed height. Both arrive here.
     @objc private func scrolled() { updateFade() }
 
     override func layout() {
@@ -537,7 +451,6 @@ final class ControlSlab: NSVisualEffectView {
         updateFade()
     }
 
-    /// Raise or lower the changed-underneath-you banner.
     func showBanner(_ shown: Bool) {
         banner.isHidden = !shown
         bannerHeight.constant = shown ? 30 : 0
@@ -547,8 +460,7 @@ final class ControlSlab: NSVisualEffectView {
         select(section: tabs.selectedSegment)
     }
 
-    /// Show the `index`-th tab, exactly as clicking it does — the one path that changes which controls
-    /// exist, so a test asks for a section the same way a hand does.
+    /// As clicking the tab does, so a test asks for a section the way a hand does.
     func select(section index: Int) {
         guard Self.sections.indices.contains(index) else { return }
         tabs.selectedSegment = index
@@ -563,9 +475,8 @@ final class ControlSlab: NSVisualEffectView {
         select(table: subtabs.selectedSegment)
     }
 
-    /// Show the `index`-th sub-tab. **The section's set goes back up**, exactly as picking a tab does:
-    /// the rows under the pointer changed wholesale, and leaving the previous row's take playing would
-    /// be the mock still demonstrating a setting that is no longer on screen.
+    /// Puts the section's set back up, as a tab does, or the previous row's take would go on showing a
+    /// setting no longer on screen.
     func select(table index: Int) {
         let tables = Self.tables(of: section)
         guard tables.indices.contains(index) else { return }
@@ -587,28 +498,16 @@ final class ControlSlab: NSVisualEffectView {
 }
 
 /// How much of each end of the scroller is faded out, as a fraction of its height.
-///
-/// **Asymmetric, and that is the whole of it.** A fade at an end with nothing beyond it is decoration;
-/// what carries information is the fade being *there* on the side that has more and *gone* on the side
-/// that doesn't. A panel that dims both edges however much it holds has stopped saying anything, and a
-/// list that fits fades neither.
-///
-/// The arithmetic is here rather than in the layer code because this is the part with a decision in it.
 struct ScrollFade: Equatable {
-    /// The fraction of the scroller's height dissolved at the top, and at the bottom.
     var top: Double
     var bottom: Double
 
     static let none = ScrollFade(top: 0, bottom: 0)
 
-    /// The fade for a scroller `viewport` tall showing `content`, scrolled `offset` down from the top.
-    ///
-    /// `length` is the fade at full strength, in points. **It tapers over the last `length` points of
-    /// travel** rather than switching off at the end of the run: a fade that vanished on the final
-    /// pixel would read as a flicker at exactly the moment the user is looking at that edge.
+    /// `length` is in points. The fade tapers over the last `length` points of travel, since one that
+    /// vanished on the final pixel would read as a flicker.
     static func over(offset: Double, viewport: Double, content: Double, length: Double) -> ScrollFade {
-        // A half point of slack: a content height that rounds to the viewport's is a list that fits,
-        // and fading it would be the decoration this exists to avoid.
+        // A half point of slack: content that rounds to the viewport's height fits.
         guard viewport > 0, length > 0, content > viewport + 0.5 else { return .none }
         let above = min(max(0, offset), content - viewport)
         let below = max(0, content - viewport - max(0, offset))
@@ -616,24 +515,11 @@ struct ScrollFade: Equatable {
                           bottom: min(below, length) / viewport)
     }
 
-    /// The four stops a gradient mask wants, **from the top edge down**: transparent, opaque, opaque,
-    /// transparent. A zero-width fade collapses its pair onto the edge, which is a mask that hides
-    /// nothing there.
-    ///
-    /// Top-down because the layer this drives sits under a **geometry-flipped** parent — AppKit sets
-    /// `isGeometryFlipped` on the backing layer of a flipped view, and an `NSScrollView` is flipped when
-    /// its document view is. Measured rather than assumed: a probe sublayer at layer-y 0 inside the
-    /// scroller converts to the scroller's *top* edge in the slab. So the mask must not flip itself, and
-    /// the low stops are the top.
-    ///
-    /// Which end is which is the one fact here a laid-out view cannot be asked, and getting it backwards
-    /// is invisible until someone scrolls to an edge and finds the fade at the other one — which is how
-    /// the first version was found, by someone scrolling to the top and seeing a fade there.
+    /// From the top edge down. AppKit geometry-flips a flipped view's backing layer, and an
+    /// `NSScrollView` is flipped when its document view is, so inside the scroller layer-y 0 is the top.
     var locations: [Double] { [0, top, 1 - bottom, 1] }
 }
 
-/// A view whose origin is its top left. `NSScrollView` hands its document view a bottom-left origin
-/// otherwise, which stacks a settings list upward from the floor.
 @MainActor
 final class FlippedView: NSView {
     override var isFlipped: Bool { true }

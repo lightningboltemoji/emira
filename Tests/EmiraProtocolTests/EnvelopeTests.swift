@@ -3,8 +3,6 @@ import Testing
 import EmiraCore
 @testable import EmiraProtocol
 
-/// The envelope: every command survives the wire unchanged, the three outcomes round-trip, and a
-/// version mismatch produces a readable failure rather than a decode error.
 @Suite struct EnvelopeTests {
 
     /// Round-trips through the real codec, not a bare `JSONEncoder`, so framing is part of the test.
@@ -28,8 +26,6 @@ import EmiraCore
         #expect(request.client.pid == ProcessInfo.processInfo.processIdentifier)
     }
 
-    /// The envelope carries the vocabulary verbatim — no translation layer, so a new `Command` case
-    /// needs no change here.
     @Test func theWireShapeKeepsVersionFlatAndCommandVerbatim() throws {
         let line = try Wire.encode(Request(.focus(.left), client: Client(pid: 7)))
         let text = String(decoding: line.dropLast(), as: UTF8.self)
@@ -57,8 +53,6 @@ import EmiraCore
         #expect(Reply.failed(.internalError("boom")).error?.code == .internalError)
     }
 
-    /// The mismatch message has to name both versions, so the user reads "reinstall the matching
-    /// build" rather than a decode error.
     @Test func theVersionMismatchMessageNamesBothVersions() {
         let error = ReplyError.versionMismatch(daemon: 1, client: 2)
         #expect(error.code == .versionMismatch)
@@ -67,8 +61,7 @@ import EmiraCore
         #expect("\(error)" == error.message)      // printable straight to stderr
     }
 
-    /// The daemon probes the version before decoding, so a request it can't decode still yields a
-    /// sentence naming both versions.
+    /// The daemon's order: probe the version, then decode.
     @Test func aFutureClientGetsAMismatchNotADecodeError() throws {
         let futureLine = Data(#"{"client":{"pid":9},"verb":"focus left","version":\#(Wire.version + 1)}"#.utf8)
 

@@ -2,22 +2,9 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// `[animation] transition`: whether a transition is covered, and whether it animates under the cover.
-//
-// `off` and `smooth` are the two ends the rest of the suite already drives — every fixture spelled
-// `transitionMode: .off` is the first, and the animated-scroll section of `EngineTests` is the second.
-// What is asserted here is the middle one, and the claim it rests on: **`snap` is the cover without the
-// clock.** The reducer opens a session and creates no animator, so the cover is raised painting the
-// finished strip, and it comes down on the AX sets alone — no tick has to happen for a snap transition
-// to complete, and none of them does anything if it does.
-//
-// The pairs against `smooth` carry the file: the two modes must agree about *where* every window ends
-// up and disagree only about what is on screen in between.
-
 @Suite struct TransitionModeTests {
 
-    /// One full-width column *is* the viewport, so every focus change across columns genuinely scrolls —
-    /// `EngineFix.fullWidth`'s reason, which is what makes a transition open at all.
+    /// So every focus change across columns scrolls, which is what opens a transition.
     static func fullWidth(_ mode: TransitionMode) -> Config {
         Config(widthPresets: PresetCycle([.proportion(1.0)]), transitionMode: mode)
     }
@@ -32,8 +19,6 @@ import Testing
         return s
     }
 
-    /// Answer every capture the session is waiting on and report the cover on screen — the two steps
-    /// that put a cover up and the reals behind it.
     static func completeCaptures(_ s: State) -> (State, [Effect]) {
         var s = s
         var fx: [Effect] = []
@@ -48,8 +33,7 @@ import Testing
 
     // The cover goes up
 
-    /// The distinction from `off`, which is the whole point of having three modes rather than two: a
-    /// snapped scroll is still covered, so the AX latency happens behind pixels instead of on screen.
+    /// Why `snap` isn't `off`: the AX latency happens behind pixels instead of on screen.
     @Test func snapCapturesAndRaisesACover() {
         var s = Self.world(.snap)
         let fx: [Effect]
@@ -66,8 +50,6 @@ import Testing
 
     // …with no clock under it
 
-    /// The mechanism, asserted directly: no animator is ever created, which is what makes every gate that
-    /// reads `isSettled` answer yes from the session's first instant.
     @Test func snapPutsNothingInMotion() {
         var s = Self.world(.snap)
         (s, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -79,9 +61,6 @@ import Testing
                                        s.viewport.offset.target))
     }
 
-    /// The visible claim. The cover's first blit is the *finished* strip — `emitLayerFrames` reads the
-    /// viewport's `.current`, which a snapped aim has already put at the destination. Under `smooth` the
-    /// same blit is the strip as it stands, and the springs carry it the rest of the way.
     @Test func aSnappedCoverIsBlittedAtTheFinishedGeometry() {
         var snap = Self.world(.snap)
         (snap, _) = Engine.reduce(snap, .command(.focus(.left)))       // w3 → w2, target offset 1000
@@ -105,9 +84,8 @@ import Testing
         #expect(EngineFix.approx(smoothFramed, Rect(x: -1000, y: 0, width: 1000, height: 800)))
     }
 
-    /// A tick is not part of a snapped transition's story: the cover closes on the AX sets alone, so the
-    /// frame clock can spin or not without changing the outcome. (`Runtime` still runs it — the session
-    /// is open — which is why the reducer has to be inert rather than merely unused.)
+    /// `Runtime` still runs the frame clock while the session is open, so the reducer has to be inert to
+    /// ticks rather than merely unused.
     @Test func aSnappedTransitionClosesWithoutATick() {
         var s = Self.world(.snap)
         (s, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -126,8 +104,6 @@ import Testing
         #expect(EngineFix.approxScalar(s.viewport.offset.current, 1000))
     }
 
-    /// The tick guard, from the other side: a covered-but-settled tick repeats no frame and emits
-    /// nothing. Every tick of a snapped transition is this one.
     @Test func aTickUnderASnappedCoverEmitsNothing() {
         var s = Self.world(.snap)
         (s, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -138,9 +114,6 @@ import Testing
         #expect(ticked.motion.isCovered(on: ticked.monitors.focused), "and it does not close either — the reals have not landed")
     }
 
-    /// What all three modes owe: the same resting world. A mode decides what is on screen during the
-    /// transition and nothing else — if snap and smooth disagreed here, one of them would be laying out
-    /// a different strip rather than animating the same one differently.
     @Test func everyModeComesToRestInTheSamePlace() {
         var resting: [TransitionMode: Double] = [:]
         var frames: [TransitionMode: Rect] = [:]
@@ -160,11 +133,8 @@ import Testing
 
     // The other two things a transition covers
 
-    /// A resize under `snap` leaves the width out of `Motion` entirely, and an absent width animator
-    /// resolves to the preset the layout now holds — so the cover paints the finished width rather than
-    /// travelling to it. The still inside that rect was filmed at the old width, which is the one place
-    /// snap is visibly a compromise: `animation.window` decides how it is painted, and it is held rather
-    /// than passed through.
+    /// The still was filmed at the old width, so this is where `snap` is visibly a compromise:
+    /// `[animation] window` decides how it's painted.
     @Test func aSnappedResizeIsCoveredAtTheFinalWidth() {
         let ladder = Config(widthPresets: PresetCycle([.proportion(0.5), .proportion(1.0)]),
                             transitionMode: .snap)
@@ -177,10 +147,8 @@ import Testing
         #expect(!EngineFix.capturedIds(in: fx).isEmpty)
     }
 
-    /// A structural edit under `snap` must still raise a cover, which is the branch that has to count the
-    /// windows it would have displaced without displacing them: an edit that moves nobody on screen needs
-    /// no cover under any mode, and reading that count off an empty animator set would make *every*
-    /// snapped edit look invisible.
+    /// Counting displaced windows off the animators, which `snap` leaves empty, would make every snapped
+    /// edit look invisible.
     @Test func aSnappedStructuralEditIsStillCovered() {
         var s = EngineFix.world(3, config: Config(widthPresets: PresetCycle([.proportion(0.5)]),
                                                   transitionMode: .snap))

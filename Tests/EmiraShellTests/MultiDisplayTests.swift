@@ -5,12 +5,6 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// The shell's half of a desktop with more than one display: a window is drawn on the display holding the
-// largest share of it and on no other. So the scrim walks only what its own display draws, a peek of ours
-// is read as the column it stands in for, and an app is given time to notice its window changed displays.
-//
-// The desktop: left (0, 0, 1000×800) and right (1000, 0, 1200×900), side by side.
-
 @Suite @MainActor struct MultiDisplayTests {
 
     static let left = MonitorId(1), right = MonitorId(2)
@@ -18,8 +12,6 @@ import EmiraCore
     static let rightFrame = Rect(x: 1000, y: 0, width: 1200, height: 900)
     typealias Surface = ScrimPlaneTests.RecordingSurface
 
-    /// A scrim plane over both displays, reading `stack`, with window `n` bound to number `n` and
-    /// `standIns` answering for the numbers a peek of ours holds.
     static func plane(stack: [StackedWindow],
                       standIns: [CGWindowID: (window: WindowId, frame: Rect)] = [:])
         -> (Scrims, [MonitorId: Surface]) {
@@ -47,9 +39,6 @@ import EmiraCore
 
     // The scrim walks what its display draws
 
-    /// A window hanging over the edge is drawn by one display: where it is on the glass it is in front of
-    /// things, and where it is not it is in front of nothing. Walked on both, its overhang cut a hole in
-    /// the neighbour's veil over a window it was not even drawn over.
     @Test func aWindowIsInTheWalkOfTheDisplayDrawingItAlone() {
         // 2 is opaque and in front, 400 on the left and 300 over the right, so drawn on the left only.
         let overhang = StackedWindow(number: 2, frame: Rect(x: 600, y: 0, width: 700, height: 400))
@@ -62,8 +51,6 @@ import EmiraCore
                 "the overhang is not on this display, so it takes nothing out of the veil")
     }
 
-    /// A peek of ours is the column it stands for: veiled as that window, and shaped by the column's
-    /// whole frame — so its corners at the display's edge are the screen's square ones, not a rounding.
     @Test func aPeekIsVeiledAsTheColumnItStandsFor() {
         let column = Rect(x: 700, y: 0, width: 700, height: 800)
         let panel = StackedWindow(number: 99, frame: Rect(x: 700, y: 0, width: 300, height: 800))
@@ -92,7 +79,6 @@ import EmiraCore
         func retire() { isRetired = true }
     }
 
-    /// A peek stands over its display's share of the column, and its number answers for the column.
     @Test func aPeekStandsOverItsDisplaysShareOfTheColumn() {
         let filmer = HoistPlaneTests.HeldFilmer()
         let built = Self.peekPlaneBuilt(filmer: filmer)
@@ -108,8 +94,6 @@ import EmiraCore
         #expect(built.plane.standIn(for: 4242) == nil)
     }
 
-    /// A photograph is taken per size: a peek that moved shows the pixels it has, and one whose column
-    /// changed width is filmed again. A kept still of the right size shows before the film lands.
     @Test func aPeekIsFilmedPerSizeAndShowsAKeptStillAtOnce() {
         let filmer = HoistPlaneTests.HeldFilmer()
         let kept = CapturedSurface(image: ScrimPlaneTests.InstantFilmer.pixel, frame: .zero)
@@ -132,7 +116,6 @@ import EmiraCore
         #expect(surface.images >= 3)
     }
 
-    /// A peek the core stops naming comes down, and its number answers for nothing.
     @Test func aPeekNoLongerNamedIsRetired() {
         let built = Self.peekPlaneBuilt()
         built.plane.setPeeks([PeekBinding(window: WindowId(3), monitor: Self.left,
@@ -144,7 +127,6 @@ import EmiraCore
         #expect(built.plane.standIn(for: surface.number) == nil)
     }
 
-    /// A box the factory fills as it builds, so a test can reach the surfaces made after the plane was.
     final class Built { var surfaces: [WindowId: RecordingPeek] = [:] }
 
     static func peekPlaneBuilt(filmer: HoistPlaneTests.HeldFilmer = HoistPlaneTests.HeldFilmer(),
@@ -162,8 +144,6 @@ import EmiraCore
 
     // A write onto another display
 
-    /// A tiled write taking a window onto another display is marked as such, so its corrective pass
-    /// waits for the app to notice; a write within one display, and any park, is not.
     @Test func aWriteOntoAnotherDisplayIsMarkedCrossing() {
         let registry = WindowRegistry()
         func adopt(_ number: CGWindowID, at frame: Rect) -> WindowId {

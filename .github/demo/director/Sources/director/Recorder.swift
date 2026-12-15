@@ -6,9 +6,8 @@ func hostNow() -> Double {
     CMClockGetTime(CMClockGetHostTimeClock()).seconds
 }
 
-/// Films a display with `screencapture -v`, which keeps windows' drop shadows where ScreenCaptureKit's
-/// display capture drops them. Its movie carries no host times, so a take opens with a `Flash`, and
-/// `firstFlash` finds where it landed.
+/// `screencapture -v` rather than ScreenCaptureKit, whose display capture drops windows' shadows. Its
+/// movie carries no host times, hence the opening `Flash`.
 @MainActor
 final class Recorder {
     let url: URL

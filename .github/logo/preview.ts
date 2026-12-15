@@ -1,6 +1,3 @@
-// The loop, live, on a light page and a dark one — the same `frame(t)` the renderer rasterizes, so
-// what plays here is what the webp will be, give or take the frame rate.
-
 import { DURATION, FPS, SCRIPT, frame, stepAt } from "./scene.ts";
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;

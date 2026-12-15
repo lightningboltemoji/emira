@@ -2,17 +2,12 @@ import AppKit
 import Testing
 @testable import EmiraSettings
 
-// The mock menu bar paints no background and flips between black and white on what is behind it, so the
-// question "how bright is the wallpaper *where the bar sits*" is load-bearing — get it wrong and the bar
-// is invisible on somebody's desktop. Two things can go wrong and neither is visible by eye: reading the
-// wrong strip of the picture, and reading the picture at all when a letterbox means the fill colour is
-// what is actually there.
+// The mock menu bar paints no background and flips between black and white on what is behind it, so a
+// wrong reading of the wallpaper where the bar sits makes the bar invisible on somebody's desktop.
 
 @MainActor
 @Suite struct WallpaperTests {
 
-    /// An image whose top half is `top` and bottom half is `bottom`.
-    ///
     /// A `CGContext` has its origin at the bottom left while a `CGImage`'s first row is its top, so the
     /// half filled at high `y` is the one that comes out on top.
     static func image(top: NSColor, bottom: NSColor, width: Int = 80, height: Int = 80) -> CGImage {
@@ -91,7 +86,7 @@ import Testing
         #expect(green.luminanceUnderMenuBar(layer: Self.layer, band: Self.band) > 0.5)
     }
 
-    // The fitting itself, which is what put a blue stripe down each side of the mock once
+    // The fitting itself
 
     @Test func clippingIsWhatTurnsProportionallyIntoFill() {
         // macOS reports *Fill Screen* as proportional **with** clipping and *Fit to Screen* as the same

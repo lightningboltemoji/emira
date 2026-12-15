@@ -2,10 +2,6 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// The tarp derivation (`State.tarp`): which parked windows the shell draws the desktop back over, the
-// slots they were parked in, and on which display — plus the post-pass that sends it on `setScrims`'
-// terms: when it changes, held while the writes that change it are in flight, and lifted for a hand.
-
 @Suite struct TarpTests {
 
     /// Three ½-width columns on the 1000-wide display: two on the glass, one parked.
@@ -15,7 +11,7 @@ import Testing
 
     static let monitor = MonitorId(1)
 
-    /// Every tarp a batch sent, in order — `nil` being one taken down.
+    /// `nil` is a tarp taken down.
     static func sent(_ effects: [Effect]) -> [Tarp?] {
         effects.compactMap { effect -> Tarp?? in
             if case .setTarp(_, let tarp) = effect { tarp } else { nil }
@@ -66,8 +62,6 @@ import Testing
         #expect(s.tarps.isEmpty)
     }
 
-    /// The lot is the desktop's, so the tarp is on the display the lot is on — not the one a window was
-    /// parked from.
     @Test func theTarpIsOnTheDisplayTheLotIsOn() throws {
         // Four ½-width columns, one sent right: the left display shows two and parks the third.
         var s = MonitorSessionTests.desktop(4, config: EngineFix.halfWidth)
@@ -83,8 +77,8 @@ import Testing
 
     // When it is sent.
 
-    /// The key window's shadow is the one the tarp draws differently, so focus moving re-sends it —
-    /// at once, since a focus change between two columns on the glass writes nothing.
+    /// The tarp draws the key window's shadow differently, and a focus change between two columns on the
+    /// glass writes nothing to wait for.
     @Test func aFocusChangeSendsTheTarpWithTheNewKeyWindow() throws {
         let s = Self.world()
         let other = try #require(s.world.placedOnScreen.first { $0 != s.world.focusedWindow })
@@ -99,8 +93,6 @@ import Testing
         #expect(Self.sent(effects).isEmpty)
     }
 
-    /// **A park with no cover over it holds the tarp until it lands**, for `setScrims`' reason: the batch
-    /// that writes the frames reaches the plane before the window server has moved them.
     @Test func anUncoveredParkHoldsTheTarpUntilItLands() throws {
         var s = Self.world(EngineFix.halfWidthSnap)
         // Focus the leftmost column on the glass, so the next `focus left` scrolls the parked one in.
@@ -125,8 +117,7 @@ import Testing
         #expect(landed.slots == s.world.parkedSlots)
     }
 
-    /// A tarp is cut once per set, so a window carried across the corner would pass under a patch cut
-    /// around where it was picked up. A float, so the stop re-tiles nothing and the tarp comes back as it was.
+    /// A float, so the stop re-tiles nothing and the tarp comes back as it was.
     @Test func aWindowInTheHandLiftsTheTarpAndItsStopSetsItBack() throws {
         let float = WindowId(9)
         let s = EngineFix.run(Self.world(), [.windowCreated(EngineFix.snapshot(9, role: .dialog))]).0

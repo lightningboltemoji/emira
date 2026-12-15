@@ -1,6 +1,5 @@
-# The config the demo's daemon runs with (EMIRA_CONFIG), so a take looks the same on any Mac. The
-# tapes press these chords. The take display matches no [[display]] block, so [layout] is what it
-# films: the author's Studio Display's look.
+# Pinned so a take looks the same on any Mac. The take display matches no [[display]] block, so
+# [layout] is what it films.
 
 [layout]
 column-gap = 20

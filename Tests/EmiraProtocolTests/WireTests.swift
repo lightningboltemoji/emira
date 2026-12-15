@@ -3,9 +3,6 @@ import Testing
 import EmiraCore
 @testable import EmiraProtocol
 
-/// The framing and codec. A stream socket has no message boundaries, so most of this protects the
-/// guarantee that makes JSON-lines safe: exactly one message per line, and a newline never inside
-/// one. Plus the socket-path policy and the version probe.
 @Suite struct WireTests {
 
     @Test func encodingProducesOneNewlineTerminatedLine() throws {
@@ -14,8 +11,6 @@ import EmiraCore
         #expect(line.dropLast().firstIndex(of: 0x0A) == nil, "a newline inside the frame")
     }
 
-    /// A payload full of newlines — a state dump — still encodes to one line, because JSON escapes
-    /// them.
     @Test func newlinesInAPayloadAreEscapedNotEmitted() throws {
         let pretty = "{\n  \"windows\": [\n    1,\n    2\n  ]\n}"
         let line = try Wire.encode(Reply.state(json: pretty))
@@ -39,8 +34,6 @@ import EmiraCore
     }
 
     @Test func probeReadsTheVersionOfAMessageItCannotDecode() throws {
-        // A next-version envelope: the payload has moved, so `Request` can't decode it, but the
-        // version is still legible.
         let future = Data(#"{"client":{"pid":7},"verb":"focus left","version":\#(Wire.version + 1)}"#.utf8)
         #expect(Wire.probeVersion(future) == Wire.version + 1)
         #expect(throws: WireError.self) { try Wire.decode(Request.self, from: future) }
@@ -64,8 +57,6 @@ import EmiraCore
         #expect(buffer.pendingByteCount == 0)
     }
 
-    /// The case a stream socket actually produces: a message split across reads, and the start of the
-    /// next one trailing along behind it.
     @Test func aLineSplitAcrossChunksIsReassembled() throws {
         var buffer = LineBuffer()
         #expect(try buffer.append(Data(#"{"version":1,"#.utf8)).isEmpty)
@@ -128,7 +119,7 @@ import EmiraCore
     }
 
     /// `sun_path` is 104 bytes, so an absurd `TMPDIR` has to fall back rather than produce a path
-    /// `bind` would truncate. (The real default is ~50 bytes; this is the guard, not the norm.)
+    /// `bind` would truncate.
     @Test func anUnbindablyLongTemporaryDirectoryFallsBack() {
         let long = "/var/folders/" + String(repeating: "d", count: 120) + "/T/"
         #expect(Wire.socketPath(environment: ["TMPDIR": long], user: "tanner")

@@ -2,11 +2,9 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-/// Deterministic, unique, staggered park slots for off-viewport windows.
 @Suite struct ParkTests {
 
-    // Reused fixture: a 1440×900 working area at the origin; 1 pt sliver of width, 40 pt of chrome,
-    // 8 pt stagger. rows-per-lane = floor((900 − 40) / 8) + 1 = 108.
+    // 1 pt of sliver, 40 pt of chrome and an 8 pt stagger: floor((900 − 40) / 8) + 1 = 108 rows a lane.
     private let lot = ParkingLot(frame: Rect(x: 0, y: 0, width: 1440, height: 900))
 
     /// Two nubs of one app are told apart at rebind by the window-list join, which calls frames within
@@ -28,8 +26,6 @@ import Testing
     }
 
     @Test func onlyTheNubIsOnScreenNotTheWholeHeight() {
-        // The point of a corner park: what the user sees is 1 × 40, not a full-height line down the
-        // edge. The rest of the window hangs off the display's right and bottom.
         #expect(lot.slot(ordinal: 0, size: size).intersection(lot.frame)
                 == Rect(x: 1439, y: 860, width: 1, height: 40))
     }
@@ -43,18 +39,14 @@ import Testing
     }
 
     @Test func slotFramesAreUniqueAcrossManyOrdinals() {
-        // The load-bearing property: no two parked windows share a frame. (`Rect` isn't Hashable —
-        // width/height are constant here, so a distinct origin means a distinct frame.)
+        // `Rect` isn't Hashable; with one size, a distinct origin is a distinct frame.
         let frames = (0..<300).map { lot.slot(ordinal: $0, size: size) }
         let origins = Set(frames.map { "\($0.minX),\($0.minY)" })
         #expect(origins.count == frames.count)
     }
 
     @Test func slotsDifferByMoreThanTheIdentityBindingTolerance() {
-        // "Unique" is not enough on its own: `WindowRegistry.bind` matches frames within ±2 pt per
-        // edge and refuses a window with two candidates, so slots a point apart would make two parked
-        // windows of one app ambiguous at rebind and neither would be managed. Every consecutive pair
-        // in a lane must clear that tolerance — which is why the stagger is 8 and not 1.
+        // Clearing the identity join's ±2 pt is why the stagger is 8 and not 1.
         for n in 0..<20 {
             let gap = abs(lot.slot(ordinal: n, size: size).minY - lot.slot(ordinal: n + 1, size: size).minY)
             #expect(gap > 2)
@@ -70,11 +62,8 @@ import Testing
         #expect(wrapped != first)
     }
 
-    /// The wrap has to clear the identity tolerance too. Lane 1 row 0 shares its `y`, `width` and
-    /// `height` with lane 0 row 0, so `x` is the *only* edge telling them apart, and it must differ by
-    /// more than `WindowRegistry.bind`'s ±2 pt per-edge match or both windows are refused at rebind.
-    /// Hence every pair, not just consecutive ones — only a workspace set parks enough windows
-    /// (~107 rows to a lane) to reach a second lane at all.
+    /// Lane 1 row 0 differs from lane 0 row 0 only in `x`, so every pair is checked, not just neighbours
+    /// in a lane.
     @Test func everyPairOfSlotsClearsTheIdentityBindingToleranceAcrossLanes() {
         let slots = (0..<250).map { lot.slot(ordinal: $0, size: size) }   // three lanes' worth
         func ambiguous(_ a: Rect, _ b: Rect) -> Bool {
@@ -89,8 +78,6 @@ import Testing
     }
 
     @Test func aLaneNeverGrowsTheNubPastTheWorkingArea() {
-        // The wrap point is chosen so the tallest nub in a lane still fits the working area — past
-        // that, growing it further is just the full-height sliver this design replaced.
         for n in 0..<108 {
             #expect(lot.slot(ordinal: n, size: size).minY >= lot.frame.minY)
         }
@@ -109,9 +96,8 @@ import Testing
     // Windows that refuse a short nub
 
     @Test func aFloorTakesTheFirstSlotOnTheLatticeThatClearsIt() {
-        // 52 pt of chrome sits between rows 1 (48) and 2 (56), and the answer is row 2: rounding *up*
-        // onto the lattice is what keeps distinctness a property of the lattice rather than something
-        // each app's answer has to re-argue.
+        // 52 pt sits between rows 1 (48) and 2 (56). Rounding up onto the lattice keeps distinctness the
+        // lattice's property rather than each app's.
         #expect(lot.ordinal(atLeast: 0, clearing: 52) == 2)
         #expect(lot.slot(ordinal: 2, size: size).minY == 844)   // 56 pt showing, not 52
         // Exactly on a row is that row, not the next one.
@@ -125,8 +111,7 @@ import Testing
     }
 
     @Test func aRunOnlyEverMovesForward() {
-        // The cursor is what makes a run unique, so a floor may push it on and may never pull it back —
-        // a slot behind the cursor has already been handed to another window.
+        // A slot behind the cursor has already been handed to another window.
         for cursor in 0..<12 {
             #expect(lot.ordinal(atLeast: cursor, clearing: 52) >= cursor)
         }
@@ -134,18 +119,16 @@ import Testing
     }
 
     @Test func aFloorPastTheLastRowTakesTheTallestNubThereIs() {
-        // A window asking for more of itself than a nub can show — an app that refuses to park at all,
-        // rather than one stating a chrome. It gets the tallest slot in the lane and no more, so one
-        // window's refusal cannot walk the whole run off the working area.
+        // An app that refuses to park at all gets the tallest slot and no more, or one refusal would walk
+        // the whole run off the working area.
         let last = lot.ordinal(atLeast: 0, clearing: 100_000)
         #expect(lot.slot(ordinal: last, size: size).minY >= lot.frame.minY)
         #expect(lot.ordinal(atLeast: 0, clearing: 100_000) == lot.ordinal(atLeast: 0, clearing: 99_000))
     }
 
     @Test func twoWindowsWithTheSameFloorStillGetDistinctNubs() {
-        // The identity consequence, and the reason the floor moves a *cursor* instead of just clamping
-        // each window on its own: two windows that refuse the same short nub would otherwise land on
-        // byte-identical frames, which `WindowRegistry.bind` calls ambiguous and refuses both of.
+        // Why the floor moves a cursor rather than clamping each window: two windows refusing the same
+        // nub would land on one frame, and the identity join refuses both.
         var cursor = 0
         let first = lot.ordinal(atLeast: cursor, clearing: 52)
         cursor = first + 1
@@ -156,9 +139,6 @@ import Testing
     }
 }
 
-/// Which corner of the display arrangement the desktop parks in. Provably inert with one display
-/// attached — there is one corner and it is that display's — and a wrong answer is silent in the
-/// worst way available: a window that is meant to be parked, sitting in view on another screen.
 @Suite struct DesktopParkingTests {
 
     private func display(_ raw: UInt64, _ frame: Rect, struts: EdgeInsets = .zero,
@@ -180,16 +160,13 @@ import Testing
     }
 
     @Test func aDisplayBesideOneTakesTheLotOffIt() {
-        // At the laptop's own corner a parked body lands in the middle of the screen next to it, so
-        // the lot is the monitor's — clearance outranks main, and the laptop is main here.
+        // Clearance outranks main: at the laptop's corner a parked body would land on the monitor.
         let laptop = display(1, Rect(x: 0, y: 0, width: 1440, height: 900), main: true)
         let monitor = display(2, Rect(x: 1440, y: 0, width: 2560, height: 1440))
         #expect(ParkingLot(among: [laptop, monitor])?.frame == monitor.workingArea)
     }
 
     @Test func aParkedBodyReachesNoOtherScreen() {
-        // The property the corner is chosen for, at the size a window actually is: on the display
-        // that holds the lot, the nub; on every other display, nothing.
         let laptop = display(1, Rect(x: 0, y: 0, width: 1440, height: 900), main: true)
         let monitor = display(2, Rect(x: 1440, y: 0, width: 2560, height: 1440))
         let lot = try! #require(ParkingLot(among: [laptop, monitor]))
@@ -215,8 +192,7 @@ import Testing
     }
 
     @Test func theMainDisplayKeepsTheNubsWhenBothCornersAreClear() {
-        // A monitor with the laptop centred below it: neither corner has anything beyond it, and
-        // macOS's own answer to which screen is the user's breaks the tie.
+        // The laptop centred below the monitor: neither corner has anything beyond it.
         let monitor = display(1, Rect(x: 0, y: 0, width: 2560, height: 1440), main: true)
         let laptop = display(2, Rect(x: 524, y: 1440, width: 1512, height: 982))
         #expect(ParkingLot(among: [monitor, laptop])?.frame == monitor.workingArea)
@@ -226,8 +202,7 @@ import Testing
     }
 
     @Test func mirroredDisplaysDoNotDisqualifyEachOther() {
-        // Two displays reporting one frame is what mirroring looks like from here: the second one's
-        // pixels *are* the first one's, so there is nothing beyond the corner for a body to land on.
+        // Mirroring looks like two displays reporting one frame.
         let frame = Rect(x: 0, y: 0, width: 1440, height: 900)
         #expect(ParkingLot(among: [display(1, frame, main: true), display(2, frame)])?.frame == frame)
     }
@@ -239,8 +214,6 @@ import Testing
     private static let right = MonitorInfo(id: MonitorId(2),
                                            frame: Rect(x: 1000, y: 0, width: 1200, height: 900))
 
-    /// Two displays side by side and three ½-width windows on the left one's strip: two columns fill
-    /// its viewport and the third is scrolled off, which is a window parked.
     private static func desktop() -> (State, WindowId) {
         var s = State(config: EngineFix.halfWidthSnap)
         (s, _) = Engine.reduce(s, .screensChanged([left, right]))
@@ -261,9 +234,8 @@ import Testing
     }
 
     @Test func aParkFloorIsMeasuredFromTheLotTheWindowIsParkedIn() {
-        // The window is on the left display's strip and parked at the right one's corner, so the
-        // chrome it keeps is a distance from *that* bottom edge. Measured from its own display's, a
-        // 56 pt answer reads as −44 and the slot the app refused is asked for again.
+        // Measured from its own display's bottom edge, a 56 pt answer would read as −44 and the refused
+        // slot be asked for again.
         let (s, parked) = Self.desktop()
         let slot = try! #require(s.world.windows[parked]?.frame)
         let kept = Rect(x: slot.minX, y: 900 - 56, width: slot.width, height: slot.height)

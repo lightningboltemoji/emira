@@ -2,10 +2,6 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// The geometry a pin opens: one area becomes three, and each of the three answers a different
-// question. The load-bearing claim is that a proportion keeps its meaning across a pin — pinning moves
-// the strip and re-proportions nothing — while whatever does not fit is squeezed into what is left.
-
 @Suite struct PinGeometryTests {
 
     /// A 1000-wide display, a 200 pt pin on `side`, and whatever gaps the case is about.
@@ -50,7 +46,6 @@ import Testing
         #expect(pinned.pinFrame(.left)?.height == plain.nominalArea.height)
     }
 
-    /// A pin stands where the outermost column would have — inside the margin, not outside it.
     @Test func aPinStandsInsideTheOuterGap() {
         let m = Self.metrics(.left, outerGaps: EdgeInsets(uniform: 30))
         #expect(m.pinFrame(.left)?.minX == 30)
@@ -64,8 +59,7 @@ import Testing
         let plain = Self.metrics(columnGap: 12)
         let left = Self.metrics(.left, columnGap: 12)
         let right = Self.metrics(.right, columnGap: 12)
-        // `(span + gap)·p − gap` over the whole screen, pin or no pin — which is the claim: half is
-        // half of the display, not half of what the pin left.
+        // Half of the display, not half of what the pin left.
         #expect(plain.widthExtent.resolve(.proportion(0.5)) == 494)
         #expect(left.widthExtent == plain.widthExtent)
         #expect(right.widthExtent == plain.widthExtent)
@@ -79,7 +73,6 @@ import Testing
 
     // The squeeze
 
-    /// What fits beside the pin is left alone, so a pin moves a half-width column without resizing it.
     @Test func aWidthThatFitsBesideThePinIsNotSqueezed() {
         let m = Self.metrics(.left, width: 300)
         let layout = Layout(columns: [ColumnLayout(id: ColumnId(1), windowIds: [WindowId(1)],
@@ -87,8 +80,6 @@ import Testing
         #expect(layout.resolvedWidth(of: layout.columns[0], metrics: m) == 500)
     }
 
-    /// A column wider than what the pin leaves would be clipped whichever way the strip scrolled, so it is
-    /// squeezed into the clear area — and only as wide as that, however much wider it asked to be.
     @Test func aWidthWiderThanTheClearAreaIsSqueezedIntoIt() {
         let m = Self.metrics(.left, width: 700)
         for share in [0.5, 0.75, 1.0] {
@@ -99,8 +90,6 @@ import Testing
         }
     }
 
-    /// A column meant to overflow the screen keeps its overflow: the pin takes back the room it took and
-    /// no more, so `[1.5]` hangs as far past the clear area as it hung past the unpinned screen.
     @Test func overflowTheIntentAskedForSurvivesTheSqueeze() {
         let m = Self.metrics(.left, width: 200)
         #expect(m.squeezed(1500) == 1300)

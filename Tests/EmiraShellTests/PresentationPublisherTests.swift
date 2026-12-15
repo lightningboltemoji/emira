@@ -4,11 +4,6 @@ import EmiraCore
 import EmiraProtocol
 @testable import EmiraShell
 
-// What `watch presentation` says, a line at a time: the covers' windows in the window server's terms,
-// nothing for nobody, and one line per change rather than per frame. The socket that carries the lines
-// is `WatchStreamTests`; the covers that answer `drawn` are `CompositorTests`.
-
-/// A stand-in for the socket server that keeps each presentation line it is handed, decoded.
 final class PresentationWatchers: Watchers, @unchecked Sendable {
     var isWatched = true
     var lines: [PresentationStatus] = []
@@ -27,8 +22,6 @@ final class PresentationWatchers: Watchers, @unchecked Sendable {
 
 @Suite @MainActor struct PresentationPublisherTests {
 
-    /// A publisher over a plane whose drawing the test sets, with window `n` numbered `100 + n` — except
-    /// window 9, which the window server has never been joined to.
     final class Plane {
         var drawn: [DrawnWindow] = []
     }
@@ -57,8 +50,6 @@ final class PresentationWatchers: Watchers, @unchecked Sendable {
         #expect(watchers.lines.isEmpty)
     }
 
-    /// A frame that moved nothing is no line: a cover holding still for an AX set after its motion is
-    /// over costs a reader nothing.
     @Test func aLineIsSentPerChangeNotPerFrame() {
         let plane = Plane()
         let watchers = PresentationWatchers()
@@ -76,8 +67,7 @@ final class PresentationWatchers: Watchers, @unchecked Sendable {
         #expect(watchers.lines.map { $0.windows.map(\.bounds.x) } == [[10], [20], []])
     }
 
-    /// The window server's terms: its number for the window, its bounds, an alpha it would recognise. A
-    /// window with no number has nothing for a reader to match, so it is left out rather than guessed.
+    /// A window with no number has nothing for a reader to match, so it is left out rather than guessed.
     @Test func eachWindowIsSpelledInTheWindowServersTerms() throws {
         let plane = Plane()
         let watchers = PresentationWatchers()
@@ -97,7 +87,6 @@ final class PresentationWatchers: Watchers, @unchecked Sendable {
         ])
     }
 
-    /// A watcher joining mid-transition is sent the frame on the glass, and then only what changes.
     @Test func aNewWatcherIsSentWhatIsDrawnNow() throws {
         let plane = Plane()
         let watchers = PresentationWatchers()
@@ -114,7 +103,6 @@ final class PresentationWatchers: Watchers, @unchecked Sendable {
         #expect(watchers.lines.isEmpty)
     }
 
-    /// A pinch scales the strip about the display's centre, and a stand-in is drawn where that puts it.
     @Test func aScaledLayerIsDrawnWhereTheScaleTakesIt() {
         let display = Rect(x: 0, y: 0, width: 1600, height: 1000)
         let window = Rect(x: 100, y: 50, width: 600, height: 400)

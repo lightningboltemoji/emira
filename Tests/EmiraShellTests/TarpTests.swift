@@ -5,14 +5,10 @@ import EmiraCore
 import EmiraGuide
 @testable import EmiraShell
 
-// The tarp's half in the shell: which of the parked windows the core names are drawn over, against the
-// window server's reading, how far the patch reaches, and what it draws around — and the plane that
-// films its strip, cuts it with the veils, and tells the cover's base what it hides.
-
 @Suite @MainActor struct TarpCutTests {
 
     static let display = Rect(x: 0, y: 0, width: 1000, height: 800)
-    /// The strip a tarp over this display's lot covers (`TarpWindow.band` inside its right edge).
+    /// `TarpWindow.band` inside the display's right edge.
     static let strip = Rect(x: 904, y: 0, width: 96, height: 800)
     /// The first slot of `ParkingLot(frame: display)`: one point of the window poking in, forty tall.
     static let slot = Rect(x: 999, y: 760, width: 500, height: 400)
@@ -22,10 +18,8 @@ import EmiraGuide
              focused: focused.map(WindowId.init))
     }
 
-    /// One pane of the reading: window `n` standing at `frame`.
     static func p(_ n: UInt64, _ frame: Rect) -> (UInt64, Rect) { (n, frame) }
 
-    /// Window `n` is window number `n`, as `WindowRegistry` joins them on a real desktop.
     static func stack(_ panes: [(UInt64, Rect)]) -> [(window: WindowId?, pane: StackedWindow)] {
         panes.map { (WindowId($0.0), StackedWindow(number: CGWindowID($0.0), frame: $0.1)) }
     }
@@ -43,8 +37,6 @@ import EmiraGuide
         #expect(cut.concealed == [1])
     }
 
-    /// A park the server has not caught up with — or one an app refused — is left in plain view rather
-    /// than painted over wherever it happens to stand.
     @Test func aParkedWindowAnywhereElseIsNotDrawnOver() {
         let inView = Rect(x: 300, y: 47, width: 500, height: 400)
         #expect(Self.cut(Self.tarp(), [Self.p(1, inView)]) == nil)
@@ -57,7 +49,6 @@ import EmiraGuide
 
     // How far it reaches.
 
-    /// The nub, padded by an unfocused shadow's reach, in whole points, out to the display's edges.
     @Test func thePatchIsTheNubPaddedByItsShadowsReach() throws {
         let cut = try #require(Self.cut(Self.tarp(), [Self.p(1, Self.slot)]))
         let reach = WindowShadow.unfocused.reach
@@ -82,7 +73,6 @@ import EmiraGuide
         #expect(cut.region.minX == 990)
     }
 
-    /// The edges inside the display fade; the display's own edges, against which the nubs stand, do not.
     @Test func onlyTheEdgesInsideTheDisplayFade() throws {
         let cut = try #require(Self.cut(Self.tarp(), [Self.p(1, Self.slot)]))
         #expect(cut.feather == EdgeInsets(top: TarpWindow.feather, left: TarpWindow.feather,
@@ -104,7 +94,6 @@ import EmiraGuide
         #expect(cut.neighbours.isEmpty)
     }
 
-    /// A parked window not standing in its slot is still a window on the glass: drawn around, not over.
     @Test func aParkedWindowOnItsWayIsANeighbour() throws {
         let leaving = Rect(x: 600, y: 300, width: 390, height: 480)
         let cut = try #require(Self.cut(Self.tarp([1: Self.slot, 2: Self.slot.offsetBy(dx: 0, dy: -8)]),
@@ -127,7 +116,6 @@ import EmiraGuide
 
 @Suite @MainActor struct TarpPlaneTests {
 
-    /// A `TarpSurface` that is a record of calls rather than a window.
     final class RecordingTarp: TarpSurface {
         let strip: Rect
         private(set) var cut: TarpCut?
@@ -147,7 +135,6 @@ import EmiraGuide
     static let monitor = Fix.monitor
     static let slot = Rect(x: 999, y: 760, width: 500, height: 400)
 
-    /// The plane on the 1000×800 fixture display, against `stack`, recording the tarp surfaces it builds.
     static func plane(_ stack: Fix.Stack, filmer: Fix.InstantFilmer = Fix.InstantFilmer())
         -> (Scrims, Fix.RecordingSurface, () -> [RecordingTarp]) {
         let surface = Fix.RecordingSurface()
@@ -179,8 +166,6 @@ import EmiraGuide
         #expect(surface.cut?.concealed == [1])
     }
 
-    /// A tarp needs the desktop exactly as it is, and only its strip of it — and a display nobody is
-    /// veiling still has no scrim photograph, for the cover to build no veil layer from.
     @Test func aTarpFilmsItsStripUntouchedAndNoVeiledPhotograph() throws {
         let filmer = Fix.InstantFilmer()
         let (scrims, scrim, built) = Self.plane(Fix.Stack([Fix.pane(1, Self.slot)]), filmer: filmer)
@@ -193,9 +178,8 @@ import EmiraGuide
         #expect(scrims.backdrop(of: Self.monitor) == nil)
     }
 
-    /// A boot with something parked sends the tarp ahead of the first set, and the tarp's film asks for
-    /// no veiled photograph. That photograph is then missing rather than stale, so the set asks for it at
-    /// once instead of waiting out the pace a failed film would set — or the veils stay off the glass.
+    /// A boot with something parked sends the tarp ahead of the first set. The veiled photograph is then
+    /// missing rather than stale, so the set films at once instead of waiting out the pace.
     @Test func aSetAfterATarpsFilmStillGetsItsPhotograph() throws {
         let filmer = Fix.InstantFilmer()
         let (scrims, scrim, _) = Self.plane(Fix.Stack([Fix.pane(1, Self.slot),
@@ -226,8 +210,7 @@ import EmiraGuide
         #expect(built().first?.cut == nil)
     }
 
-    /// Under a cover the tarp is cut once, while the parks may still be landing — so it is cut again
-    /// the moment the cover starts to come down, before the fade can show a nub.
+    /// Under a cover the parks may still be landing when the tarp is cut, and the fade would show a nub.
     @Test func theTarpIsCutAgainAsTheCoverComesDown() {
         let stack = Fix.Stack([Fix.pane(1, Rect(x: 300, y: 47, width: 500, height: 400))])
         let (scrims, _, built) = Self.plane(stack)
@@ -240,8 +223,6 @@ import EmiraGuide
         #expect(built().first?.cut?.concealed == [1])
     }
 
-    /// A parked window behind a see-through one is not on the glass as far as the veil is concerned:
-    /// the tarp is drawing over it, so it declines nothing.
     @Test func aWindowTheTarpHidesDeclinesNoVeil() {
         let peeking = Rect(x: 600, y: 47, width: 800, height: 740)
         let (scrims, scrim, _) = Self.plane(Fix.Stack([Fix.pane(2, peeking), Fix.pane(1, Self.slot)]))

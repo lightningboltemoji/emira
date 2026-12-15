@@ -2,16 +2,8 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// The guide's arithmetic, with no AppKit, no window server and no `State` — the half of the guide that
-// is worth asserting, which is why it is a file of its own (`MenuBar`'s `StatusModel` split, again).
-//
-// Everything here runs on a `GuideInput`, which is the point: the settings window builds one from a
-// mock desktop and the shell builds one from the truth plane, so what is asserted here is what both
-// hosts draw.
-
 @Suite struct GuideModelTests {
 
-    /// A 1000×800 working area at the origin, which makes every projected number readable by eye.
     static let working = Rect(x: 0, y: 0, width: 1000, height: 800)
 
     static func settings(position: GuidePosition = .topRight, width: Double = 0.3,
@@ -19,7 +11,6 @@ import Testing
         PreviewGuideSettings(enabled: true, position: position, width: width, span: span, gap: gap)
     }
 
-    /// A strip `screens` working-areas long, starting flush with the viewport's left edge.
     static func strip(_ screens: Double, from x: Double = 0) -> Rect {
         Rect(x: x, y: 0, width: screens * working.width, height: working.height)
     }
@@ -43,8 +34,7 @@ import Testing
     }
 
     @Test func aSillyWidthOrSpanIsStoppedByTheGeometryRatherThanReversed() {
-        // The schema's bounds are floors only, so both of these parse. Neither may produce a ribbon
-        // bigger than the working area it is anchored inside.
+        // The schema's bounds are floors only, so both of these parse.
         #expect(Self.settings(width: 4, span: 2).scale == 0.5)      // width clamped at 1
         #expect(Self.settings(width: 0.5, span: 0.25).scale == 1)   // span under 1 clamped at 1
         #expect(Self.settings(span: 0).scale == 0)                  // and a degenerate span draws nothing
@@ -61,8 +51,6 @@ import Testing
 
     @Test func aStripShorterThanTheSpanShrinksTheGuideToFitIt() throws {
         let settings = Self.settings(width: 0.3, span: 3)
-        // Three screens of strip is the full 30%; two is 20%, one is 10% — the ribbon is as long as
-        // there is something to show, and never a fixed frame with the ends left empty.
         #expect(abs(try Self.projection(settings, strip: Self.strip(3)).panel.width - 300) < 0.001)
         #expect(abs(try Self.projection(settings, strip: Self.strip(2)).panel.width - 200) < 0.001)
         #expect(abs(try Self.projection(settings, strip: Self.strip(1)).panel.width - 100) < 0.001)
@@ -76,7 +64,7 @@ import Testing
         // never narrower than the viewport.
         for strip in [Rect.zero, Rect(x: 100, y: 0, width: 200, height: 800)] {
             let p = try Self.projection(settings, strip: strip)
-            #expect(abs(p.panel.width - 100) < 0.001)                // exactly one screen
+            #expect(abs(p.panel.width - 100) < 0.001)
             #expect(Self.approx(p.project(Self.working),
                                 Rect(x: 0, y: 0, width: 100, height: 80)))
         }
@@ -97,18 +85,13 @@ import Testing
             let p = try Self.projection(settings, strip: Self.strip(9, from: -offset))
             return p.project(Self.working)
         }
-        // At the left end the shown window pins to the strip's start, so the indicator is at the left.
         #expect(Self.approx(try indicator(scrolledTo: 0), Rect(x: 0, y: 0, width: 100, height: 80)))
-        // In the middle it centres, and the tiles slide past it instead.
         #expect(Self.approx(try indicator(scrolledTo: 4000), Rect(x: 100, y: 0, width: 100, height: 80)))
-        // At the right end it pins to the right — the whole point: no huge gap on one side.
         #expect(Self.approx(try indicator(scrolledTo: 8000), Rect(x: 200, y: 0, width: 100, height: 80)))
     }
 
     @Test func theIndicatorTravelsTheWholeGuideWhenTheStripFitsInIt() throws {
         let settings = Self.settings(width: 0.3, span: 3)
-        // Two screens of strip, drawn whole in a 200 pt ribbon: the tiles never move and the indicator
-        // walks from one end to the other.
         func indicator(scrolledTo offset: Double) throws -> Rect {
             try Self.projection(settings, strip: Self.strip(2, from: -offset)).project(Self.working)
         }
@@ -118,8 +101,6 @@ import Testing
     }
 
     @Test func theShownWindowIsContinuousAcrossTheCap() {
-        // The two regimes meet by a `min`/`max`, not a branch, so nothing jumps as a strip grows past
-        // `span` screens. Sampled either side of the boundary at a fixed scroll.
         let settings = Self.settings(span: 3)
         let under = GuideModel.shownWindow(settings: settings, working: Self.working,
                                            strip: Self.strip(2.999))
@@ -153,8 +134,6 @@ import Testing
         }
     }
 
-    /// The anchor arithmetic is shared, so a panel whose size came from somewhere else entirely — text,
-    /// in the names guide's case — lands where the projected one would.
     @Test func placeIsTheProjectionsOwnAnchoring() throws {
         for position in GuidePosition.allCases {
             let placed = GuideModel.place(size: Size(width: 300, height: 80), within: Self.working,
@@ -164,8 +143,6 @@ import Testing
     }
 
     @Test func aPanelWithNoRoomForItsGapLosesTheGapRatherThanTheDisplay() throws {
-        // Full width and a gap that cannot fit beside it: the gap is what gives, and the panel stays
-        // inside the working area rather than hanging off its edge.
         let panel = try Self.projection(Self.settings(position: .topRight, width: 1, span: 1,
                                                       gap: 40)).panel
         #expect(panel.width == 1000)
@@ -177,16 +154,11 @@ import Testing
 
     @Test func thePanelShowsTheStripItself() throws {
         let p = try Self.projection(Self.settings(width: 0.3, span: 3), strip: Self.strip(3))
-        // Three screens of strip fill the ribbon exactly — the guide *is* the strip, not a frame the
-        // strip passes through.
         #expect(Self.approx(p.project(Self.strip(3)), Rect(x: 0, y: 0, width: 300, height: 80)))
-        // …and the viewport is where you are inside it, at the ribbon's full height.
         #expect(Self.approx(p.project(Self.working), Rect(x: 0, y: 0, width: 100, height: 80)))
     }
 
     @Test func aStripLongerThanTheSpanRunsOffBothEdges() throws {
-        // A nine-screen strip scrolled to its middle: the shown window is the three screens around the
-        // viewport, so there is strip off both ends.
         let p = try Self.projection(Self.settings(width: 0.3, span: 3),
                                     strip: Self.strip(9, from: -4000))
         #expect(p.project(Rect(x: -3000, y: 0, width: 1000, height: 800)).maxX < 0)
@@ -196,15 +168,13 @@ import Testing
     @Test func aWorkspaceOneScreenUpProjectsExactlyOnePanelHeightUp() throws {
         let p = try Self.projection(Self.settings(width: 0.3, span: 3))
         let up = p.project(Self.working.offsetBy(dx: 0, dy: -800))
-        #expect(abs(up.maxY - 0) < 0.001)               // flush with the panel's top edge, and above it
+        #expect(abs(up.maxY - 0) < 0.001)
         #expect(abs(up.height - 80) < 0.001)
     }
 
     @Test func separationIsTakenOutInGuidePointsWhateverTheScale() {
         let wide = GuideModel.separated(Rect(x: 0, y: 0, width: 100, height: 80))
         #expect(Self.approx(wide, Rect(x: 1.5, y: 1.5, width: 97, height: 77)))
-        // The same absolute inset at a different scale — it is applied *after* projection, so it never
-        // depends on `k` and never on the user's `column-gap`.
         let narrow = GuideModel.separated(Rect(x: 0, y: 0, width: 30, height: 80))
         #expect(abs(narrow.width - 27) < 0.001)
     }
@@ -218,16 +188,13 @@ import Testing
 
     // A layout over a strip
     //
-    // At `width = 1, span = 1` the projection is the identity on a strip that fits one working area, so
-    // every number below is the arrangement's own and readable by eye.
+    // At `width = 1, span = 1` the projection is the identity, so every number below is the
+    // arrangement's own.
 
-    /// Settings whose projection is the identity: the panel is the working area, and nothing is scaled.
     static func lifeSize(position: GuidePosition = .topLeft) -> PreviewGuideSettings {
         settings(position: position, width: 1, span: 1, gap: 0)
     }
 
-    /// A strip of `columns`, each a stack of window ids: `width` wide, full height, `gap` apart, each
-    /// column's stack sharing its height equally.
     static func input(_ columns: [[UInt64]], width: Double = 400, gap: Double = 20,
                       focus: UInt64? = nil, displacement: Rect = .zero) -> GuideInput {
         var frames: [WindowId: Rect] = [:]
@@ -260,22 +227,17 @@ import Testing
     }
 
     @Test func adjacentColumnsAreDividedDownTheMiddleOfTheirGap() throws {
-        // 400 wide with a 20 pt gap between them: the boundary is the gap's midpoint, not either edge,
-        // so `column-gap = 0` would put it exactly on the shared edge instead.
         #expect(try Self.layout([[1], [2]]).separators
                 == [Rect(x: 410, y: 0, width: 0, height: 800)])
     }
 
     @Test func windowsStackedInAColumnAreDividedAcrossIt() throws {
-        // Two boundaries for three windows, each spanning the column and nothing beyond it.
         #expect(try Self.layout([[1, 2, 3]]).separators
                 == [Rect(x: 0, y: 800.0 / 3, width: 400, height: 0),
                     Rect(x: 0, y: 1600.0 / 3, width: 400, height: 0)])
     }
 
     @Test func aBoundaryRunsTheWholeLengthOfWhatItDivides() throws {
-        // A stacked column beside a single window: the column rule is full height whichever side is
-        // stacked, and the stack rule stops at its own column's edge rather than crossing the strip.
         let lines = try Self.layout([[1, 2], [3]]).separators
         #expect(lines.count == 2)
         #expect(lines[0] == Rect(x: 0, y: 400, width: 400, height: 0))
@@ -298,8 +260,6 @@ import Testing
     }
 
     @Test func aWorkspaceSlidingThroughDrawsTilesAndDividesNothing() throws {
-        // A window on a neighbouring workspace: it is a tile like any other, and no rule is drawn for
-        // it, because the shown strip is what the guide is about.
         var frames = Self.input([[1], [2]]).frames
         frames[WindowId(9)] = Rect(x: 0, y: -800, width: 400, height: 800)
         let base = Self.input([[1], [2]])
@@ -310,13 +270,11 @@ import Testing
         #expect(layout.tiles.count == 3)
         #expect(layout.passing.map(\.window) == [WindowId(9)])
         #expect(layout.separators.count == 1)
-        // …and it projects clear above the panel, which is what makes a switch slide through it.
         #expect(try #require(layout.tiles.first { $0.window == WindowId(9) }).rect.maxY <= 0.001)
     }
 
     @Test func theViewportIndicatorIsTheWorkingAreaProjected() throws {
-        // Two full-width columns is two screens of strip at `span = 3`, so `k = 0.1` and the indicator
-        // is a third of the ribbon.
+        // Two screens of strip at `span = 3`, so `k = 0.1`.
         let layout = try Self.layout([[1], [2]], width: 1000, gap: 0,
                                      settings: Self.settings(width: 0.3, span: 3))
         #expect(Self.approx(layout.viewport, Rect(x: 0, y: 0, width: 100, height: 80)))
@@ -327,8 +285,8 @@ import Testing
         let atRest = try Self.layout([[1], [2]], focus: 2)
         #expect(Self.approx(try #require(atRest.ring), Rect(x: 420, y: 0, width: 400, height: 800)))
 
-        // Mid-flight the ring is still drawn over the window it is *leaving*, which is what makes the
-        // travel read as travel rather than as a jump-then-slide.
+        // Mid-flight it's still over the window it's leaving, so the travel reads as travel rather than
+        // a jump then a slide.
         let travelling = try Self.layout([[1], [2]], focus: 1,
                                          displacement: Rect(x: 420, y: 0, width: 0, height: 0))
         #expect(Self.approx(try #require(travelling.ring),
@@ -338,7 +296,7 @@ import Testing
     @Test func focusOnNothingLeavesNoRingToDraw() throws {
         let layout = try Self.layout([[1], [2]])
         #expect(layout.ring == nil)
-        #expect(layout.tiles.count == 2)                // the strip is still there
+        #expect(layout.tiles.count == 2)
     }
 
     @Test func anEmptyStripDrawsAnEmptyRibbon() throws {
@@ -347,13 +305,10 @@ import Testing
         #expect(layout.tiles.isEmpty)
         #expect(layout.separators.isEmpty)
         #expect(layout.ring == nil)
-        // One screen wide: there is nothing on the strip, and the screen you are on still fits in it.
         #expect(abs(layout.panel.width - 100) < 0.001)
     }
 
     @Test func theGuideShrinksToWhatIsActuallyOnTheStrip() throws {
-        // Two full-width columns is two screens of strip, so at `span = 3` the ribbon is two thirds of
-        // `width` rather than `width` with a third of it empty.
         let two = try Self.layout([[1], [2]], width: 1000, gap: 0,
                                   settings: Self.settings(width: 0.3, span: 3))
         #expect(abs(two.panel.width - 200) < 0.001)
@@ -380,16 +335,14 @@ import Testing
         // point the whole way round the corner.
         let c = Self.corners(Rect(x: 0.5, y: 0.5, width: 100, height: 50))
         #expect(c.topLeft == 18.5)
-        // The other three are nowhere near a corner of the ribbon, and none of them hears about it.
         #expect(c.topRight == 4)
         #expect(c.bottomLeft == 4)
         #expect(c.bottomRight == 4)
     }
 
     @Test func theConformanceDecaysWithTheApproachAndThenExpires() {
-        // One point of retreat is one point of curve, until the rule reaches the tile's own radius at
-        // `outer − radius` and stops. Continuous at both ends: nothing jumps as a tile scrolls off the
-        // end of the ribbon.
+        // One point of retreat is one point of curve, down to the tile's own radius at
+        // `outer − radius`.
         #expect(Self.corners(Rect(x: 0, y: 0, width: 50, height: 50)).topLeft == 19)
         #expect(Self.corners(Rect(x: 10, y: 0, width: 50, height: 50)).topLeft == 9)
         #expect(Self.corners(Rect(x: 15, y: 0, width: 50, height: 50)).topLeft == 4)
@@ -397,22 +350,19 @@ import Testing
     }
 
     @Test func beingFlushWithAnEdgeIsNotBeingInACorner() {
-        // The offset that counts is the *larger* of the two: a tile in the middle of the ribbon's top
-        // edge is against the edge, not in the corner, and a curve there would read as a mistake.
+        // The offset that counts is the larger of the two.
         let c = Self.corners(Rect(x: 100, y: 0, width: 50, height: 50))
         #expect(c.topLeft == 4)
         #expect(c.topRight == 4)
     }
 
     @Test func aRadiusIsNeverMoreThanHalfTheShortSide() {
-        // A sliver in the corner: the rule wants 19 and the tile has 3 to give, so it gives 3 rather
-        // than folding the path back through itself.
+        // The rule wants 19 and the tile has 3 to give.
         #expect(Self.corners(Rect(x: 0, y: 0, width: 50, height: 6)) == .uniform(3))
     }
 
     @Test func aTileHangingOffTheRibbonTakesTheRibbonsOwnCurveAndNoMore() {
-        // Its corner is outside the clip, where the ribbon's curve is already what the eye sees — so
-        // the offset floors at zero rather than going negative and over-rounding.
+        // The offset floors at zero rather than going negative and over-rounding.
         let c = Self.corners(Rect(x: -50, y: -50, width: 100, height: 100))
         #expect(c.topLeft == 19)
         #expect(c.bottomRight == 4)
@@ -423,7 +373,6 @@ import Testing
         #expect(c == Corners(topLeft: 17.5, topRight: 3.5, bottomRight: 0, bottomLeft: 3.5))
     }
 
-    /// What fraction of its tile's short side the icon takes.
     static func iconFraction(_ size: Size) -> Double {
         GuideModel.placeholder(in: size).width / min(size.width, size.height)
     }
@@ -435,14 +384,12 @@ import Testing
     }
 
     @Test func aCrunchedTileGivesItsPaddingUp() {
-        // At 2:1 the padding has fully given way, and the axis it was crunched along does not matter —
-        // a window stacked in a column and a narrow column are the same tile turned sideways.
+        // At 2:1 the padding has fully given way, along either axis.
         #expect(Self.approx(GuideModel.placeholder(in: Size(width: 200, height: 100)),
                             Rect(x: 57.5, y: 7.5, width: 85, height: 85)))
         #expect(Self.approx(GuideModel.placeholder(in: Size(width: 100, height: 200)),
                             Rect(x: 7.5, y: 57.5, width: 85, height: 85)))
-        // And past it the icon is not asked to grow further: 85% is the floor on the padding, not a
-        // point on a line that keeps going.
+        // 85% is a floor on the padding, not a point on a line that keeps going.
         #expect(abs(Self.iconFraction(Size(width: 800, height: 100)) - 0.85) < 1e-12)
     }
 
@@ -450,11 +397,11 @@ import Testing
         var last = 0.85
         for width in stride(from: 200.0, through: 100.0, by: -5) {
             let fraction = Self.iconFraction(Size(width: width, height: 100))
-            #expect(fraction <= last + 1e-12)           // monotonic, and no step in it
+            #expect(fraction <= last + 1e-12)
             #expect(fraction >= 0.6 - 1e-12 && fraction <= 0.85 + 1e-12)
             last = fraction
         }
-        #expect(abs(last - 0.6) < 1e-12)                // arriving exactly at square
+        #expect(abs(last - 0.6) < 1e-12)
     }
 
     @Test func aTileWithNoAreaHasNoIcon() {

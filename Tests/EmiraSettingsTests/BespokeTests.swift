@@ -4,11 +4,6 @@ import EmiraConfig
 import EmiraCore
 @testable import EmiraSettings
 
-// The claim `outer-gap` cost us: **a surface the table cannot describe either has an editor or says why
-// it hasn't.** The same shape as `CatalogTests`' demo story and `ConfigSchemaTests`' config story, on
-// the one list that had no such rule — which is how a Layout setting came to be missing from the Layout
-// tab without anybody deciding that.
-
 @MainActor
 @Suite struct BespokeTests {
 
@@ -51,8 +46,6 @@ import EmiraCore
 
     @Test func theOuterGapEditorShowsWhateverSpellingTheFileUsed() throws {
         let editor = try Self.editor("layout.outer-gap")
-        // The base key, which resolves to all four sides — the reading is off `Config`, so the five
-        // spellings are one value here exactly as they are to the reducer.
         let draft = try Draft("[layout]\nouter-gap = 12\nouter-gap-left = 30")
         editor.show(draft)
         let fields = Self.fields(in: editor.view)
@@ -73,14 +66,12 @@ import EmiraCore
         #expect(edit.key == "layout.outer-gap-bottom")
         draft.apply(edit)
         #expect(draft.config.outerGaps == EdgeInsets(bottom: 18))
-        // The other three are untouched, which four rows of one number each would not have made obvious.
         #expect(draft.rendered.contains("outer-gap-bottom = 18"))
         #expect(!draft.rendered.contains("outer-gap-top"))
     }
 
-    /// **The rule `setOrUnset` is for.** A side that matches the base key it resolves against is not
-    /// written down: an absent line already means that, and a file that writes it pins the side against
-    /// a later change to the base.
+    /// An absent line already means that, and a file that writes it pins the side against a later
+    /// change to the base.
     @Test func anEdgeThatMatchesItsBaseKeyIsNotWrittenDown() throws {
         var draft = try Draft("[layout]\nouter-gap = 8")
         draft.apply(.key("layout.outer-gap-top", .number(8)))
@@ -88,14 +79,11 @@ import EmiraCore
         #expect(!draft.rendered.contains("outer-gap-top"), "a line repeating the base was written")
         #expect(draft.config.outerGaps.top == 8)
 
-        // …and one that disagrees with it is.
         draft.apply(.key("layout.outer-gap-top", .number(20)))
         #expect(draft.rendered.contains("outer-gap-top = 20"))
         #expect(draft.config.outerGaps == EdgeInsets(top: 20, left: 8, bottom: 8, right: 8))
     }
 
-    /// Setting an edge back to what the rest of the file already means takes the line out again — the
-    /// same round trip `set(_ setting:to:)` makes for a schema entry.
     @Test func anEdgeSetBackToWhatTheFileMeansUnsetsItself() throws {
         var draft = try Draft("[layout]\nouter-gap = 8\n")
         let baseline = draft.rendered
@@ -108,8 +96,6 @@ import EmiraCore
         #expect(!draft.isDirty)
     }
 
-    /// With no base key, an edge back at zero unsets too — a bespoke key's default is whatever the file
-    /// says elsewhere, and here the file says nothing.
     @Test func withNoBaseKeyAnEdgeUnsetsAtZero() throws {
         var draft = try Draft("[layout]\ncolumn-gap = 8\n")
         draft.apply(.key("layout.outer-gap-left", .number(14)))
@@ -120,8 +106,6 @@ import EmiraCore
         #expect(draft.config.outerGaps == .zero)
     }
 
-    /// A number below the floor is refused in the file's own words rather than clamped — `NumberControl`'s
-    /// rule, reaching a key the table does not describe.
     @Test func anEdgeBelowItsFloorIsRefusedAndDoesNotLand() throws {
         var draft = try Draft("[layout]\ncolumn-gap = 8\n")
         let baseline = draft.rendered
@@ -137,8 +121,6 @@ import EmiraCore
         #expect(!draft.isDirty)
     }
 
-    /// The mock re-derives from `Config`, so an outer gap moves it with nothing scripted — which is why
-    /// the surface needs no take of its own and answers its section's set.
     @Test func anOuterGapMovesTheMock() throws {
         let area = PreviewModelTests.workingArea
         var draft = try Draft("")
@@ -154,20 +136,16 @@ import EmiraCore
         #expect(take.scene == Scenes.threeColumns)
     }
 
-    /// **Outer gaps sit with the other gaps, not after the preset lists.** Asked of the panel the slab
-    /// actually built, and pinned against the document by the golden file, which writes the block in the
-    /// same place — one `after` on the entry drives both, so this is the half a test can reach.
     @Test func theOuterGapRowFollowsTheOtherGaps() throws {
         let slab = ControlSlab()
         slab.show(try Draft(""))
         // From the first gap rather than from the top of the tab, so a setting added above the gaps
-        // is not a failure of the thing this is about.
+        // doesn't fail this.
         let keys = slab.controls.map(\.key)
         let gaps = try #require(keys.firstIndex(of: "layout.column-gap"))
         #expect(Array(keys[gaps...].prefix(3))
                     == ["layout.column-gap", "layout.window-gap", "layout.outer-gap"])
 
-        // …and the document agrees, which is what `after` is for.
         let document = ConfigSchema.document
         let window = try #require(document.range(of: "window-gap = "))
         let outer = try #require(document.range(of: "outer-gap = "))
@@ -175,12 +153,8 @@ import EmiraCore
         #expect(window.lowerBound < outer.lowerBound && outer.lowerBound < next.lowerBound)
     }
 
-    /// The row lays out: four fields, in order, inside the well and clear of each other.
-    ///
-    /// **Written because the first version of this row was over-constrained** — four captioned fields
-    /// chained leading-to-trailing and pinned to both edges of a fixed 260 pt well, whose intrinsic
-    /// widths add to less than that. What that costs is a constraint broken at runtime and a row that
-    /// looks nearly right, which is exactly the failure a headless layout can catch and an eye cannot.
+    /// An over-constrained row breaks a constraint at runtime and looks nearly right: a failure a
+    /// headless layout can catch and an eye cannot.
     @Test func theOuterGapRowLaysOutInsideItsWell() throws {
         let slab = ControlSlab()
         slab.show(try Draft(""))

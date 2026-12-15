@@ -1,9 +1,6 @@
 import AppKit
 
 // standin NAME RRGGBB
-//
-// A stand-in for an app in a take: one window, that colour all over, with no title bar and Fiber's
-// traffic lights. The director starts one for each `Open` step and quits them when the take ends.
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard arguments.count == 2, let color = NSColor(hex: arguments[1]) else {

@@ -1,23 +1,12 @@
 import AppKit
 import EmiraCore
 
-// What a window that refuses capture is drawn as: a card the window's shape, with its app's icon and title.
-//
-// An app can take a window out of every capture (`NSWindow.sharingType = .none` — a password manager, an SSO
-// or MFA prompt), and ScreenCaptureKit still answers for it: an image the right size and entirely clear.
-// Painted as a photograph, that is a hoist standing for the window with nothing — no picture, and no click,
-// since a clear panel passes it through — and a cover the window vanishes from mid-transition. The window
-// server says which windows these are (`kCGWindowSharingState`), so the capture plane draws this instead:
-// where the window is and whose, its content kept out as its app asked.
-
-/// The stand-in for a window that cannot be photographed.
 @MainActor
 enum WindowCard {
 
-    /// The corner it is cut at: the floor every plane cuts a corner nothing has read at (`Reconstruction`).
+    /// The fallback every plane rounds a corner nothing has read by.
     static let radius: CGFloat = 12
 
-    /// A card `size` points at `scale` pixels per point, or `nil` for an empty size.
     static func image(size: Size, scale: Double, title: String, app: NSRunningApplication?) -> CGImage? {
         let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
         guard width > 0, height > 0, scale > 0,
@@ -44,8 +33,7 @@ enum WindowCard {
         return context.makeImage()
     }
 
-    /// The icon over the title over the reason, centred as one block; the icon is dropped where the card is
-    /// too short to hold all three.
+    /// The icon is dropped where the card is too short to hold it.
     private static func draw(title: String, icon: NSImage?, in bounds: CGRect) {
         let centred = NSMutableParagraphStyle()
         centred.alignment = .center
@@ -78,13 +66,11 @@ enum WindowCard {
     }
 }
 
-/// Whether a window server description (`CGWindowListCreateDescriptionFromArray`) says its window is kept
-/// out of every capture. A description that does not say is taken to allow it, as every window but these does.
+/// A description that doesn't say is taken to allow capture.
 func refusesCapture(_ description: [String: Any]) -> Bool {
     (description[kCGWindowSharingState as String] as? Int) == Int(CGWindowSharingType.none.rawValue)
 }
 
-/// Which of `numbers` the window server says refuse capture — one round trip for a batch.
 func refusingCapture(_ numbers: [CGWindowID]) -> Set<CGWindowID> {
     guard !numbers.isEmpty else { return [] }
     var pointers = numbers.map { UnsafeRawPointer(bitPattern: UInt($0)) }

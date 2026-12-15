@@ -2,17 +2,6 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// `[focus] system-events`: which focus changes emira did not cause it honours.
-//
-// The whole feature is one guard on the `focusChanged` path, so almost every test here is a pair — the
-// same event under two policies — and the assertion that carries the file is what a *refusal* costs:
-// one `.restoreFocus` effect putting our own focus back, and no state change whatsoever. A refusal that moved
-// the viewport, switched a workspace or raised a cover would be the transition the user is trying to
-// stop seeing.
-//
-// Everything snaps (`transitionMode: .off`) for `EngineFix.halfWidthSnap`'s reason, except where
-// a raised cover is the thing under test.
-
 @Suite struct SystemFocusEventTests {
 
     /// Two ½-width columns fill the 1000-pt viewport exactly, so a two-window world is entirely on
@@ -37,8 +26,6 @@ import Testing
         EngineFix.run(s, events)
     }
 
-    /// One system focus event — the thing the config key is named for: a report nobody here asked for,
-    /// which is a Cmd-Tab, a Dock click, a click on a window, or an app raising itself.
     private func systemEvent(_ id: WindowId?) -> Event { .focusChanged(id, origin: .system) }
 
     private func moveToWorkspace(_ name: Character) -> Event {
@@ -49,13 +36,11 @@ import Testing
         fx.compactMap { if case .focus(let w) = $0 { return w }; return nil }
     }
 
-    /// The windows on screen right now, asked of the *state* rather than of an effect diff.
     private func onScreen(_ s: State) -> Set<WindowId> {
         Set(s.layout.visibleWindowIds(scrollOffset: s.viewport.offset.current,
                                       metrics: s.metrics()!))
     }
 
-    /// Assert that a report was refused: focus put back where it was, and nothing else happened at all.
     private func expectRefused(_ before: State, _ report: Event,
                                sourceLocation: SourceLocation = #_sourceLocation) {
         let restore = before.world.focusedWindow
@@ -65,18 +50,15 @@ import Testing
         #expect(after == before, "a refusal changed the state", sourceLocation: sourceLocation)
     }
 
-    /// Assert that a report was honoured: focus moved to the window it named.
     private func expectAdmitted(_ before: State, _ report: Event, _ id: WindowId,
                                 sourceLocation: SourceLocation = #_sourceLocation) {
         let (after, _) = Engine.reduce(before, report)
         #expect(after.world.focusedWindow == id, sourceLocation: sourceLocation)
     }
 
-    // The bug this exists for
+    // An app raising itself on another workspace
 
-    /// An app bringing its own parked window forward from a workspace nobody is looking at — dismissing
-    /// a floating reminder is enough — drags the whole desktop to that workspace under `respect`. That
-    /// is macOS's behaviour faithfully followed, and it is the thing being switched off.
+    /// Dismissing a floating reminder is enough to make an app raise its window on another workspace.
     @Test func anAppRaisingItselfOnAnotherWorkspaceIsRefusedUnderOnScreen() {
         var s = world(2, .onScreen, Self.oneColumn)
         s = run(s, [moveToWorkspace("3")]).0        // window 2 leaves; focus falls to window 1
@@ -88,8 +70,6 @@ import Testing
         expectRefused(s, systemEvent(away))
     }
 
-    /// The same event under the default policy, so the pair proves the config key is what decides and
-    /// not something incidental to the fixture.
     @Test func theSameReportUnderRespectStillSwitchesWorkspaces() {
         var s = world(2, .respect, Self.oneColumn)
         s = run(s, [moveToWorkspace("3")]).0
@@ -101,8 +81,6 @@ import Testing
         #expect(focused(in: fx).isEmpty, "the shell already moved focus; asking again is an echo")
     }
 
-    /// `respect` is not merely the default value — it is the absence of the mechanism. Swept over every
-    /// shape the other two modes refuse.
     @Test func respectAdmitsEveryReportTheOtherModesRefuse() {
         var s = world(3, .respect, Self.oneColumn)
         s = run(s, [moveToWorkspace("3")]).0
@@ -113,8 +91,6 @@ import Testing
 
     // `on-screen`: honoured iff you can already see it
 
-    /// The compromise the mode is named for. Two ½-width columns fill the viewport, so clicking the
-    /// neighbour is a focus change that reveals nothing — and there is nothing to protect the user from.
     @Test func onScreenAdmitsAClickOnAWindowThatIsAlreadyVisible() {
         let s = world(2, .onScreen)
         #expect(onScreen(s) == [WindowId(1), WindowId(2)])
@@ -123,9 +99,7 @@ import Testing
         expectAdmitted(s, systemEvent(WindowId(1)), WindowId(1))
     }
 
-    /// The same workspace, so nothing switches — but the column is scrolled off the viewport, and
-    /// honouring it would scroll the strip. Parked is parked whether or not a workspace boundary is
-    /// involved, which is why the predicate asks about the viewport and not about the address.
+    /// Why the predicate asks about the viewport and not the address: parked is parked either way.
     @Test func onScreenRefusesAColumnScrolledOffTheViewport() {
         let s = world(3, .onScreen, Self.oneColumn)      // one column fills the screen
         #expect(onScreen(s) == [WindowId(3)])
@@ -134,9 +108,6 @@ import Testing
         expectRefused(s, systemEvent(WindowId(1)))
     }
 
-    /// A window emira does not place is wherever its app put it, which is in view — so a float, a
-    /// dialog or a sheet taking focus is honoured. Off the strip and off the screen are different sets,
-    /// and this is the half of the difference that is visible.
     @Test func onScreenAdmitsAFloatBecauseAFloatIsInView() {
         var s = world(2, .onScreen, Self.oneColumn)
         let dialog = WindowId(9)
@@ -148,9 +119,8 @@ import Testing
         expectAdmitted(s, systemEvent(dialog), dialog)
     }
 
-    /// And the other half: a minimized window is off the strip too, and it is in the Dock. Asking
-    /// `participatesInTiling` alone would admit this one for the float's reason, which is why the
-    /// predicate tests the two facts that are not about the strip *first*.
+    /// `participatesInTiling` alone would admit this for the float's reason, so the predicate tests
+    /// minimized and hidden first.
     @Test func onScreenRefusesAMinimizedWindowEvenThoughItIsOffTheStripLikeAFloat() {
         var s = world(2, .onScreen)
         let hidden = WindowId(1)
@@ -162,10 +132,6 @@ import Testing
         expectRefused(s, systemEvent(hidden))
     }
 
-    /// `Cmd-H`, the third way off the strip: a fact about the app rather than about the window, and the
-    /// one the on-screen test needs `World.isAppHidden` for. Driven by folding the flag directly, because
-    /// no observation carries an app hide yet — `World` models it ahead of the wiring, and the predicate
-    /// is written to the model rather than to what currently reaches it.
     @Test func onScreenRefusesAWindowOfAnAppThatIsHidden() {
         var s = world(2, .onScreen)
         s = run(s, [systemEvent(WindowId(2))]).0
@@ -178,8 +144,6 @@ import Testing
 
     // `ignore`: honoured only for windows emira does not place
 
-    /// The strictest mode takes focus between tiled windows for emira alone, so even a click on the
-    /// visible neighbour bounces — the one thing `on-screen` exists to keep.
     @Test func ignoreRefusesEvenAWindowThatIsPlainlyOnScreen() {
         let s = world(2, .ignore)
         #expect(onScreen(s) == [WindowId(1), WindowId(2)])
@@ -187,9 +151,8 @@ import Testing
         expectRefused(s, systemEvent(WindowId(1)))
     }
 
-    /// …and still honours a float, which is not a grudging exception: emira already declines an opinion
-    /// about where a float *sits*, and policing focus onto one is the same opinion. It is also what
-    /// keeps a modal dialog usable, since at this layer a dialog and a Cmd-Tab are one notification.
+    /// emira has no opinion on where a float sits, and at this layer a modal dialog and a Cmd-Tab are one
+    /// notification.
     @Test func ignoreStillAdmitsAWindowEmiraDoesNotPlace() {
         var s = world(2, .ignore)
         let dialog = WindowId(9)
@@ -199,14 +162,8 @@ import Testing
         expectAdmitted(s, systemEvent(dialog), dialog)
     }
 
-    /// The ladder is monotone, and it is asserted rather than argued: every window `ignore` admits,
-    /// `on-screen` admits, and every window `on-screen` admits, `respect` admits. Over one fixture
-    /// holding every shape that differs — a visible tiled neighbour, a window on another workspace, a
-    /// float, and one in the Dock — so each containment is strict and the modes are told apart by
-    /// something other than the default.
-    ///
-    /// Focus is arranged by the *arrangement*, never by a focus report: a report is the thing under
-    /// test, and one refused mid-setup would leave the three runs standing somewhere different.
+    /// Focus is set up by the arrangement, never by a report: a report is under test, and one refused
+    /// mid-setup would leave the three runs standing somewhere different.
     @Test func theThreeModesFormANestedLadder() {
         let focus = WindowId(3)
 
@@ -233,9 +190,6 @@ import Testing
 
     // What is never refused, whatever the policy
 
-    /// Our own echo. The reducer wrote that focus optimistically when it emitted the effect, so a policy
-    /// that could refuse it would make every focus command emira issues fight itself — and `ignore`,
-    /// which refuses every tiled window, is where that would bite hardest.
     @Test func ourOwnFocusIsNeverRefusedEvenUnderIgnore() {
         let s = world(3, .ignore, Self.oneColumn)
         #expect(s.world.focusedWindow == WindowId(3))
@@ -252,9 +206,7 @@ import Testing
         #expect(echoed.world.focusedWindow == WindowId(2))
     }
 
-    /// `nil` names no window, so there is nothing to ask the policy about — and refusing it would break
-    /// ⌘N, since an app focuses its brand-new window before emira has adopted it and the resulting
-    /// `focusChanged(nil)` lands a moment *before* the creation.
+    /// Refusing it would break ⌘N: an app focuses its new window before emira adopts it.
     @Test func focusLeavingEveryManagedWindowIsNeverRefused() {
         for mode in SystemFocusEvents.allCases {
             let s = world(2, mode)
@@ -264,8 +216,6 @@ import Testing
         }
     }
 
-    /// …and the ⌘N sequence itself, end to end: the new window still arrives and still takes focus under
-    /// the strictest policy, because an arrival is not a focus report.
     @Test func aNewWindowStillTakesFocusUnderIgnore() {
         var s = world(2, .ignore)
         s = run(s, [systemEvent(nil)]).0                    // the clear that precedes every ⌘N
@@ -273,11 +223,8 @@ import Testing
         #expect(after.world.focusedWindow == WindowId(3))
     }
 
-    /// A clear does not spend the policy. `focusChanged(nil)` is legitimate and routine — an app focuses
-    /// a window before emira adopts it, an unmanaged panel takes a keystroke — and it clears focus without
-    /// ever consulting `[focus] system-events`, being handled above the guard. So a report arriving behind
-    /// one finds `World.focusedWindow` already gone, and reading *that* as "nothing to answer with" would
-    /// let any app bypass the whole feature by clearing focus first. The anchor outlives the clear.
+    /// A report behind a clear finds `World.focusedWindow` gone, and reading that as nothing to answer
+    /// with would let any app bypass the policy by clearing focus first.
     @Test func aReportBehindAFocusClearIsStillRefused() {
         var s = world(3, .ignore, Self.oneColumn)
         let anchor = WindowId(3)
@@ -292,15 +239,8 @@ import Testing
         #expect(after == s, "a refusal changed the state")
     }
 
-    /// **Sitting on an empty workspace, a refusal restores focus on nothing** — and it is still a
-    /// refusal. With no anchor the belief being restored is that nothing is focused, and admitting would
-    /// take the desktop to a workspace the user has just navigated away from.
-    ///
-    /// This also proves the anchor's **focused-strip gate**. `lastTiledFocus` outlives its window being
-    /// moved to another workspace, so here it names one two strips away. Ungated it would answer, and the
-    /// `.focus` a refusal emits comes back as our own echo — which reveals, and reveals *across
-    /// workspaces*. Restoring focus to a stale anchor is the desktop-switch this guard exists to prevent,
-    /// arriving through the guard itself.
+    /// Also the anchor's focused-strip gate: `lastTiledFocus` here names a window two strips away, and a
+    /// `.focus` restoring it would come back as our own echo and reveal across workspaces.
     @Test func aRefusalOnAnEmptyWorkspaceRestoresFocusOnNothing() {
         var s = world(2, .ignore, Self.oneColumn)
         s = run(s, [moveToWorkspace("3"), moveToWorkspace("3")]).0   // both leave; this strip is empty
@@ -316,10 +256,6 @@ import Testing
         #expect(after == s)
     }
 
-    /// The bug as reported, in its own shape: two windows on workspace 1, switch to an empty workspace 2,
-    /// Dock-click one of them. Both the window that *was* focused and the other one must be refused —
-    /// the first used to slip through `restore != id` on a focus stranded by the switch, the second
-    /// through the anchor being absent.
     @Test func aDockClickFromAnEmptyWorkspaceStaysPut() {
         var s = world(2, .onScreen, Self.oneColumn)
         s = run(s, [.command(.focusWorkspace(.name(WorkspaceName("2")!)))]).0
@@ -335,7 +271,6 @@ import Testing
         }
     }
 
-    /// …and `respect` still follows it across, because that setting *is* macOS's own behaviour.
     @Test func theSameDockClickUnderRespectStillFollows() {
         var s = world(2, .respect, Self.oneColumn)
         s = run(s, [.command(.focusWorkspace(.name(WorkspaceName("2")!)))]).0
@@ -345,11 +280,7 @@ import Testing
         #expect(after.world.focusedWindow == WindowId(1))
     }
 
-    /// The reported bug, end to end: on one workspace, Dock-click an app whose window lives on another.
-    /// macOS activates it and the watcher reports the clear *then* the window, and the pair used to walk
-    /// straight through `on-screen` — switching the desktop to a workspace nobody asked for, and emitting
-    /// no `.focus` while doing it (the cross-workspace path leaves that to the shell), so the app you
-    /// clicked was not focused either. Both halves are one guard.
+    /// A Dock click arrives as a clear and then the window.
     @Test func aDockClickOntoAnotherWorkspaceDoesNotDragTheDesktop() {
         var s = world(2, .onScreen, Self.oneColumn)
         s = run(s, [moveToWorkspace("3")]).0             // window 2 goes away; focus falls to window 1
@@ -365,8 +296,7 @@ import Testing
         #expect(after == s)
     }
 
-    /// A report naming the window that already holds focus. Nothing to restore it to but itself, and
-    /// emitting a `.focus` at it would be an AX set that can make an app raise a *different* window.
+    /// A `.focus` at it would be an AX write that can make an app raise a different window.
     @Test func aReportNamingTheAlreadyFocusedWindowEmitsNoRestore() {
         let s = world(3, .ignore, Self.oneColumn)
         #expect(s.world.focusedWindow == WindowId(3))
@@ -376,9 +306,7 @@ import Testing
         #expect(after.world.focusedWindow == WindowId(3))
     }
 
-    /// Before the first `screensChanged` there is no geometry to judge a window against, and no grounds
-    /// to refuse is not a refusal. Otherwise the policy would swallow every focus report a booting
-    /// daemon sees, on a strip it cannot yet lay out.
+    /// Otherwise a booting daemon would swallow every focus report it sees.
     @Test func nothingIsRefusedBeforeADisplayIsKnown() {
         var s = State(config: Self.policy(.ignore, Self.twoUp))
         for raw in UInt64(1)...2 { s = Engine.reduce(s, .windowCreated(EngineFix.snapshot(raw))).0 }
@@ -387,10 +315,8 @@ import Testing
         expectAdmitted(s, systemEvent(WindowId(1)), WindowId(1))
     }
 
-    /// The predicate reads `World.placedOnScreen`. **Under a raised cover** that is the destination's set,
-    /// because `teleportBehindCover` moved the real windows there the moment the cover went up — so a
-    /// window the scroll is travelling *to* is already on screen, and refusing it would fight a reveal in
-    /// flight.
+    /// Under a raised cover `World.placedOnScreen` is already the destination's set, since the reals
+    /// teleported, so refusing would fight a reveal in flight.
     @Test func aWindowTheLiveScrollIsHeadedForCountsAsOnScreen() {
         var config = Self.policy(.onScreen, EngineFix.fullWidth)
         config.transitionMode = .smooth
@@ -412,11 +338,8 @@ import Testing
         expectAdmitted(s, systemEvent(target), target)
     }
 
-    /// And the other half, which the cover has not reached: **through the capture head** no real window
-    /// has moved, so the record is still the scroll's *start*. Every reveal opens a session, which puts
-    /// this head in front of a great many reports — and a refusal is not passive, it is an AX write.
-    /// Reading the destination here refuses the window still on the glass and yanks focus back off the
-    /// click that landed on it.
+    /// Through the capture head no real window has moved, and reading the destination here would refuse
+    /// the window still on the glass, with an AX write that yanks focus off the click.
     @Test func aWindowStillOnScreenThroughTheCaptureHeadIsNotRefused() {
         var config = Self.policy(.onScreen, EngineFix.fullWidth)
         config.transitionMode = .smooth
@@ -435,9 +358,8 @@ import Testing
         expectAdmitted(s, systemEvent(WindowId(3)), WindowId(3))
     }
 
-    /// The same head under `snap`, which is where reading the viewport at all breaks down: `snap` aims by
-    /// writing *both* ends of the offset, so there is no animator left holding where the windows are. Only
-    /// the placement's own record survives that, and the reals do not move until the raise either way.
+    /// `snap` aims by writing both ends of the offset, so only the placement's own record still says
+    /// where the windows are.
     @Test func aWindowStillOnScreenThroughASnappedCaptureHeadIsNotRefused() {
         var config = Self.policy(.onScreen, EngineFix.fullWidth)
         config.transitionMode = .snap
@@ -453,14 +375,9 @@ import Testing
         expectAdmitted(s, systemEvent(WindowId(3)), WindowId(3))
     }
 
-    /// Why the record is the `setFrame`-vs-`park` decision and not the offset behind it. An offset needs
-    /// the layout it was measured against to mean anything, and the capture head is exactly where the two
-    /// come apart: it is the one phase that can restructure the strip without re-placing a single window
-    /// (`reassertTruthPlane` routes a capturing re-place to nothing). Closing a column left of the viewport
-    /// slides every remaining column a screen to the left *on the layout* while the reals stand still — so
-    /// the offset the last placement wrote, read against the strip as it is now, points past the end of it
-    /// and reports an empty desktop. Judged that way, a click on the window physically filling the display
-    /// is refused, and the refusal is an AX write that takes focus off it.
+    /// Why the record is the `setFrame`-or-`park` decision and not the offset behind it: the capture head
+    /// can restructure the strip without re-placing a window, and the last offset, read against the new
+    /// strip, points past its end.
     @Test func aStructuralEditInTheCaptureHeadDoesNotStrandTheRecord() {
         var config = Self.policy(.onScreen, EngineFix.fullWidth)
         config.transitionMode = .smooth

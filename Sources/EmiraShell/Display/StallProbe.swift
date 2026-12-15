@@ -3,23 +3,12 @@ import Foundation
 import QuartzCore
 import Synchronization
 
-// Attributing a main-thread stall to the code holding it, which is the one question the frame counter
-// cannot answer: a transition that lost ten frames says only that the clock stopped being asked.
+// Names the code holding a main-thread stall, which a frame count can't. A watchdog thread reads a
+// heartbeat the main run loop writes; stale while the loop isn't parked in `beforeWaiting`, the main
+// thread is inside something synchronous, and is signalled to photograph its own stack.
 //
-// A background thread watches a heartbeat the main run loop writes. When it goes stale while the loop
-// is *not* parked in `beforeWaiting`, the main thread is inside something synchronous, and the watchdog
-// signals it to photograph its own stack. Three properties make that the right shape:
-//
-//  · **Idle until a stall.** `/usr/bin/sample` at 1 ms hides the stalls this was built for — it keeps
-//    the process warm enough that they stop happening — so the instrument has to cost nothing until
-//    one starts.
-//  · **`beforeWaiting` is not a stall.** A parked run loop has a stale heartbeat and is perfectly
-//    healthy; without the activity the probe would report every idle moment.
-//  · **The stack, not the duration.** A two-heartbeat probe separates a blocked thread from a late
-//    display link and stops there. The frames are what name the caller.
-//
-// Off by default and installed only by `EMIRA_STALL_PROBE=<ms>`: nothing is allocated, no thread runs
-// and no signal handler exists until something asks.
+// It costs nothing until a stall, because `/usr/bin/sample` at 1 ms keeps the process warm enough that
+// the stalls stop happening. Installed only by `EMIRA_STALL_PROBE=<ms>`.
 
 private let maxFrames = 128
 private let maxShots = 12
@@ -30,20 +19,16 @@ private let shotDepth = Atomic<Int>(0)
 private let shotReady = Atomic<Bool>(false)
 private nonisolated(unsafe) var mainThread: pthread_t?
 
-/// Runs *on the main thread*, interrupting whatever holds it. Async-signal-safe: `backtrace` walks frame
-/// pointers and allocates nothing, and the two atomics are plain instructions. Symbolication happens on
-/// the watchdog thread, where malloc is legal again.
+/// A signal handler on the main thread, so async-signal-safe: `backtrace` walks frame pointers and
+/// allocates nothing. Symbolication waits for the watchdog thread.
 private func photograph(_ signal: Int32) {
     let depth = backtrace(shotBuffer, Int32(maxFrames))
     shotDepth.store(Int(depth), ordering: .relaxed)
     shotReady.store(true, ordering: .releasing)
 }
 
-/// Reports every main-thread stall longer than a threshold, with the stack that was holding it.
 public enum StallProbe {
 
-    /// The last run-loop activity seen, and when. Both are written by an observer on the main run loop
-    /// and read by the watchdog thread, so both are atomic.
     private static let lastActivity = Atomic<UInt>(0)
     private static let lastStamp = Atomic<UInt64>(0)
 
@@ -76,8 +61,6 @@ public enum StallProbe {
         write("stall probe armed at \(Int(threshold * 1000)) ms\n")
     }
 
-    /// The watchdog loop: poll the heartbeat, photograph the main thread while it is stale, and report
-    /// once it moves again.
     private static func watch(threshold: Double) {
         let thresholdNanos = UInt64(threshold * 1e9)
         var shots: [[UnsafeMutableRawPointer?]] = []
@@ -102,8 +85,7 @@ public enum StallProbe {
         }
     }
 
-    /// Ask the main thread for its stack and wait briefly for it. `nil` if it never answered, which
-    /// would mean a thread wedged somewhere a signal cannot reach.
+    /// `nil` if the main thread never answered: wedged somewhere a signal can't reach.
     private static func photographMain() -> [UnsafeMutableRawPointer?]? {
         guard let mainThread else { return nil }
         shotReady.store(false, ordering: .relaxed)
@@ -118,9 +100,7 @@ public enum StallProbe {
         return nil
     }
 
-    /// One stall, as the frames that were on the main thread's stack while it lasted. Consecutive shots
-    /// that walked the same frames fold together: a stall inside one call is a column of identical
-    /// stacks, and where they diverge is the interesting part.
+    /// Consecutive identical stacks fold together: where they diverge is the interesting part.
     private static func report(_ shots: [[UnsafeMutableRawPointer?]], nanos: UInt64) {
         var text = String(format: "\n=== main-thread stall: %.1f ms, %d shot(s) ===\n",
                           Double(nanos) / 1e6, shots.count)

@@ -1,7 +1,6 @@
 import Testing
 @testable import EmiraMotion
 
-/// Fixed-duration easing curves (for fades, not interruptible motion).
 @Suite struct EasingTests {
     static let all: [Easing] = [.linear, .easeIn, .easeOut, .easeInOut]
 

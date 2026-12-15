@@ -2,9 +2,7 @@ import AppKit
 
 // director TAPE [--rehearse]
 //
-// Plays TAPE on a virtual display of its own, under this checkout's emira, and records the take into
-// .github/demo/takes/<tape>/: take.mov and timeline.json. --rehearse plays it without recording. See
-// .agents/DEMO.md.
+// Records the take into .github/demo/takes/<tape>/; --rehearse plays it without recording.
 
 // AppKit's event loop, not Swift's async main: once AppKit has the WindowServer connection, display
 // changes reach CoreGraphics only through events AppKit dequeues, and its run loop stops for each one
@@ -148,8 +146,6 @@ final class Director {
         }
     }
 
-    /// Hands the take display an empty workspace 1, and puts what's already on screen elsewhere on
-    /// workspace 9, so the tape has 1–8 to itself.
     private func clearStage() async throws {
         try await until("emira to see the take's display", .seconds(5)) { try self.cli.state().monitor(self.display.id) != nil }
         for other in try cli.state().monitors where other.id != display.id {

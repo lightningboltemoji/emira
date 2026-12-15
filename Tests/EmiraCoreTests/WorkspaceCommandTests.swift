@@ -2,23 +2,12 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// The workspace verbs: `focus-workspace`, `move-to-workspace`, `move-to-workspace-and-focus`, the five
-// ways to name an address, per-workspace scroll and focus memory, and the cross-workspace focus a real
-// desktop produces.
-//
-// Everything here snaps (`transitionMode: .off`), for `EngineFix.halfWidthSnap`'s reason: these
-// tests are about *where windows end up*, and under the animated path the reals teleport at the cover's
-// raise rather than in the command's own batch. The motion is `WorkspaceMotionTests`, below.
-
-/// Ref resolution, which lives in `Workspaces` beside the ordering it depends on.
 @Suite struct WorkspaceRefTests {
 
     private let w1 = WindowId(1), w2 = WindowId(2)
     private func name(_ c: Character) -> WorkspaceName { WorkspaceName(c)! }
 
-    /// What one display's `Monitors.reachable` answers: everything it holds plus everything nobody
-    /// holds, which on one screen is the whole domain. Relative motion inside a *subset* of it — the
-    /// per-monitor half of D1 — is `MonitorCommandTests`.
+    /// One display's `Monitors.reachable`: the whole domain.
     private let anywhere = WorkspaceName.all
 
     @Test func anAbsoluteNameResolvesToItselfFromAnywhere() {
@@ -28,8 +17,6 @@ import Testing
         #expect(ws.resolve(.name(.last), from: name("c"), within: anywhere) == .last)
     }
 
-    /// One address at a time, materialized or not — `next` is about the *domain*, so it walks straight
-    /// through addresses nobody has ever visited, in key order (the number row runs into `0` first).
     @Test func nextAndPreviousStepOneAddressWhetherOrNotItExists() {
         let ws = Workspaces()                       // only the launch address materialized
         #expect(ws.resolve(.next, from: .first, within: anywhere) == name("2"))
@@ -40,16 +27,14 @@ import Testing
         #expect(ws.resolve(.next, from: name("0"), within: anywhere) == name("a"))
     }
 
-    /// Clamps, never wraps — the same rule `focus left|right` keeps at the strip's edges. Resolving to
-    /// the workspace you are on is how "nowhere to go" is spelled; the reducer turns that into silence.
+    /// Resolving to the workspace you're on is how "nowhere to go" is spelled, and the reducer turns it
+    /// into silence.
     @Test func relativeMotionClampsAtBothEndsOfTheDomain() {
         let ws = Workspaces()
         #expect(ws.resolve(.previous, from: .first, within: anywhere) == .first)   // at "1" — the launch address
         #expect(ws.resolve(.next, from: .last, within: anywhere) == .last)         // at "z"
     }
 
-    /// `next-non-empty` walks what you have *open*, so it skips both never-visited addresses and
-    /// visited-then-emptied ones. Being materialized is not being occupied.
     @Test func theOccupiedMotionsSkipEmptyAddressesIncludingVisitedOnes() {
         var ws = Workspaces()
         ws.reconcile(tiledWindowIds: [w1], onto: name("3"))     // "3" holds a window
@@ -67,34 +52,25 @@ import Testing
     }
 }
 
-/// The three verbs, driven through the reducer.
 @Suite struct WorkspaceCommandTests {
 
-    /// One full-width preset on a 1000-pt display: one column *is* the viewport, so column *n* sits at
-    /// strip offset `1000n` and every scroll number below is readable at a glance.
+    /// One column is the viewport, so column *n* sits at strip offset `1000n`.
     static let oneColumn = Config(widthPresets: PresetCycle([.proportion(1.0)]),
                                   transitionMode: .off)
 
-    /// Two half-width columns fill the 1000-pt viewport exactly, so a two-window workspace is entirely
-    /// on screen at offset 0. Used where the test is about *tiled versus parked*: the whole strip then
-    /// changes state on a switch, so the placement diff has something to say about all of it.
+    /// Two half-width columns fill the viewport, so a switch moves the whole strip between tiled and
+    /// parked.
     static let twoUp = EngineFix.halfWidthSnap
 
     private func name(_ c: Character) -> WorkspaceName { WorkspaceName(c)! }
 
-    /// The launch address, `"1"`. Named rather than spelled, so a change to where the daemon starts is
-    /// one line here.
     private let home = WorkspaceName.first
-    /// Somewhere else to be. Any address that is not `home`.
     private let other = WorkspaceName("2")!
 
-    /// A booted world of `count` tiled windows at rest, one per column.
     private func world(_ count: UInt64, config: Config = oneColumn) -> State {
         EngineFix.world(count, config: config)
     }
 
-    /// Drive one command and settle whatever it started (a workspace verb starts nothing, but a
-    /// `focus` in the same scenario does).
     private func run(_ s: State, _ events: [Event]) -> (State, [Effect]) {
         EngineFix.run(s, events)
     }
@@ -107,32 +83,24 @@ import Testing
         .command(.moveToWorkspace(.name(name)))
     }
 
-    /// The `.focus` effects in a stream, in order — what the shell would ask AX for.
     private func focused(in fx: [Effect]) -> [WindowId] {
         fx.compactMap { if case .focus(let w) = $0 { return w }; return nil }
     }
 
-    /// The windows a stream `park`ed.
     private func parked(in fx: [Effect]) -> Set<WindowId> {
         Set(fx.compactMap { if case .park(let w, _) = $0 { return w }; return nil })
     }
 
-    /// The windows a stream `setFrame`d (i.e. tiled on screen).
     private func tiled(in fx: [Effect]) -> Set<WindowId> {
         Set(fx.compactMap { if case .setFrame(let w, _) = $0 { return w }; return nil })
     }
 
-    /// The windows actually on screen — the focused strip's visible set, asked of the *state*.
-    ///
-    /// Distinct from `tiled(in:)` on purpose: the effect stream is a *diff*, so a window already at the
-    /// frame it belongs at emits nothing. "What moved" and "where things are" are different questions.
+    /// Not `tiled(in:)`: the effect stream is a diff, so a window already where it belongs emits nothing.
     private func onScreen(_ s: State) -> Set<WindowId> {
         Set(s.layout.visibleWindowIds(scrollOffset: s.viewport.offset.current,
                                       metrics: s.metrics()!))
     }
 
-    /// Leaving parks the whole outgoing strip, arriving tiles the incoming one — which is just what
-    /// "everything that is not the focused strip is parked" already meant.
     @Test func switchingParksTheOutgoingStripAndTilesTheIncomingOne() {
         var s = world(2, config: Self.twoUp)
         #expect(onScreen(s) == [WindowId(1), WindowId(2)])
@@ -155,8 +123,7 @@ import Testing
         #expect(parked(in: backFx).isEmpty)
     }
 
-    /// A switch to where you already are says nothing at all — which is also how `next` at `"z"` and an
-    /// occupied motion with nowhere to go come out, since `Workspaces.resolve` clamps.
+    /// A clamped relative ref resolves to where you are, so it's silent too.
     @Test func switchingToTheFocusedWorkspaceIsSilent() {
         let s = world(2)
         for ref: WorkspaceRef in [.name(.first), .previous, .previousOccupied, .nextOccupied] {
@@ -166,8 +133,6 @@ import Testing
         }
     }
 
-    /// Scroll position survives a round trip, and it is one stored `Double` because the switch is the
-    /// only thing that reads or writes it.
     @Test func scrollPositionSurvivesARoundTrip() {
         // Four full-width columns: focus the last, which scrolls the strip to 3000.
         var s = world(4)
@@ -188,8 +153,6 @@ import Testing
         #expect(!s.motion.isTransitioning)
     }
 
-    /// Focus memory is the other half of the same record: come back to the window you left, not to the
-    /// front of the strip.
     @Test func focusReturnsToTheWindowTheWorkspaceWasLeftOn() {
         var s = world(3)
         s = run(s, [.command(.focus(.left))]).0            // focus the middle column
@@ -204,9 +167,7 @@ import Testing
         #expect(focused(in: fx) == [WindowId(2)])
     }
 
-    /// An empty workspace focuses **nothing**, in the core and — by `.focusNothing` — in macOS. Focus is
-    /// every verb's subject, so stranded on the window left behind `close-window` would close one the user
-    /// cannot see; `nil` is supported, and the next `focus left|right` recovers from it.
+    /// Left on the window behind, `close-window` would close one the user can't see.
     @Test func anEmptyWorkspaceFocusesNothingAndTheNextFocusRecovers() {
         var s = world(2)
         let (switched, fx) = run(s, [focusWorkspace(other)])
@@ -226,8 +187,6 @@ import Testing
         #expect(s.workspaces[.first].allWindowIds == [WindowId(1), WindowId(2)])
     }
 
-    /// A workspace that has never been focused starts at its origin with its first window focused —
-    /// the case `move-to-workspace` creates, where there is no memory to restore.
     @Test func aNeverVisitedWorkspaceFocusesItsFirstWindow() {
         var s = world(2)
         s = run(s, [moveToWorkspace(name("4"))]).0
@@ -239,9 +198,6 @@ import Testing
         #expect(switched.viewport.offset.current == 0)
     }
 
-    /// A remembered focus that has since closed names nothing, and the switch must not land on it.
-    /// `Workspaces.reconcile` clears it, so this is an invariant of the container rather than a check
-    /// at the switch.
     @Test func aRememberedFocusThatClosedIsForgottenNotFollowed() {
         var s = world(2)
         s = run(s, [focusWorkspace(other)]).0
@@ -255,8 +211,6 @@ import Testing
         #expect(focused(in: fx) == [WindowId(1)])
     }
 
-    /// It moves a *window*, not its column, so a window with stackmates leaves them behind and the
-    /// column it left survives.
     @Test func aMoveTakesTheWindowAndLeavesItsStackmates() {
         var s = world(2)
         // Merge both windows into one column, then send the focused one away.
@@ -272,8 +226,6 @@ import Testing
         #expect(after.workspaces.workspace(of: moved) == name("3"))
     }
 
-    /// Focus stays on this workspace and lands on the neighbour — the same `successor` call a close
-    /// makes.
     @Test func focusStaysBehindOnTheNeighbour() {
         var s = world(3)
         s = run(s, [.command(.focus(.left))]).0                        // middle column focused
@@ -286,7 +238,6 @@ import Testing
         #expect(after.workspaces[other].allWindowIds == [WindowId(2)])
     }
 
-    /// Moving the last window off a workspace leaves it empty with focus off the strip, and no trap.
     @Test func emptyingTheStripLeavesFocusOffItRatherThanTrapping() {
         let s = world(1)
         let (after, fx) = run(s, [.command(.moveToWorkspace(.name(name("z"))))])
@@ -296,8 +247,6 @@ import Testing
         #expect(parked(in: fx) == [WindowId(1)])                       // parked on "z", not tiled here
     }
 
-    /// The follow verb differs from its sibling in exactly one thing: where focus ends up. The moved
-    /// window keeps it, on the destination.
     @Test func theFollowVerbSwitchesAndKeepsFocusOnTheMovedWindow() {
         let s = world(2, config: Self.twoUp)
         let moved = s.world.focusedWindow!
@@ -312,8 +261,6 @@ import Testing
         #expect(after.workspaces[.first].allWindowIds == [WindowId(1)])
     }
 
-    /// A moved window becomes the destination's remembered focus, and the *next* window sent there opens
-    /// beside it — so a run of moves builds a group in send order instead of scattering at the far end.
     @Test func successiveMovesLandBesideTheOneBeforeThem() {
         var s = world(3)
         // Send 3, then 2, then 1 — each becomes the anchor the next opens beside.
@@ -325,9 +272,6 @@ import Testing
         #expect(s.workspaces[lastFocusOf: name("7")] == WindowId(1))
     }
 
-    /// The width a window was given travels with it, exactly as it does through an `expel` — the size
-    /// is one the user asked for out loud, and arriving one third as wide would be a second change
-    /// nobody requested.
     @Test func theWidthIntentTravelsWithTheWindow() {
         var s = world(2, config: Config(widthPresets: PresetCycle([.proportion(1.0 / 3.0), .proportion(0.5)])))
         s = EngineFix.settle(run(s, [.command(.cycleWidth)]).0, [])
@@ -338,8 +282,6 @@ import Testing
         #expect(s.workspaces[name("6")].columns.map(\.widthPreset) == [1])
     }
 
-    /// Moving to the workspace the window is already on is a no-op, matching
-    /// `Layout.move(window:toColumn:at:)`'s refusal to move a window into its own column.
     @Test func movingToTheWorkspaceYouAreOnIsSilent() {
         let s = world(2)
         let (after, fx) = run(s, [.command(.moveToWorkspace(.name(.first)))])
@@ -347,8 +289,6 @@ import Testing
         #expect(after == s)
     }
 
-    /// A `ColumnId` minted on the destination cannot collide with one on the source — the hazard
-    /// `ColumnAllocator` exists for, now reached through the verb rather than through `reconcile`.
     @Test func aCrossWorkspaceMoveMintsIntoTheOneIdSpace() {
         var s = world(3)
         s = run(s, [moveToWorkspace(other)]).0
@@ -360,9 +300,6 @@ import Testing
 
     // The cross-workspace focus a real desktop produces
 
-    /// Cmd-Tab, a Dock click, an app raising its own window: `focusChanged` can name a window on a
-    /// workspace nobody is looking at. The user must never be focused on something they cannot see, so
-    /// it snap-switches and then reveals.
     @Test func externalFocusOnAnotherWorkspaceSwitchesToIt() {
         var s = world(2)
         s = run(s, [moveToWorkspace(other)]).0
@@ -380,9 +317,7 @@ import Testing
         #expect(focused(in: fx).isEmpty)
     }
 
-    /// The echo, checked rather than assumed: a switch emits `.focus`, which comes back as
-    /// `focusChanged`, which must not switch again. A switch that re-triggers a switch is a loop, not
-    /// a wrong pixel.
+    /// A switch that re-triggers a switch is a loop, not a wrong pixel.
     @Test func theFocusEchoOfASwitchIsAbsorbed() {
         var s = world(2)
         s = run(s, [moveToWorkspace(other)]).0
@@ -401,9 +336,8 @@ import Testing
         #expect(echoed.viewport.offset.current == s.viewport.offset.current)
     }
 
-    /// Switching away and being Cmd-Tabbed back must not lose the outgoing workspace's own memory. The
-    /// ordering is load-bearing: `World.focusedWindow` is recorded *inside* the switch, because setting
-    /// it first would make the outgoing record read `nil`.
+    /// `World.focusedWindow` is recorded inside the switch, since setting it first would make the outgoing
+    /// record read `nil`.
     @Test func anExternalSwitchStillRemembersTheWorkspaceItLeft() {
         var s = world(3)
         s = run(s, [.command(.focus(.left))]).0                 // focus window 2 at home
@@ -417,9 +351,7 @@ import Testing
         #expect(s.workspaces[lastFocusOf: name("5")] == WindowId(2))
     }
 
-    /// External focus on a window of the *focused* workspace reveals it in place — the cross-workspace
-    /// switch below is this file's subject, and this is the case it must not become. It comes back as
-    /// placements rather than a cover because the suite snaps; on the strip a reveal is a transition.
+    /// Placements rather than a cover only because the suite snaps.
     @Test func externalFocusOnThisWorkspaceStillJustReveals() {
         let s = world(3)
         let (after, fx) = run(s, [.focusChanged(WindowId(1), origin: .system)])
@@ -431,8 +363,7 @@ import Testing
 
     // Placement across the whole set
 
-    /// Every parked window — on *any* unfocused workspace — gets a slot no other window shares, within
-    /// the ±2 pt tolerance the first-sight identity join binds at.
+    /// Distinct within the identity join's ±2 pt.
     @Test func everyParkedWindowAcrossEveryWorkspaceGetsItsOwnSlot() {
         var s = world(6)
         // Scatter: two windows onto one other address, two onto a second, leaving two at home.
@@ -459,8 +390,7 @@ import Testing
         }
     }
 
-    /// A settled desktop re-places nothing: the placement diff has to see a switched-and-returned world
-    /// as already correct, or every idle event would re-issue the whole set of AX writes forever.
+    /// Otherwise every idle event would re-issue the whole set of AX writes.
     @Test func aRoundTripLeavesNothingToRePlace() {
         var s = world(3)
         s = run(s, [focusWorkspace(other)]).0
@@ -468,11 +398,6 @@ import Testing
         #expect(run(s, [.dragEnded]).1.isEmpty)
     }
 
-    /// The externally-focused switch animates, and it is the *same* switch `focus-workspace` performs —
-    /// which is the whole argument. Who initiated the motion is not the axis: emira animates this span on
-    /// demand, so a strip that cuts across it for arriving by Cmd-Tab reads as two window managers, the
-    /// complaint that retired the rule on the horizontal axis. Asserted against a *smooth* config, and
-    /// beside the command it must match.
     @Test func externalCrossWorkspaceFocusAnimatesLikeTheWorkspaceVerbDoes() {
         let s = WorkspaceMotionTests.settled(
             WorkspaceMotionTests.smoothWorld(2, config: WorkspaceMotionTests.twoUp),
@@ -499,26 +424,15 @@ import Testing
     }
 }
 
-/// A workspace switch in motion: the outgoing strip slides out and the incoming one slides in, under
-/// the cover.
-///
-/// The claim every test here rests on is that a switch is a *structural edit* in exactly the sense
-/// `Engine.finishStructuralEdit` already meant — before and after are two geometries, so what animates
-/// is each window's displacement from where it now belongs, decaying to zero. The only new term is a
-/// workspace's vertical offset relative to the focused one (`Workspaces.verticalOffset`), and it is a
-/// sign rather than a distance.
 @Suite struct WorkspaceMotionTests {
 
-    /// One screen of vertical travel. The fixture display is 1000×800 with no struts, so this is 800 —
-    /// the *physical* working height.
     static let screen = EngineFix.displayFrame.height
 
-    /// Two half-width columns fill the viewport exactly: a two-window workspace is entirely on screen,
-    /// so a switch has both strips' worth of windows in scope and nothing incidental parked.
+    /// A two-window workspace is entirely on screen, so a switch scopes both strips and nothing is
+    /// incidentally parked.
     static let twoUp = EngineFix.halfWidth
 
-    /// One column *is* the viewport, so each workspace can rest at a different, legible scroll offset —
-    /// what the horizontal-cancellation test needs.
+    /// So each workspace can rest at a different scroll offset.
     static let oneColumn = Config(widthPresets: PresetCycle([.proportion(1.0)]))
 
     static func smoothWorld(_ count: UInt64, config: Config = twoUp) -> State {
@@ -529,8 +443,7 @@ import Testing
     private let home = WorkspaceName.first
     private let other = WorkspaceName("2")!
 
-    /// Drive a command and stop the instant the cover is up — the moment every claim below is about.
-    /// "Up" means on screen: the raise and the teleports are two batches, a refresh apart in the daemon.
+    /// Stops once the cover is on screen: the raise and the teleports are two batches.
     private func raiseCover(_ s: State, _ command: Command) -> (State, [Effect]) {
         var (next, fx) = Engine.reduce(s, .command(command))
         #expect(next.motion.isTransitioning, "\(command) opened no transition")
@@ -548,19 +461,13 @@ import Testing
         return (next, fx)
     }
 
-    /// A window's seeded displacement — where its layer starts relative to where the new geometry
-    /// puts it.
     private func seed(_ s: State, _ id: WindowId) -> Rect? { s.motion.windowAnimator(id)?.current }
 
-    /// Run one command all the way to rest — a workspace verb now opens a transition, so the effects it
-    /// emits have to be answered or `settle` has nothing to tick towards (a `.capturing` session is
-    /// inert under `tick`).
     static func settled(_ s: State, _ command: Command) -> State {
         let (next, fx) = Engine.reduce(s, .command(command))
         return EngineFix.settle(next, fx)
     }
 
-    /// Two workspaces, two windows each, at rest and focused on `home`.
     private func twoPopulatedWorkspaces(_ config: Config = twoUp) -> State {
         var s = EngineFix.world(4, config: config)
         // Send the two right-hand windows to `other`, then visit it once so it is materialized with a
@@ -575,10 +482,8 @@ import Testing
         return s
     }
 
-    // The one new term
+    // The vertical offset
 
-    /// A sign, not a distance: every unfocused workspace is exactly one screen away, which bounds a
-    /// switch's capture scope to two screens of windows and makes `1 → z` the same motion as `1 → 2`.
     @Test func theVerticalOffsetIsASignAndNeverAMultiple() {
         let s = Self.smoothWorld(1)
         let metrics = s.metrics()!
@@ -594,8 +499,8 @@ import Testing
         }
     }
 
-    /// The *physical* working height, not the content area: measured against `contentArea` a neighbour's
-    /// edge would come to rest inside the outer-gap margin, which the cover paints.
+    /// Measured against `contentArea`, a neighbour's edge would come to rest inside the outer-gap margin,
+    /// which the cover paints.
     @Test func theTravelIsThePhysicalHeightNotTheContentArea() {
         let s = Self.smoothWorld(1, config: Config(widthPresets: PresetCycle([.proportion(0.5)]),
                                               outerGaps: EdgeInsets(uniform: 20)))
@@ -612,8 +517,8 @@ import Testing
 
     // The switch, in flight
 
-    /// One session, scoped to both strips, and both seeded with the *same* one-screen displacement —
-    /// which is what makes them travel rigidly one screen apart rather than as two slides kept in step.
+    /// One displacement for both is what makes them travel rigidly one screen apart rather than as two
+    /// slides kept in step.
     @Test func bothStripsAreSeededWithOneIdenticalScreenOfDisplacement() {
         let s = twoPopulatedWorkspaces()
         let (after, _) = raiseCover(s, .focusWorkspace(.name(other)))
@@ -631,8 +536,6 @@ import Testing
         }
     }
 
-    /// The direction follows the lexicographic move, and it is the *only* thing that decides it: going
-    /// back down the address space, both strips fall instead of rising.
     @Test func theDirectionFollowsTheLexicographicMove() {
         let s = Self.settled(twoPopulatedWorkspaces(), .focusWorkspace(.name(other)))
         #expect(s.monitors.shown == other)
@@ -644,9 +547,8 @@ import Testing
         }
     }
 
-    /// The seed is purely vertical even when the two workspaces rest at different scrolls, and that is
-    /// the ordering constraint the switch is written around: the outgoing offset is stored and the
-    /// incoming one restored *between* the two `naturalFrames` reads, so the horizontal axis cancels.
+    /// The ordering the switch is written around: the outgoing offset is stored and the incoming one
+    /// restored between the two `naturalFrames` reads, so the horizontal axis cancels.
     @Test func theSeedIsPurelyVerticalAcrossTwoDifferentScrollOffsets() {
         // Scroll `home` to its right-hand column; `other` is left resting at 0.
         let s = Self.settled(twoPopulatedWorkspaces(Self.oneColumn), .focus(.right))
@@ -662,9 +564,7 @@ import Testing
         }
     }
 
-    /// …and the outgoing strip stays put horizontally for the *whole* transition, not merely at the
-    /// seed. It is drawn at its own stored offset, so a scroll happening on the workspace arriving
-    /// cannot drag it along.
+    /// Drawn at its own stored offset, so a scroll on the arriving workspace can't drag it along.
     @Test func theOutgoingStripDoesNotSlideSidewaysAsItLeaves() {
         let s = twoPopulatedWorkspaces(Self.oneColumn)
         var (after, _) = raiseCover(s, .focusWorkspace(.name(other)))
@@ -690,8 +590,6 @@ import Testing
         }
     }
 
-    /// The switch rides an open cover rather than abandoning it — an ordinary structural interrupt, so
-    /// one session throughout and never a second.
     @Test func aSwitchMidScrollRidesTheOpenCover() {
         // `.left`, because the fixture comes back to `home` focused on its *rightmost* column, where
         // `.right` is the strip's no-wrap edge and opens nothing.
@@ -718,10 +616,8 @@ import Testing
                 "the settled desktop still wanted re-placing")
     }
 
-    /// A second switch mid-flight is a nudge, not a restart: position continuous, velocity carried, still
-    /// one session. And a strip you have already left is not moved again — the sign function's other
-    /// half: `1` is one screen above `2` and above `3` alike, so the first press's outgoing strip
-    /// finishes the slide it was on. That keeps a spammed switch a two-strip motion, not a ribbon.
+    /// `1` is one screen above `2` and `3` alike, so the first press's outgoing strip just finishes its
+    /// slide, which keeps a spammed switch a two-strip motion rather than a ribbon.
     @Test func aSecondSwitchMidFlightIsOneSessionAndOneNudge() {
         let s = twoPopulatedWorkspaces()
         var (after, _) = raiseCover(s, .focusWorkspace(.next))
@@ -745,8 +641,6 @@ import Testing
                                        settling.minY))
     }
 
-    /// Switching onto an empty workspace still animates: the outgoing strip slides away and what is
-    /// revealed is bare desktop, with focus left resting off the strip.
     @Test func switchingToAnEmptyWorkspaceStillSlidesTheOutgoingStripAway() {
         let s = Self.smoothWorld(2)
         let (after, _) = raiseCover(s, .focusWorkspace(.name(name("9"))))
@@ -761,9 +655,6 @@ import Testing
 
     // The two move verbs
 
-    /// `move-to-workspace` without following falls out of the same table: the moved window's "after" is
-    /// one screen away, so it flies toward its new workspace while the columns it left close ranks
-    /// behind it — and it is the mover, so it is drawn over them on the way.
     @Test func movingWithoutFollowingFliesTheWindowTowardItsNewWorkspace() {
         let s = Self.smoothWorld(2)
         let moved = s.world.focusedWindow!
@@ -784,9 +675,8 @@ import Testing
         #expect(EngineFix.hasEffect(fx) { if case .elevateLayer = $0 { return true }; return false })
     }
 
-    /// The follow verb differs by geometry rather than choreography: the moved window is on the focused
-    /// workspace both before *and* after, so its seed is purely horizontal — it glides into its new
-    /// column while everything else on both strips travels a screen.
+    /// The moved window is on the focused workspace both before and after, so its seed is purely
+    /// horizontal.
     @Test func theFollowVerbCarriesTheMovedWindowHorizontally() {
         let s = twoPopulatedWorkspaces()
         let moved = s.world.focusedWindow!
@@ -801,11 +691,8 @@ import Testing
         }
     }
 
-    /// A layer starts at its capture-time frame, and for a switch that is a screen away from where it
-    /// belongs: the incoming workspace's windows are captured at their 1 px park slivers. So the raise
-    /// must place every layer as well as create it, inside the same presentation run, or the first frame
-    /// shows the arriving strip stacked in the corner. And it must move nothing real: the batch that
-    /// builds the cover reaches the window server a compose pass before the cover does.
+    /// The arriving windows are filmed at their park slivers, so a raise that didn't place every layer
+    /// would show the arriving strip stacked in the corner on its first frame.
     @Test func theRaiseBlitsEveryLayerBeforeAnyRealWindowMoves() {
         let s = twoPopulatedWorkspaces()
         var (next, fx) = Engine.reduce(s, .command(.focusWorkspace(.name(other))))
@@ -845,11 +732,8 @@ import Testing
 
     // The residual, characterized rather than hidden
 
-    /// Spam `focus-workspace next` across a populated address space and report the widest hole the cover
-    /// ever showed, using the same frame-stepped instrument as the scroll (`EngineFix.LatentWorld`).
-    ///
-    /// `gapFrames == nil` lets each press run to rest before the next one, whatever the capture latency
-    /// costs; a number presses again after exactly that many frames, settled or not.
+    /// The widest hole the cover shows across `presses` of `focus-workspace next`. `gapFrames == nil`
+    /// lets each press run to rest; a number presses again after that many frames, settled or not.
     private static func worstHoleWhileSwitching(presses: Int, gapFrames: Int?,
                                                 captureLatency: Int) -> Double {
         var w = EngineFix.LatentWorld(EngineFix.world(8, config: twoUp),
@@ -880,31 +764,21 @@ import Testing
         return worst
     }
 
-    /// A switch allowed to finish never shows a hole, at any capture latency: an uninterrupted transition
-    /// raises no cover until every still is in. This is the guarantee; the next test is its boundary.
     @Test(arguments: [4, 8, 30, 60] as [Int])
     func aSwitchAllowedToSettleNeverShowsAHole(captureLatency: Int) {
         #expect(Self.worstHoleWhileSwitching(presses: 4, gapFrames: nil,
                                              captureLatency: captureLatency) == 0)
     }
 
-    /// A second press landing before the cover is up costs nothing — its captures join the batch the
-    /// raise is already waiting on, which is most of the fast-spam case.
     @Test(arguments: [2, 4, 8, 16, 30] as [Int])
     func aSecondPressBeforeTheRaiseJoinsTheBatchForFree(captureLatency: Int) {
         #expect(Self.worstHoleWhileSwitching(presses: 8, gapFrames: captureLatency,
                                              captureLatency: captureLatency) == 0)
     }
 
-    /// The residual, as a number. A second `next-workspace` pressed *after* the cover is up aims at a
-    /// workspace nothing has captured, and the user sees a band of desktop at the screen edge the
-    /// arriving strip enters from.
-    ///
-    /// Unlike a scroll, a switch has no runway: the next workspace is *flush* with the screen edge, so
-    /// its layers expose the band on the first frame of motion, and the band is simply how far the spring
-    /// travels during the capture round trip — 65 pt at a 2-frame batch, 195 at 4 (≈ the real 36 ms one),
-    /// 450 at 8, on an 800 pt-tall screen. Accepted rather than closed (the fix is capturing shoulder
-    /// *workspaces*, an extra screen of stills on every switch); bounded here so a regression fails.
+    /// A press after the cover is up aims at a workspace nothing has captured, and with no runway the
+    /// band of desktop it exposes is how far the spring travels during the capture round trip. Accepted
+    /// rather than closed: the fix is filming the neighbouring workspaces on every switch.
     @Test(arguments: zip([2, 4, 8] as [Int], [70.0, 200.0, 460.0] as [Double]))
     func aSwitchInterruptedAfterTheRaiseExposesABandBoundedByTheSpring(
         captureLatency: Int, bound: Double

@@ -1,76 +1,36 @@
 import AppKit
 import EmiraCore
 
-// The hoist plane: every `HoistPanel` on the desktop, and the diff that keeps them matching the core's
-// answer. `Effect.setHoists` carries the whole set every time, so this file's whole job is the
-// difference — build and film what is new, move what moved, restack, reveal and conceal, and take down
-// what left.
-//
-// **A panel exists for every on-screen float, not only the covered ones.** `HoistState.standby` is a
-// panel built, filmed and invisible, so the burial that follows is `reveal()` — an alpha flip on a
-// window that is already ordered in. Minting it at the moment of burial instead would be late by one
-// screenshot, which is long enough to watch the float go behind and come back.
-//
-// **A hoist is decided on an AX report and comes down on the window server's answer.** The core stops
-// covering a float when `Event.focusChanged` says it is in front, and that report says the app told us
-// its focus moved — not that the raise has reached the glass. Concealing on it shows the window that is
-// still in front for as long as the two are apart, which is the whole of the flash on the way out. So a
-// released panel stops taking clicks, keeps its pixels, and asks `StackProbe` until the float is
-// genuinely unobstructed; only then does it fade. The wait is bounded, and expiry conceals anyway — a
-// fence is a delay, not a veto, and a shell that kept a picture the core had dropped would be a second
-// opinion about what is on the screen.
-//
-// **The core's answer is checked against the window server's.** It is derived from an order reconstructed
-// from focus reports, which an app can contradict (a JVM holds its dialog over its frame) or never send
-// (a click that raises a frame over a dialog keeping the keyboard). So the plane reads what is over each
-// float now and then, and tells the core where the reading disagrees (`audit`, `Event.stackRead`).
-//
-// **Two photographs, and the second is the honest one.** A standby still is filmed while the float is in
-// the open, so it carries the window's focused styling and whatever it looked like before the user's
-// last interaction; the burial film that follows is what the desktop actually just showed. The reveal
-// paints the first and cross-fades to the second, which is `CoverMode.immediate`'s trade in another
-// place — a stand-in buys the instant, and its own capture overtakes it. Neither is live: a picture
-// showing is filmed again when a cover comes down, paced, rather than on a timer for a window nobody is
-// looking at, or through an `SCStream` holding the screen-recording indicator lit while it floats.
-
-/// Where `Effect.setHoists` goes. A protocol for `CoverPlane`'s reason: the daemon owns the AppKit
-/// half, and `CompositingExecutor` routes to a seam a test can stand in for.
 @MainActor
 public protocol HoistPlane: AnyObject {
-    /// Stand in for exactly these floats, bottom→top, and take down every one not named.
+    /// Bottom to top.
     func setHoists(_ bindings: [HoistBinding], feedback: EventSink)
 }
 
-/// One float's surface — `HoistPanel` is the real one. A protocol for `CoverSurface`'s reason: the
-/// reveal/conceal policy above it has races in it, and the window below it is AppKit.
 @MainActor
 public protocol HoistSurface: AnyObject {
-    /// Where the real window is, in core coordinates — what the release fence asks about.
     var frame: Rect { get }
-    /// Whether the picture is on the screen and taking clicks.
     var isRevealed: Bool { get }
-    /// What another surface orders itself against. `0` is the front of the level.
+    /// `0` is the front of the level.
     var handle: Int { get }
 
     func place(at frame: Rect)
-    /// Load the pixels, paying a reveal that was owed and cross-fading over one already showing.
+    /// Pays a reveal that was owed, and cross-fades over a picture already showing.
     func setImage(_ image: CGImage)
-    /// Show it and take clicks — instant where the pixels are loaded, owed where they are not.
+    /// Shows it and takes clicks, or owes that until a picture arrives.
     func reveal()
-    /// Stop taking clicks. The picture stays until `conceal`.
+    /// Stops taking clicks; the picture stays until `conceal`.
     func release()
-    /// Fade the picture out and stand by; the surface and its pixels stay.
+    /// The surface and its picture stay.
     func conceal(over duration: TimeInterval, completion: @escaping @MainActor () -> Void)
     func order(above handle: Int)
     func retire()
 }
 
-/// How a `HoistPanels` builds one. Injected so a test can hand it something that is not a window.
 public typealias HoistSurfaceFactory =
     @MainActor (_ window: WindowId, _ frame: Rect, _ scale: CGFloat, _ geometry: ScreenGeometry,
                 _ onClick: @escaping @MainActor (WindowId) -> Void) -> any HoistSurface
 
-/// Every float's panel, keyed by the window it stands for.
 @MainActor
 public final class HoistPanels: HoistPlane {
 
@@ -79,46 +39,36 @@ public final class HoistPanels: HoistPlane {
     private let scheduler: any DelayScheduler
     private let build: HoistSurfaceFactory
     private var panels: [WindowId: any HoistSurface] = [:]
-    /// The size each window's photograph was asked for — `SurfaceCache`'s freshness test, since a window
-    /// that merely moved still shows the pixels it was filmed with. Written when a film is *requested*,
-    /// so a second `setHoists` arriving mid-flight does not order a second photograph.
+    /// Written when a film is asked for, so a set arriving mid-flight doesn't order a second. Size
+    /// alone, since a window that moved still shows the pixels it was filmed with.
     private var pictured: [WindowId: Size] = [:]
-    /// Bumped per window by every film, so one answering after its panel came down owns nothing.
     private var filmGeneration: [WindowId: Int] = [:]
-    /// Bumped per window by every reveal and every conceal, so a fence answering late owns nothing.
     private var fenceGeneration: [WindowId: Int] = [:]
 
-    /// The last set the core named, re-applied whenever the displays change under it — every panel is
-    /// built against a `ScreenGeometry` and a backing scale, and the core has no reason to re-emit a set
-    /// that did not change just because the screens did.
+    /// Re-applied when the displays change, which the core doesn't re-emit a set for.
     private var current: [HoistBinding] = []
 
     private var geometry: ScreenGeometry
-    /// Each display's backing scale, so a still is filmed and rasterized at native resolution.
     private var scales: [MonitorId: CGFloat] = [:]
 
-    /// Where a click goes. Held rather than passed per call: a panel outlives the effect that built it.
     private var sink: EventSink?
 
-    /// Whether nothing of emira's is filming. A second look waits for it: a burial is usually also a
-    /// cover, and that cover's head batch is the latency anyone feels.
+    /// A second look waits for it: a burial is usually also a cover, whose capture head is the latency
+    /// anyone feels.
     public var isIdle: @MainActor () -> Bool = { true }
-    /// The windows with a second look scheduled, so a burst of sets asks for one.
     private var lookingAgain: Set<WindowId> = []
-    /// When each window's photograph was last asked for.
     private var filmedAt: [WindowId: Date] = [:]
 
-    /// Whether a transition is painting. A reading of the window server then waits on our own frames.
+    /// A reading of the window server then waits on our own frames.
     public var isPainting: @MainActor () -> Bool = { false }
-    /// Whether a focus emira asked for may still be on its way to the glass — while it is, a reading of
-    /// the window server is behind the core's record, and would correct it backwards.
+    /// While a focus emira asked for may still be on its way to the glass, a reading of the window
+    /// server would correct the core backwards.
     public var isFocusSettling: @MainActor () -> Bool = { false }
-    /// Bumped by every `setHoists`, so a reading the core has moved past since owns nothing.
     private var setGeneration = 0
-    /// When the next audit is due, and the ticket that owns it — `DelayScheduler` cancels nothing.
+    /// `DelayScheduler` cancels nothing, so a ticket owns the audit that's due.
     private var auditDue: Date?
     private var auditTicket = 0
-    /// What each float's last reported reading said, so one the core could not act on is said once.
+    /// So a reading the core couldn't act on is reported once.
     private var reported: [WindowId: [WindowId]] = [:]
 
     public init(filmer: any SurfaceFilmer, probe: any StackProbe, scheduler: any DelayScheduler,
@@ -135,25 +85,18 @@ public final class HoistPanels: HoistPlane {
         self.build = build
     }
 
-    /// How long a release waits for the window server before concealing regardless. Generous, because
-    /// nothing is waiting on it — the panel it holds up is a pixel-identical copy of the window coming
-    /// forward, so overshooting costs a stale title bar and undershooting costs the flash.
+    /// Generous: overshooting costs a stale title bar, undershooting the flash.
     public static let releaseGrace: TimeInterval = 0.5
     private let grace: TimeInterval
 
-    /// How long between asks. The read is a window-server round trip and paces itself; this only keeps
-    /// a server that answers instantly from turning the fence into a spin.
+    /// Only keeps a server that answers at once from turning the fence into a spin.
     private static let releaseInterval: TimeInterval = 1.0 / 120
 
-    /// The displays changed: rebuild every panel against the new geometry and scales. Retired rather
-    /// than adjusted, for `syncDisplays`' own reason — a panel is fixed at construction, so a display
-    /// that changed resolution is as new as one just plugged in.
     public func setDisplays(geometry: ScreenGeometry, scales: [MonitorId: CGFloat]) {
         self.geometry = geometry
         self.scales = scales
         retireEvery()
-        // The photographs are still good — a hoist's pixels are the window's own and no display's — but
-        // the layers holding them went with the panels, so every one is re-shown from a fresh film.
+        // The layers holding the pictures went with the panels.
         pictured.removeAll()
         apply(current)
     }
@@ -167,8 +110,6 @@ public final class HoistPanels: HoistPlane {
         if !bindings.isEmpty { scheduleAudit(after: Self.auditInterval) }
     }
 
-    /// Take every panel off the screen — the daemon is quitting, and a picture of a window is the last
-    /// thing a desktop being handed back should be holding.
     public func retireAll() {
         retireEvery()
         pictured.removeAll()
@@ -188,9 +129,7 @@ public final class HoistPanels: HoistPlane {
     private func apply(_ bindings: [HoistBinding]) {
         let wanted = Set(bindings.map(\.window))
         for (id, panel) in panels where !wanted.contains(id) {
-            // The float has gone off the screen, stopped floating, or closed. A picture of it stays only
-            // as long as it takes the window server to agree there is nothing over it — after which
-            // there is nothing left for it to stand in for. State first: a probe may answer at once.
+            // State first: a probe may answer at once.
             panels[id] = nil
             filmGeneration[id, default: 0] &+= 1
             retiring[id] = panel
@@ -203,8 +142,6 @@ public final class HoistPanels: HoistPlane {
             }
         }
 
-        // Bottom→top, which is both the order the array carries and the order the restack needs: each
-        // panel is put directly above the one before it.
         var below: (any HoistSurface)?
         for binding in bindings {
             guard let panel = panel(for: binding) else { continue }
@@ -214,8 +151,6 @@ public final class HoistPanels: HoistPlane {
             if pictured[binding.window] != binding.frame.size { film(binding) }
             switch binding.state {
             case .covered:
-                // Instant where a standby still is already loaded, which is the point of standby. The
-                // burial's own film overtakes it when it lands.
                 fenceGeneration[binding.window, default: 0] &+= 1
                 if !panel.isRevealed {
                     lookAgain(at: binding.window, after: Self.burialSettle)
@@ -230,12 +165,9 @@ public final class HoistPanels: HoistPlane {
         }
     }
 
-    /// Panels the core has dropped that are still fading. Held only so `retireAll` and `setDisplays`
-    /// can reach them; nothing else reads it.
+    /// Dropped by the core and still fading.
     private var retiring: [WindowId: any HoistSurface] = [:]
 
-    /// The panel for a binding, built if this is the first time the core has named it — or reclaimed
-    /// from a teardown that has not finished, which is a float that left and came straight back.
     private func panel(for binding: HoistBinding) -> (any HoistSurface)? {
         if let existing = panels[binding.window] { return existing }
         if let returning = retiring.removeValue(forKey: binding.window) {
@@ -252,27 +184,22 @@ public final class HoistPanels: HoistPlane {
         return made
     }
 
-    /// How long after a burial its own film is taken: long enough for the float's app to have drawn it
-    /// without focus, which is how the window it stands for now looks.
+    /// Long enough for the app to have drawn the float without focus.
     static let burialSettle: TimeInterval = 0.3
-    /// How long after a panel is built it takes a second look. A window is filmed the moment it is on
-    /// screen, and an app can put one up before it has drawn anything into it.
+    /// An app can put a window up before it has drawn anything into it.
     static let openingSettle: TimeInterval = 1.0
-    /// How long a second look that found the capture plane busy waits before asking again.
     static let idleRetry: TimeInterval = 0.25
-    /// The least time between two films of one picture that is showing, on `desktopSettled`.
     public static let refreshInterval: TimeInterval = 2.0
     private let refresh: TimeInterval
 
-    /// The window's id now names another window: whatever this panel shows is of the one it named
-    /// before, so it is filmed again.
+    /// For an id that now names another window.
     public func forgetPicture(of id: WindowId) {
         pictured[id] = nil
         if panels[id] != nil { lookAgain(at: id, after: 0) }
     }
 
-    /// A cover has come down: every picture showing is of a window that may have drawn since, and the
-    /// capture plane is idle. Each is filmed again — paced, since covers come down in bursts.
+    /// When a cover comes down, pictures showing are filmed again, paced, rather than kept live: an
+    /// `SCStream` would hold the screen-recording indicator lit while a float is buried.
     public func desktopSettled() {
         if !current.isEmpty { scheduleAudit(after: 0) }
         let now = Date()
@@ -282,23 +209,17 @@ public final class HoistPanels: HoistPlane {
         }
     }
 
-    /// How often the window server is asked what is over the floats while any is on screen — the
-    /// backstop for an order the focus reports got wrong with nothing coming to say so.
     static let auditInterval: TimeInterval = 1.5
-    /// How long an audit that found a transition painting or a focus of ours in flight waits.
     static let auditRetry: TimeInterval = 0.25
 
-    /// A click or an activation may have restacked the desktop with no focus report to say so — an
-    /// app is entitled to raise a window and keep the keyboard where it was.
     public func mayHaveRestacked() {
         if !current.isEmpty { scheduleAudit(after: Self.restackSettle) }
     }
 
-    /// How long after a click or an activation the stacking is read. A click restacks on the press, so
-    /// this is margin; a reading taken too early agrees with the set and reports nothing.
+    /// A click restacks on the press, so this is margin; a reading taken too early agrees with the set
+    /// and reports nothing.
     static let restackSettle: TimeInterval = 0.1
 
-    /// Run an audit after `delay`, unless one is already due sooner.
     private func scheduleAudit(after delay: TimeInterval) {
         let due = Date().addingTimeInterval(delay)
         if let auditDue, auditDue <= due { return }
@@ -313,9 +234,6 @@ public final class HoistPanels: HoistPlane {
         }
     }
 
-    /// Ask the window server what is over each float, and tell the core where its answer disagrees with
-    /// the set — covered with nothing over it, or standing by under something. The core's order is
-    /// reconstructed from focus reports, which an app can contradict or never send.
     private func audit() {
         guard !current.isEmpty else { return }
         guard !isPainting(), !isFocusSettling() else { return scheduleAudit(after: Self.auditRetry) }
@@ -332,8 +250,6 @@ public final class HoistPanels: HoistPlane {
         }
     }
 
-    /// Film `id` again once `delay` has passed and nothing of emira's is filming — a burial's own film, or
-    /// a second look at a window its app had not drawn when it was first filmed.
     private func lookAgain(at id: WindowId, after delay: TimeInterval) {
         guard lookingAgain.insert(id).inserted else { return }
         scheduler.schedule(after: delay) { [weak self] in self?.filmWhenIdle(id) }
@@ -352,9 +268,8 @@ public final class HoistPanels: HoistPlane {
         film(binding)
     }
 
-    /// Run `then` once the window server stops showing anything over the float. Re-asked rather than
-    /// awaited: there is no notification for "the raise reached the glass". Bounded by `grace`, after
-    /// which it runs regardless — see the file header.
+    /// Polled, since nothing announces a raise reaching the glass. After `grace` it runs `then` anyway:
+    /// a fence is a delay, not a veto, or the shell would keep a picture the core had dropped.
     private func fence(_ id: WindowId, _ panel: any HoistSurface,
                        then: @escaping @MainActor () -> Void) {
         fenceGeneration[id, default: 0] &+= 1
@@ -383,9 +298,7 @@ public final class HoistPanels: HoistPlane {
         filmer.film(id, on: binding.monitor) { [weak self] surface in
             guard let self, self.filmGeneration[id] == mine else { return }
             guard let surface else {
-                // Nothing came back — no grant, a departed display, a window that closed. Forget the
-                // request so the next `setHoists` asks again rather than standing on a photograph that
-                // does not exist; the panel shows nothing and takes no clicks until one does.
+                // Forgotten, so the next set asks again.
                 self.pictured[id] = nil
                 return
             }

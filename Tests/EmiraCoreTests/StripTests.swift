@@ -2,11 +2,8 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-/// The infinite-strip placement/scroll/viewport math (`Strip`) and the cyclable size presets
-/// (`PresetSize` / `PresetCycle`).
 @Suite struct StripTests {
 
-    // Reused fixture: three columns of 100 / 200 / 300 pt with a 10 pt gap at the strip origin.
     //   col0 [  0, 100)   col1 [110, 310)   col2 [320, 620)
     private let strip = Strip(columnWidths: [100, 200, 300], gap: 10)
 
@@ -148,7 +145,6 @@ import Testing
         #expect(Strip(columnWidths: [], gap: 10).visibleColumnIndices(viewportWidth: 500, offset: 0) == [])
     }
 
-    /// Sub-point overlap is flush. Both ends, since the arithmetic that ties is symmetric.
     @Test func visibleColumnIndicesTreatsSubPointOverlapAsFlush() {
         // col0 [0,100): a viewport starting 0.1 pt inside it sees a tenth of a point — not on screen.
         #expect(strip.visibleColumnIndices(viewportWidth: 100, offset: 99.9) == [1])
@@ -167,10 +163,8 @@ import Testing
                                   centered: false) == 50)
     }
 
-    /// The notch is left by being *in* it: flush, that bound starts on an edge and crosses none, which is
-    /// what lets a second press push a column off screen without anything being remembered. What it
-    /// reaches instead is the edge beyond — col0's own right edge, 450 out, where col1 has gone entirely
-    /// and col0 fills the viewport. Nothing is out there going the other way.
+    /// Flush, the bound starts on an edge and crosses none, so a second press pushes on with nothing
+    /// remembered. It reaches col0's own right edge instead, 450 out, where col0 fills the viewport.
     @Test func aFlushStripCatchesOnlyOnTheEdgeBeyond() {
         let flush = Strip(columnWidths: [550, 450], gap: 0)
         #expect(flush.resizeDetent(ofColumn: 0, growing: true, viewportWidth: 1000, offset: 0,
@@ -189,8 +183,6 @@ import Testing
                                    centered: false) == 250)
     }
 
-    /// A column with nothing but slack ahead of it catches going up and never going down — there is no
-    /// edge out there to collect.
     @Test func shrinkingWithNothingCutCrossesNoEdge() {
         #expect(pair.resizeDetent(ofColumn: 1, growing: false, viewportWidth: 1000, offset: 0,
                                   centered: false) == nil)
@@ -198,9 +190,8 @@ import Testing
                                   centered: false) == 50)
     }
 
-    /// A focused column already cut has no edge below the viewport's right one to protect — but the
-    /// reveal holds it against that edge as it grows, so the strip travels left under a viewport whose
-    /// left edge crosses the fixed edges behind: col1's own, 50 out, where it exactly fills the viewport.
+    /// The reveal holds a cut column against the viewport's right edge as it grows, so the left edge is
+    /// the one that sweeps: it reaches col1's own, 50 out, where col1 fills the viewport.
     @Test func growingAnAlreadyCutColumnCatchesWhereItFillsTheViewport() {
         // col1 [500,1450) runs 450 past a 1000-wide viewport.
         let cut = Strip(columnWidths: [500, 950], gap: 0)
@@ -210,11 +201,9 @@ import Testing
                                  centered: false) == 450)   // …back to whole
     }
 
-    /// The right edge is not always the first crossed. A column resting flush against it — every focused
-    /// column at the strip's end, and any the reveal has just pulled in — scrolls the viewport from the
-    /// first point of the delta, freezing the edges from it on against the viewport's right and leaving
-    /// the left edge the only one still sweeping. [300, 300, 600] rests at offset 200 with col0 cut;
-    /// growing col2 catches 100 out, where col1 goes flush left and the pair exactly fill the viewport.
+    /// A column resting flush against the right edge (every focused column at the strip's end) scrolls
+    /// the viewport from the first point, leaving the left edge the only one sweeping. [300, 300, 600]
+    /// rests at offset 200, and growing col2 catches 100 out, where col1 goes flush left.
     @Test func growingAgainstTheRightEdgeCatchesOnTheLeftOne() {
         let trailing = Strip(columnWidths: [300, 300, 600], gap: 0)
         #expect(trailing.offsetToReveal(2, viewportWidth: 1000, from: 0) == 200)
@@ -226,9 +215,8 @@ import Testing
                                     centered: false) == 300)
     }
 
-    /// The mirror, on the same strip: shrinking at the far end pulls the viewport off `maxOffset` rather
-    /// than uncovering anything to the right, and the notch is where the column it had cut comes back
-    /// whole — 200 out, the whole strip flush inside the viewport.
+    /// Shrinking at the far end pulls the viewport off `maxOffset`, and the notch is where the column it
+    /// had cut comes back whole.
     @Test func shrinkingAtTheFarEndCatchesWhereTheCutColumnComesBackWhole() {
         let trailing = Strip(columnWidths: [300, 300, 600], gap: 0)
         #expect(trailing.resizeDetent(ofColumn: 2, growing: false, viewportWidth: 1000, offset: 200,

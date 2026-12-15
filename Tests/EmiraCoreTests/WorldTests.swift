@@ -2,12 +2,8 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-/// `World` — the truth-plane half of core `State`: fold an event through a mutator, assert the record.
-/// Covers the two invariants (focus integrity, app ref-counting), the strip-participation taxonomy,
-/// determinism of the derived views, and a `Codable` round-trip.
 @Suite struct WorldTests {
 
-    // A couple of snapshot builders to keep the tests terse.
     static func snap(
         _ id: UInt64, _ bundleId: String, role: WindowRole = .standard,
         title: String = "w", frame: Rect = Rect(x: 0, y: 0, width: 100, height: 100)
@@ -30,10 +26,8 @@ import Testing
         #expect(world.apps.count == 1)
     }
 
-    /// A window that is *already* minimized when we first meet it stays off the strip. This is launch
-    /// enumeration's case (`AXEnumerator`): an enumerated window is met mid-life and may already be in
-    /// the Dock, and no correcting `windowMinimized` event will ever come — nothing minimized it while
-    /// we were watching.
+    /// Launch enumeration meets windows mid-life, and no `windowMinimized` will come for one already in
+    /// the Dock.
     @Test func aWindowEnumeratedWhileMinimizedIsRecordedAsSuchAndStaysOffTheStrip() {
         var world = World()
         world.insert(WindowSnapshot(id: WindowId(1), bundleId: "com.apple.Safari", title: "Docked",
@@ -88,8 +82,7 @@ import Testing
         #expect(world.focusedWindow == WindowId(2))
     }
 
-    /// A destroy racing a prior removal (or any unknown id) is a normal, total transition — no crash,
-    /// no side effects.
+    /// A destroy can race a prior removal.
     @Test func removeOfUnknownIdIsANoOp() {
         var world = World()
         world.insert(Self.snap(1, "com.apple.Safari"))
@@ -128,7 +121,6 @@ import Testing
         #expect(world.tiledWindowIds == [WindowId(1), WindowId(3)])
     }
 
-    /// Cmd-H hides *all* of an app's windows at once via the shared `AppState` flag.
     @Test func appHiddenRemovesEveryWindowOfThatAppFromTheStrip() {
         var world = World()
         world.insert(Self.snap(1, "com.apple.Safari"))
@@ -151,8 +143,7 @@ import Testing
         #expect(world.tiledWindowIds == [WindowId(1)])
     }
 
-    /// `tiledWindowIds` must be deterministically ordered (by id) regardless of insertion order —
-    /// the layout engine and golden replays depend on it, and dictionary iteration is not stable.
+    /// The layout and replays depend on it, and dictionary iteration isn't stable.
     @Test func tiledWindowIdsAreSortedRegardlessOfInsertionOrder() {
         var world = World()
         for id: UInt64 in [7, 3, 10, 1, 5] {
@@ -193,8 +184,8 @@ import Testing
         #expect(world.monitor(MonitorId(1)) == nil)
     }
 
-    /// The struts are refreshed on every enumeration, not carried forward: the Dock moves between
-    /// displays under a running daemon, and a stale inset lays the strip out under it.
+    /// The Dock moves between displays under a running daemon, and a stale inset lays the strip out under
+    /// it.
     @Test func setMonitorsRefreshesEachDisplaysOwnStruts() {
         var world = World()
         let menuBar = EdgeInsets(top: 25, left: 0, bottom: 0, right: 0)

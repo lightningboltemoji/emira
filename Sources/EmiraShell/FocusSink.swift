@@ -2,33 +2,26 @@ import AppKit
 import EmiraCore
 import Foundation
 
-// Where the keyboard rests while emira focuses nothing (`Effect.focusNothing`): an invisible window that
-// swallows every key, in a second copy of this executable started with `FocusSink.flag`. A process of its
-// own because bringing one forward raises every window it owns, and the daemon's must stay where they are.
-// The daemon stands it on a display with a line on its stdin and brings it forward through AX
-// (`AXWindowWriter.focusNothing`); that stdin closing is the daemon going away.
+// The daemon stands the sink on a display with an `x y` line on its stdin, and stdin closing is the
+// daemon going away.
 
-/// The daemon's handle on the focus sink process.
 @MainActor
 public final class FocusSink {
 
-    /// The argument that makes this executable the sink rather than the daemon.
     public static let flag = "--focus-sink"
 
-    /// Told when the sink exits, with its status. The next `readyPid` starts another.
     public var onExit: (@MainActor (Int32) -> Void)?
 
     private let executable: URL
     private var process: Process?
     private var input: FileHandle?
 
-    /// - Parameter executable: this daemon's own binary, which `flag` turns into the sink.
     public init(executable: URL) {
         self.executable = executable
     }
 
-    /// Start the sink, unless one is running. Started ahead of need: a process takes the keyboard only
-    /// once it has checked in with the window server, which a sink launched on demand has not.
+    /// Ahead of need: a process takes the keyboard only once it has checked in with the window server,
+    /// which a sink launched on demand hasn't.
     public func start() {
         guard process?.isRunning != true else { return }
         let process = Process()
@@ -58,7 +51,6 @@ public final class FocusSink {
         return nil
     }
 
-    /// Stand the sink's window on `display`, in core coordinates, so the keyboard rests on that screen.
     public func stand(on display: Rect) {
         let frame = ScreenGeometry.current().cocoa(display)
         // A sink that died mid-write is `EPIPE`, which the next `readyPid` answers.
@@ -68,8 +60,6 @@ public final class FocusSink {
 
 extension FocusSink {
 
-    /// The sink process's whole life: one window that takes the keyboard whenever the daemon brings
-    /// this process forward, moved by `x y` lines on stdin, until stdin closes.
     public static func run() -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -83,7 +73,6 @@ extension FocusSink {
     }
 }
 
-/// The sink's side of the pipe: its window, and the line it is part-way through reading.
 @MainActor
 private final class SinkProcess {
 
@@ -104,7 +93,6 @@ private final class SinkProcess {
         window.makeFirstResponder(window.contentView)
     }
 
-    /// Fold one read from stdin. Empty is end of file: the daemon has gone.
     func receive(_ data: Data) {
         guard !data.isEmpty else { exit(0) }
         partial += String(decoding: data, as: UTF8.self)
@@ -118,7 +106,6 @@ private final class SinkProcess {
     }
 }
 
-/// A point of a window: transparent, beneath every app's window, and able to become key.
 private final class SinkWindow: NSWindow {
 
     init() {
@@ -129,8 +116,7 @@ private final class SinkWindow: NSWindow {
         alphaValue = 0
         hasShadow = false
         ignoresMouseEvents = true
-        // Under the normal level, which also keeps it out of the window list emira reads
-        // (`WindowRegistry.windowLevels`) and so out of the desktop it manages.
+        // Under the normal level, which also keeps it out of the window list emira manages.
         level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
         // On every Space, so taking the keyboard never switches one.
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
@@ -142,8 +128,7 @@ private final class SinkWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 }
 
-/// Takes every key and does nothing with it: a key pressed while emira focuses nothing is pressed at
-/// nothing, rather than beeping.
+/// Swallows every key, so one pressed while emira focuses nothing doesn't beep.
 private final class SwallowingView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func keyDown(with event: NSEvent) {}

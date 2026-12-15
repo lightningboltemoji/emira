@@ -3,12 +3,8 @@ import Foundation
 import Testing
 @testable import EmiraProtocol
 
-// `watch presentation`'s line, as a reader in another language sees it.
-
 @Suite struct PresentationStatusTests {
 
-    /// The keys are the contract, and they are the window server's: a reader built against
-    /// `CGWindowListCopyWindowInfo` reads a line with no emira in it.
     @Test func aLineIsSpelledInTheWindowServersTerms() throws {
         let status = PresentationStatus(windows: [
             .init(number: 4242, bounds: .init(x: 20, y: 46, width: 990, height: 926), alpha: 0.5,

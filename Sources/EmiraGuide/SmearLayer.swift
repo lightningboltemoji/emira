@@ -2,24 +2,16 @@ import CoreImage
 import QuartzCore
 import EmiraMotion
 
-// The presentation of `MotionBlur`, in one place for the desktop's stand-ins and the settings mock's
-// panes: a `CIMotionBlur` in the render server, on a pad wider than the content it smears. The
-// filter is Gaussian with `inputRadius` as its σ in the layer's own points — it scales with the
-// display, so no backing-scale factor belongs on it — and its output is clipped to the bounds of the
-// layer carrying it, which is what the pad's margin buys room for. Any filter at all is an offscreen
-// pass whatever its radius, so the filter comes off entirely while the content is still.
+// `CIMotionBlur`'s `inputRadius` is a Gaussian σ in the layer's own points, so no backing scale belongs
+// on it. Its output is clipped to the layer's bounds, hence the margin, and any filter costs an offscreen
+// pass whatever its radius, hence none at rest.
 
-/// A layer that smears what it hosts across its own motion. Owns a layer tree and no window, like a
-/// guide renderer: the host adds `layer` to its tree and puts the content through `place`.
 @MainActor
 public final class SmearLayer {
-    /// What the host adds to its tree; `place` positions it.
     public let layer = CALayer()
-    /// The layer being smeared, inset in `layer` by the margin. The host builds it and owns its contents.
+    /// Inset in `layer` by the margin; the host owns its contents.
     public let content: CALayer
 
-    /// Empty layer around the content on every side, in points: three σ of the longest smear, where a
-    /// Gaussian's tail ends, plus the reach of the widest shadow either host casts.
     public static let margin: CGFloat = CGFloat(Smear.maxSigma) * 3 + CGFloat(WindowShadow.maxReach)
     private static let filterName = "smear"
 
@@ -32,9 +24,8 @@ public final class SmearLayer {
         layer.addSublayer(content)
     }
 
-    /// Put the content at `frame` — in the host's own y-up coordinates — smeared across the step from
-    /// where the last placement put it. The step is the top-left's, so a resize anchored there is not
-    /// one. `scale` is the projection the host's points are in: the settings mock's, or 1 on the desktop.
+    /// `frame` is in the host's y-up points, at `scale`. The step is the top-left's, so a resize anchored
+    /// there isn't motion.
     public func place(_ frame: CGRect, blur: MotionBlur, scale: CGFloat = 1) {
         let margin = Self.margin * scale
         layer.frame = frame.insetBy(dx: -margin, dy: -margin)
@@ -62,8 +53,7 @@ public final class SmearLayer {
         layer.setValue(atan2(step.dy, step.dx), forKeyPath: "filters.\(Self.filterName).inputAngle")
     }
 
-    /// Forget where the content was, so the next placement is where its steps begin rather than one
-    /// of them — a teleport is not motion.
+    /// The next placement starts the steps rather than being one: a teleport isn't motion.
     public func forget() {
         lastAnchor = nil
         lastPlacedAt = nil

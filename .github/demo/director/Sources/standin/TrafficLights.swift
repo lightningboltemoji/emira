@@ -1,8 +1,8 @@
 import AppKit
 import ObjectiveC
 
-/// Fiber's traffic lights (~/Developer/fiber, `WindowFrame` and `BrowserWindowController`): moved in
-/// from the corner by a subclass of AppKit's private frame view, in a capsule of rimmed glass.
+/// Fiber's traffic lights: moved in from the corner by a subclass of AppKit's private frame view, in
+/// a capsule of rimmed glass.
 @MainActor
 enum TrafficLights {
     /// The capsule's top-left corner is this far from the window's.

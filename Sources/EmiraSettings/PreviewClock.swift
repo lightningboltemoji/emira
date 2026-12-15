@@ -1,19 +1,13 @@
 import AppKit
 import QuartzCore
 
-// The preview's frame clock, and the discipline the daemon already keeps: **the link runs only while
-// there is something to draw.** A settled preview with a static take playing runs no display link at
-// all, which is most of the time a settings window is open.
-//
-// The link is *paused*, never invalidated, so the next drag starts on the following refresh rather than
-// paying to build one. `dt` is measured and clamped for `DisplayLinkDriver`'s reasons: ProMotion varies
-// the refresh rate, and a multi-second stall must advance a spring by one clamped step rather than past
-// its target in one jump.
+// The link is paused rather than invalidated between runs, so the next drag starts on the following
+// refresh instead of building one.
 
 @MainActor
 final class PreviewClock: NSObject {
 
-    /// The longest step ever handed to the springs, in seconds — about six frames at 60 Hz.
+    /// So a stall advances a spring by one clamped step rather than past its target.
     static let maxFrameStep: Double = 0.1
 
     private var screen: NSScreen
@@ -32,7 +26,6 @@ final class PreviewClock: NSObject {
     func start() {
         guard !isRunning else { return }
         isRunning = true
-        // `nil`, so the first tick of a run carries one frame and not the idle seconds since the last.
         lastTimestamp = nil
         let link = self.link ?? makeLink()
         self.link = link
@@ -45,7 +38,6 @@ final class PreviewClock: NSObject {
         link?.isPaused = true
     }
 
-    /// Re-home on another screen — the window moved, or the display it was on went away.
     func move(to screen: NSScreen) {
         guard screen != self.screen else { return }
         self.screen = screen

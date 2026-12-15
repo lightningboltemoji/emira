@@ -5,9 +5,6 @@ import Testing
 import EmiraMotion
 @testable import EmiraGuide
 
-// The smear's plumbing, off-screen: a `CALayer` answers whether the filter is on, what it was asked
-// for and where the pad sits — everything but the look, which is the window server's.
-
 @MainActor
 @Suite struct SmearLayerTests {
 
@@ -19,7 +16,6 @@ import EmiraMotion
         CGRect(x: x, y: y, width: 400, height: 300)
     }
 
-    /// What the filter was asked for, read back the way it was written.
     static func radius(of smear: SmearLayer) -> Double? {
         smear.layer.value(forKeyPath: "filters.smear.inputRadius") as? Double
     }
@@ -89,8 +85,8 @@ import EmiraMotion
         #expect(smear.layer.filters == nil)
     }
 
-    /// A placement with the blur off draws nothing but still says where the content is, so the frame
-    /// that turns it on measures from there — the mock's snaps, and the desktop's reload to a shutter.
+    /// The frame that turns the blur on measures from the recorded origin: after the mock's snaps, or a
+    /// reload that sets a shutter.
     @Test func anUnsmearedPlacementStillRecordsTheOrigin() throws {
         let smear = SmearLayer(hosting: CALayer())
         smear.place(Self.rect(0), blur: .off)

@@ -3,12 +3,6 @@ import EmiraConfig
 import EmiraCore
 @testable import EmiraSettings
 
-// `layout.interactive-resize` — the flagship take, and the one that came off `notDemonstrable`.
-//
-// Two claims, and both are true of the real thing: **nothing but the dragged window moves during the
-// drag**, and the last 500 ms are opposite between the two rungs. A third is about the hand rather than
-// the setting: it moves only where the script moves it, and a released one stays where it was let go.
-
 @Suite struct DragTests {
 
     static let area = PreviewModelTests.workingArea
@@ -28,7 +22,6 @@ import EmiraCore
     static let dragged = WindowId(71)
     static let neighbour = WindowId(72)
 
-    /// What the hand carries, in true points on the test display — 30% of the working width.
     static var carried: Double {
         PreviewModel.metrics(for: Config(), workingArea: area).contentArea.width * 0.30
     }
@@ -39,7 +32,6 @@ import EmiraCore
     }
 
     @Test func theEdgeTracksTheHandOneToOne() throws {
-        // Direct manipulation, so equal steps of time are equal steps of width — no easing anywhere.
         let widths = try [0.6, 0.75, 0.9, 1.05].map { t in
             try #require(Self.state(true, at: t).frames[Self.dragged]).width
         }
@@ -50,7 +42,7 @@ import EmiraCore
 
     @Test func theNeighbourDoesNotMoveDuringTheDrag() throws {
         // Adoption is on release, because a strip re-tiling under every intermediate frame would trade
-        // writes with the hand. Not a simplification.
+        // writes with the hand.
         let before = try #require(Self.state(true, at: 0.55).frames[Self.neighbour])
         for t in [0.7, 0.9, 1.1] {
             #expect(try #require(Self.state(true, at: t).frames[Self.neighbour]) == before)
@@ -58,8 +50,8 @@ import EmiraCore
     }
 
     @Test func theNeighbourIsStillVisibleWhileItIsGrownOver() throws {
-        // Which is the whole point of it not moving: a neighbour entirely covered cannot be seen
-        // holding still, and the dragged column is the narrow one so that it never is.
+        // A neighbour entirely covered cannot be seen holding still, so the dragged column is the
+        // narrow one.
         let neighbour = try #require(Self.state(true, at: 1.1).frames[Self.neighbour])
         let dragged = try #require(Self.state(true, at: 1.1).frames[Self.dragged])
         #expect(dragged.maxX > neighbour.minX, "the drag has to reach over the neighbour at all")
@@ -77,9 +69,8 @@ import EmiraCore
     }
 
     @Test func theHandIsAlreadyOnTheEdgeWhenTheDragTakesItOver() throws {
-        // The script's own travel and the drag's grip have to land on the same point, or the cursor
-        // jumps sideways at the instant the button goes down — which reads as a dropped frame. Sampled
-        // either side of the beat, where the drag has carried the edge nowhere yet.
+        // Or the cursor jumps sideways at the instant the button goes down, which reads as a dropped
+        // frame. Sampled either side of the beat, where the drag has carried the edge nowhere yet.
         let before = try #require(Self.state(true, at: 0.499).pointer)
         let after = try #require(Self.state(true, at: 0.5).pointer)
         #expect(abs(before.x - after.x) < 0.001)
@@ -97,8 +88,7 @@ import EmiraCore
     }
 
     @Test func theHandOnlyEverMovesAlongTheEdgeItPulls() throws {
-        // The circuit is a line, not a triangle: out with the edge and back to it, at one height. A
-        // rest position off the line sends the eye down and back up between every pull.
+        // A rest position off the line sends the eye down and back up between every pull.
         let heights = try stride(from: 0.0, to: 3.7, by: 0.05).map { t in
             try #require(Self.state(true, at: t).pointer).y
         }
@@ -107,7 +97,6 @@ import EmiraCore
     }
 
     @Test func theLastFiveHundredMillisecondsAreOpposite() throws {
-        // The drag is identical; what differs is whether the layout takes the size as its own intent.
         let resting = try #require(Self.state(true, at: 0.2).frames[Self.dragged]).width
         let adopted = try #require(Self.state(true, at: 2.0).frames[Self.dragged]).width
         let refused = try #require(Self.state(false, at: 2.0).frames[Self.dragged]).width
@@ -118,9 +107,8 @@ import EmiraCore
     }
 
     @Test func theHandStaysWhereItWasLetGo() throws {
-        // Under `off` the window springs back to the width the ladder says. A cursor still pinned to
-        // its edge would be dragged home with it — a hand teleporting rather than a layout changing
-        // its mind, and the most conspicuous thing in the take.
+        // Under `off` the window springs back to the width the ladder says, and a cursor still pinned
+        // to its edge would be dragged home with it.
         let held = try #require(Self.state(false, at: 1.149).pointer)
         for t in [1.15, 1.4, 2.0, 2.6] {
             let released = try #require(Self.state(false, at: t).pointer)
@@ -143,9 +131,8 @@ import EmiraCore
     }
 
     @Test func theLensNeverMoves() throws {
-        // The subject is a window growing by a third of a screen and then keeping or losing it, which
-        // is a shape read against the display's own edges. A lens travelling while the thing it frames
-        // changes size is two motions at once, and two motions at once is one nobody can read.
+        // A lens travelling while the thing it frames changes size is two motions at once, which nobody
+        // can read.
         let take = try #require(Catalog.take(for: "layout.interactive-resize", config: Config()))
         for t in [0.2, 1.0, 2.0, 3.4] { #expect(take.camera(at: t) == .wide) }
     }

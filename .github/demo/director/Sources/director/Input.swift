@@ -155,7 +155,6 @@ final class Input {
         }
     }
 
-    /// Presses and lets go of `combo`.
     func press(_ combo: KeyCombo) async {
         await pressModifiers(combo.flags)
         keyEvent(combo.key, down: true, flags: combo.flags, text: combo.text)

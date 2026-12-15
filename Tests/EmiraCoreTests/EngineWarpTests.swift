@@ -2,24 +2,12 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// The pointer following focus: which focus changes owe the pointer a visit, and *when* the visit is
-// paid. The timing is the whole of it — under a cover the reals have already teleported, so the right
-// target exists immediately while the user is still watching layers travel toward it.
-//
-// So the suite needs a clock: `trace` drives one transition frame by frame and reports the tick each
-// landmark fell on, which is the only way to state a rule whose whole content is "before the end".
-//
-// The platform facts stay recorded in the change file rather than asserted here: that a warp posts no
-// event, and that `CGWarpMouseCursorPosition` takes top-left global coordinates and works from a
-// background process, are facts about the window server no unit test can witness.
-
 @Suite struct EngineWarpTests {
 
     /// Full-width columns, so every focus across columns genuinely scrolls and opens a session.
     static let following = Config(widthPresets: PresetCycle([.proportion(1.0)]),
                                   mouseFollowsFocus: .lazy)
 
-    /// The same, snapping — for the "no session open" half of the one rule.
     static let followingSnapped = Config(widthPresets: PresetCycle([.proportion(1.0)]),
                                          transitionMode: .off, mouseFollowsFocus: .lazy)
 
@@ -27,26 +15,19 @@ import Testing
         effects.compactMap { if case .warpPointer(let rect) = $0 { rect } else { nil } }
     }
 
-    /// What one transition did, in ticks. `nil` for a landmark that never came.
     struct Trace {
         var warps: [Rect] = []
-        /// The tick the visit was paid on, counted from the command.
         var warpTick: Int?
-        /// The tick the session closed on — the instant the old rule paid at.
         var closeTick: Int?
-        /// Every `setLayerFrame` emitted in the same batch as the warp: where the user could see each
-        /// stand-in at the moment the cursor moved.
+        /// Each stand-in's frame in the warp's own batch: what the user saw as the cursor moved.
         var standIns: [LayerId: Rect] = [:]
-        /// The state the visit was paid into — the session is still open in it, so it is the only one
-        /// that can say which layer was standing in for which window.
+        /// The session is still open here, so only this state maps layers to windows.
         var atWarp = State()
-        /// The state once everything has come to rest.
         var settled = State()
     }
 
-    /// Drive one transition to its close, frame by frame, recording when things happened. Answers every
-    /// capture, reports the cover on screen, lands every real, then ticks — `EngineFix.drive` with a
-    /// clock in it, and bounded so a non-converging spring fails rather than hangs.
+    /// `EngineFix.drive` with a clock in it: the tick each landmark fell on is the only way to state
+    /// "before the end".
     static func trace(_ start: State, _ opening: [Effect]) -> Trace {
         var t = Trace()
         var s = start
@@ -99,13 +80,11 @@ import Testing
         let rects = Self.warps(effects)
         #expect(rects.count == 1)
         #expect(next.pointer.pendingWarp == nil)
-        // Into the window that now has focus, and inside the working area.
         let focused = try #require(next.world.focusedWindow)
         #expect(rects.first == next.world.windows[focused]?.frame
             .intersection(next.metrics()!.workingArea))
     }
 
-    /// Last, not first: the pointer arrives once the batch that moves the desktop has been issued.
     @Test func theWarpComesAfterTheRestOfTheBatch() {
         let s = EngineFix.world(3, config: Self.followingSnapped)
         let (_, effects) = Engine.reduce(s, .command(.focus(.left)))
@@ -117,8 +96,6 @@ import Testing
 
     // With a session open the visit is owed until the reveal reaches it
 
-    /// The whole rule, end to end: one visit, booked by the command, paid **while the window is still
-    /// travelling**, to the frame that window is going to come to rest at.
     @Test func aFocusMidTransitionIsPaidBeforeTheSessionCloses() throws {
         let s = EngineFix.world(3, config: Self.following)
         let (next, effects) = Engine.reduce(s, .command(.focus(.left)))
@@ -135,21 +112,16 @@ import Testing
         let warpTick = try #require(t.warpTick, "the visit was never paid")
         let closeTick = try #require(t.closeTick)
         #expect(warpTick < closeTick, "the pointer arrives before the transition ends, not with it")
-        // Not a hair before it: the point is a lead the eye can use. The spring's tail is most of the
-        // session, so half a window of travel left over lands the visit inside the first third of it.
+        // The spring's tail is most of the session, so a lead the eye can use lands in its first third.
         #expect(warpTick * 3 < closeTick,
                 "paid on tick \(warpTick) of \(closeTick) — too late to read as anticipation")
 
-        // Where it was sent is where the window ends up: a prediction, not a snapshot of a window
-        // mid-flight. This is the half the lead could quietly break.
+        // Sent to where the window comes to rest, not where it is mid-flight.
         let resting = try #require(t.settled.world.windows[owed]?.frame)
         let metrics = try #require(t.settled.metrics())
         #expect(t.warps.first == resting.intersection(metrics.workingArea))
     }
 
-    /// **The gate itself**: at the instant the cursor moves, the pixels under it belong to the window it
-    /// was sent to. Asked of the stand-in the same batch blits — the arriving window's own layer — which
-    /// is what the user is looking at while the cover is up, and the reason the lead is safe at all.
     @Test func theCursorLandsOnTheArrivingWindowsStandIn() throws {
         let s = EngineFix.world(3, config: Self.following)
         let (next, effects) = Engine.reduce(s, .command(.focus(.left)))
@@ -162,20 +134,17 @@ import Testing
 
         #expect(standIn.contains(landing),
                 "the cursor landed at \(landing) with the window's stand-in at \(standIn)")
-        // …and it is genuinely still travelling: a stand-in already at rest would make the test above
-        // true for the old close-gated timing too.
+        // Still travelling, or this would hold for a visit paid at the close too.
         #expect(!EngineFix.approx(standIn, try #require(t.warps.first), tol: 1),
                 "the window should still have ground to cover when the cursor arrives")
     }
 
-    /// Nothing is paid before the cover is up. The reals have not teleported yet, so the truth plane
-    /// still describes where the window *was* — there is no destination to have arrived at.
+    /// Until the reals teleport, the truth plane still describes where the window was.
     @Test func theVisitIsNotPaidBeforeTheCoverIsUp() throws {
         let s = EngineFix.world(3, config: Self.following)
         var (next, effects) = Engine.reduce(s, .command(.focus(.left)))
         let owed = try #require(next.pointer.pendingWarp)
 
-        // Every capture in — the session is `.raising`, one event short of a cover on the glass.
         for case .capture(_, let w, _) in effects {
             let (n, fx) = Engine.reduce(next, .captureReady(w))
             next = n
@@ -189,9 +158,6 @@ import Testing
         #expect(ticked.pointer.pendingWarp == owed, "and the visit is still owed")
     }
 
-    /// **The cover that holds a visit is the one over the window the pointer is going to.** A cover on
-    /// the other screen answers about neither the destination nor what is drawn under it, and holding
-    /// the visit for it would leave the cursor behind for a reveal it is not part of.
     @Test func aCoverOnAnotherDisplayDoesNotHoldTheVisit() throws {
         var s = MonitorSessionTests.desktop(2, config: Self.following)
         let left = try #require(s.monitors.shown(on: MonitorId(1)))
@@ -199,7 +165,7 @@ import Testing
         let owed = try #require(s.workspaces[left].allWindowIds.first(where: s.world.placedOnScreen.contains))
         #expect(s.motion.phase(of: MonitorId(1)) == .idle)
 
-        // A session on the second display only, opened where a cross-display edit would leave one.
+        // A session on the second display only.
         s.motion.openTransition(scope: [owed], on: MonitorId(2))
         #expect(s.motion.isTransitioning)
 
@@ -209,8 +175,6 @@ import Testing
         #expect(next.pointer.pendingWarp == nil)
     }
 
-    /// Newest wins — the resolution `FocusIntent` and every retargeted animator already use. A second
-    /// focus mid-scroll means the pointer was always going to the second window.
     @Test func aSecondFocusMidTransitionRetargetsTheVisit() {
         let s = EngineFix.world(3, config: Self.following)
         let (first, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -222,8 +186,6 @@ import Testing
         #expect(second.pointer.pendingWarp != owed, "the visit should follow the newest focus")
     }
 
-    /// The hold timeout closes the session regardless, which is exactly the case the single rule —
-    /// "owed, and no session open" — has to cover without naming it.
     @Test func aTimedOutTransitionStillPaysTheVisit() {
         let s = EngineFix.world(3, config: Self.following)
         let (next, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -236,8 +198,6 @@ import Testing
 
     // What is never visited
 
-    /// A window that has left the strip while the cover was up is not one to send the pointer to, and
-    /// nothing retries: the visit is dropped whether or not it produced an effect.
     @Test func aWindowThatWentAwayIsNotVisited() {
         let s = EngineFix.world(3, config: Self.following)
         let (next, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -248,9 +208,6 @@ import Testing
         #expect(gone.pointer.pendingWarp == nil || gone.pointer.pendingWarp != owed)
     }
 
-    /// Minimized is off the screen for a reason that has nothing to do with the strip — the same
-    /// `isOnScreen` predicate `[focus] system-events = on-screen` judges a report against. A visit owed
-    /// to a window that has since gone to the Dock is dropped rather than paid or retried.
     @Test func aWindowThatWentToTheDockIsNotVisited() throws {
         var s = EngineFix.world(2, config: Self.followingSnapped)
         s = EngineFix.settle(Engine.reduce(s, .windowMinimized(WindowId(1))).0)
@@ -262,9 +219,6 @@ import Testing
         #expect(next.pointer.pendingWarp == nil)
     }
 
-    /// A parked column is somewhere else on the strip and the pointer has no business out there. The
-    /// answer is `World.placedOnScreen` — what the last placement pass decided — rather than a frame
-    /// re-derived against a viewport that describes a destination rather than a position.
     @Test func aParkedWindowIsNotVisited() throws {
         var s = EngineFix.world(3, config: Self.followingSnapped)
         let parked = try #require(s.world.tiledWindowIds.first { !s.world.placedOnScreen.contains($0) })
@@ -275,8 +229,7 @@ import Testing
         #expect(next.pointer.pendingWarp == nil)
     }
 
-    /// …and a window the same pass *did* put on the glass is visited, which is what makes the test
-    /// above about the predicate rather than about the tick.
+    /// The control for the test above: it's the predicate, not the tick.
     @Test func anOnScreenWindowIsVisited() throws {
         var s = EngineFix.world(3, config: Self.followingSnapped)
         let onScreen = try #require(s.world.placedOnScreen.sorted().first)
@@ -287,9 +240,8 @@ import Testing
         #expect(next.pointer.pendingWarp == nil)
     }
 
-    /// A column only half revealed at the viewport's edge takes the pointer to the part of itself the
-    /// user can actually see — otherwise the centre of a straddling window is off the screen, and
-    /// macOS would land the cursor at the edge with no relation to the window that asked for it.
+    /// A straddling window's centre may be off the screen, where macOS would clamp the cursor to the
+    /// edge.
     @Test func aStraddlingWindowIsVisitedWhereItCanBeSeen() throws {
         // Three ½-width columns in a 1000-wide viewport, centred on the *middle* one: the outer two
         // hang over the edges by 250 points each.
@@ -312,10 +264,8 @@ import Testing
 
     // The ladder
 
-    /// **The rung is not on the effect.** Every one of them emits the identical warp — the difference
-    /// is whether a pointer already inside the rect is centred anyway, and that is a question only the
-    /// shell can ask, so it reads `recentres` off the config the way the compositor reads
-    /// `[animation] window`. Both halves are pinned here: the mapping, and that the stream doesn't move.
+    /// Whether a pointer already inside the rect is centred anyway is a question only the shell can
+    /// ask, so it reads `recentres` off the config and every rung emits the same warp.
     @Test func everyRungEmitsTheSameWarpAndDiffersOnlyInRecentres() {
         #expect(MouseFollowsFocus.off.recentres == false)
         #expect(MouseFollowsFocus.lazy.recentres == false)
@@ -333,9 +283,7 @@ import Testing
         #expect(emitted.dropFirst().allSatisfy { $0 == emitted[0] })
     }
 
-    /// **The one source it removes.** Under `force` a hover yanks the cursor the user has their hand on
-    /// toward a centre they did not aim at — and the window under it is already the right one, so the
-    /// recentring is all the warp can add.
+    /// Under `force` a hover yanks the cursor under the user's hand toward a centre they didn't aim at.
     @Test func exceptHoverLeavesAHoveredFocusAlone() throws {
         var config = Self.followingSnapped
         config.mouseFollowsFocus = .exceptHover
@@ -350,8 +298,7 @@ import Testing
         #expect(next.pointer.pendingWarp == nil)
     }
 
-    /// …and `force` does take the pointer along, which is what makes the test above about the rung
-    /// rather than about hover being a special case in the post-pass.
+    /// The control for the test above.
     @Test func forceFollowsAHoveredFocusToo() throws {
         var config = Self.followingSnapped
         config.mouseFollowsFocus = .force
@@ -364,8 +311,7 @@ import Testing
         #expect(Self.warps(effects).count == 1)
     }
 
-    /// **Only the pointer's own focus is removed, not every focus emira did not command.** A Cmd-Tab
-    /// or a Dock click is a focus the hand was not already on, so the pointer follows it.
+    /// A Cmd-Tab or a Dock click is a focus the hand isn't already on.
     @Test func exceptHoverStillFollowsASystemFocus() {
         var config = Self.followingSnapped
         config.mouseFollowsFocus = .exceptHover
@@ -377,8 +323,6 @@ import Testing
         #expect(Self.warps(effects).count == 1)
     }
 
-    /// A window opening takes focus, so it takes the pointer — the same rule, and one the hand is not
-    /// already on either.
     @Test func exceptHoverStillFollowsAnArrivingWindow() {
         var config = Self.followingSnapped
         config.mouseFollowsFocus = .exceptHover
@@ -389,10 +333,8 @@ import Testing
         #expect(Self.warps(effects).count == 1)
     }
 
-    /// A declined focus **cancels** the visit an earlier one booked rather than leaving it standing:
-    /// paying it would send the pointer to a window that no longer has focus. Reachable in the few ms
-    /// between a session opening and its cover going up — the one interval in which the shell still
-    /// dispatches a crossing into an open transition.
+    /// Reachable between a session opening and its cover going up, the one interval in which the shell
+    /// still dispatches a crossing into an open transition.
     @Test func aHoveredFocusCancelsAVisitAlreadyOwed() throws {
         var config = Self.following
         config.mouseFollowsFocus = .exceptHover
@@ -411,7 +353,6 @@ import Testing
                 "the visit to the window focus has left is not still owed")
     }
 
-    /// `off` owes nothing at all — the gate is on the rung, not on the effect.
     @Test func offOwesNoVisit() {
         var config = Self.followingSnapped
         config.mouseFollowsFocus = .off
@@ -421,9 +362,6 @@ import Testing
         #expect(next.pointer.pendingWarp == nil)
     }
 
-    /// …and it cancels a visit already standing, rather than only declining the next one. A debt
-    /// outlives the event that booked it, so a reload mid-transition is the one way a rung can change
-    /// under one — and paying it afterwards would move a pointer for a setting nobody has on.
     @Test func turningTheSettingOffCancelsAVisitAlreadyOwed() throws {
         let s = EngineFix.world(3, config: Self.following)
         let (owing, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -436,7 +374,6 @@ import Testing
         #expect(next.pointer.pendingWarp == nil)
         #expect(Self.warps(effects).isEmpty)
 
-        // And the session closing afterwards pays nothing, which is the half that would have leaked.
         let (closed, out) = Engine.reduce(next, .holdTimeout(MonitorId(1)))
         #expect(Self.warps(out).isEmpty)
         #expect(closed.pointer.pendingWarp == nil)
@@ -452,8 +389,6 @@ import Testing
         #expect(next.pointer.pendingWarp == nil)
     }
 
-    /// A command that moves the strip without moving focus owes nothing: this follows *focus*, and
-    /// centring a column the user is already in is not a focus change.
     @Test func aScrollThatDoesNotMoveFocusOwesNothing() {
         var s = EngineFix.world(3, config: Self.followingSnapped)
         s = EngineFix.settle(Engine.reduce(s, .command(.centerColumn)).0)
@@ -463,7 +398,6 @@ import Testing
         #expect(next.pointer.pendingWarp == nil)
     }
 
-    /// Focus leaving every managed window has nowhere to send a pointer.
     @Test func focusLeavingEverythingOwesNothing() {
         let s = EngineFix.world(3, config: Self.followingSnapped)
         let (next, effects) = Engine.reduce(s, .focusChanged(nil, origin: .system))

@@ -1,7 +1,5 @@
 #!/usr/bin/env bun
 //
-// `scene.ts`'s loop into an animated webp, plus a still of the word at rest.
-//
 //   bun render.ts                     out/logo.webp, out/logo.png, out/logo.svg
 //   bun render.ts --out <path>        the webp there instead
 //   bun run ship                      the README's copy, and the app's golden (`golden.ts`)
@@ -9,13 +7,6 @@
 //   bun render.ts --fps 60            at that rate rather than scene.ts's
 //   bun render.ts --sheet             out/sheet.png: every step as it settles, on light and dark
 //   bun render.ts --sheet 6.1,6.2     …or the instants named, in seconds
-//
-// resvg rasterizes each frame and `img2webp` from libwebp does the animation encode. A run of
-// identical frames — the rest, the holds — is written once with the run's duration, so stillness
-// costs nothing and the delays carry the timing.
-//
-// Lossless, because flat fills and hard edges are what it's for: lossy at q90 came out half again
-// the size. `-m 6` bought nothing, and made a lossy encode take minutes instead of seconds.
 
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

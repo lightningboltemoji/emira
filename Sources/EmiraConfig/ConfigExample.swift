@@ -1,31 +1,12 @@
-// The example config file, generated from the schema rather than restated beside it.
-//
-// It used to be a comment block at the top of `ConfigSyntax.swift`, and that comment is the proof this
-// is worth doing: a hand-written restatement of the reader, kept true by nothing but a careful eye. Now
-// the settings, their sentences and their defaults all come off the one table the reader runs, so the
-// document cannot describe a schema emira doesn't have.
-//
-// The four surfaces the table deliberately doesn't describe come off `ConfigSchema.bespoke`, which
-// carries the prose each of them writes. Where one goes falls out of how the file spells it — a dotted
-// key joins the table it names, a bare one opens a header of its own — so this places nothing by hand
-// and cannot leave a surface out by saying nothing about it. Their prose is hand-written for the same
-// reason their readers are, and the whole document is *parsed* by the test that pins it, so a spelling
-// that stopped being legal fails the suite instead of misleading a reader.
-
 extension ConfigSchema {
 
-    /// Every setting emira has, written out as the config file that would set each to its default.
-    ///
-    /// Pinned by a golden file (`config.example.toml`), which is what the docs quote: generated means it
-    /// cannot drift from the reader, and golden means it cannot change without someone reading the diff.
     public static var document: String {
         var tables: [(header: String, entries: [String])] = []
         for setting in settings {
             let header = "[\(setting.table)]"
             if tables.last?.header != header { tables.append((header, [])) }
             tables[tables.endIndex - 1].entries.append(entry(setting))
-            // A surface written directly after this key — `outer-gap` follows `window-gap`, so the
-            // three gaps are documented together.
+            // A surface written straight after this key: `outer-gap` follows `window-gap`.
             for surface in bespoke where surface.after == setting.key {
                 tables[tables.endIndex - 1].entries.append(surface.documentation)
             }
@@ -43,7 +24,6 @@ extension ConfigSchema {
         return ([preamble] + generated + blocks).joined(separator: "\n\n") + "\n"
     }
 
-    /// One setting: its sentence, what it may be, and the line that sets it to its default.
     private static func entry(_ setting: Setting) -> String {
         let notes = [setting.help] + [setting.kind.legend].compactMap { $0 }
         return (notes.flatMap(comment) + ["\(TOMLTable.spell(key: setting.name)) = "

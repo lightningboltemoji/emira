@@ -1,27 +1,15 @@
 import Foundation
 import EmiraCore
 
-// What `emira watch` streams: the desktop as something outside emira reads it — what each display
-// shows, the columns on it and what they are called, and where focus is. A bar, a script and a status
-// widget all want this and none of them wants `State`, which `debug` dumps and which is nobody's
-// contract. So this one is versioned on its own, apart from the wire's envelope around it.
-//
-// **Discrete facts only.** Nothing here moves while a transition runs — no frame, no scroll offset, no
-// title — so a command costs a watcher about two lines, the change and then `moving` settling, and
-// never one per tick. `GuideTrigger`'s rule, one consumer further out.
-//
-// **Every key is always present.** An absent fact is `null`, never a missing key: a consumer that
-// merges each line into what it had would otherwise keep the focus that went away.
+// Every key is always present: an absent fact is `null`, never a missing key, or a consumer that merges
+// each line into what it had would keep the focus that went away.
 
-/// One snapshot of the desktop, as `watch` publishes it. Every line is a whole one, never a delta, so
-/// a consumer that falls behind can drop every line but the newest.
+/// Each line is a whole snapshot, never a delta.
 public struct DesktopStatus: Sendable, Equatable, Codable {
 
-    /// The schema's version. Bumped when a field changes meaning or goes away; a field added is not a
-    /// bump, since a reader that ignores keys it does not know reads the new shape unchanged.
+    /// Bumped when a field changes meaning or goes away, not when one is added.
     public static let currentVersion = 1
 
-    /// One window: its id, and the app it belongs to — as the user calls it and as macOS does.
     public struct Window: Sendable, Equatable, Codable {
         public var id: WindowId
         /// The app's own name, localized: "Safari", not the bundle id.
@@ -64,7 +52,6 @@ public struct DesktopStatus: Sendable, Equatable, Codable {
         }
     }
 
-    /// One attached display, and the workspace on it.
     public struct Display: Sendable, Equatable, Codable {
         /// Opaque and stable while the display stays attached; a workspace's `display` names it.
         public var id: String
@@ -94,12 +81,10 @@ public struct DesktopStatus: Sendable, Equatable, Codable {
         }
     }
 
-    /// One address with something on it, or on a screen.
     public struct Workspace: Sendable, Equatable, Codable {
         public var name: WorkspaceName
         /// The display holding it, or `nil` while no display is attached.
         public var display: String?
-        /// Whether some display is showing it right now.
         public var shown: Bool
         public var windows: Int
 
@@ -176,8 +161,6 @@ public struct DesktopStatus: Sendable, Equatable, Codable {
         try container.encode(workspaces, forKey: .workspaces)
     }
 
-    /// The snapshot as one compact line of JSON, keys sorted — what `watch` prints, and what
-    /// `Reply.desktop` carries.
     public func json() throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

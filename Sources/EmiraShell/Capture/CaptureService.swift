@@ -2,37 +2,22 @@ import CoreGraphics
 import Foundation
 import EmiraCore
 
-// The capture plane: the pixels the cover is built from. ScreenCaptureKit itself is in
-// `SCKCapturer.swift`; the policy here is four rules.
+// The policy is four rules:
 //
-//  1. Every `capture` answers, exactly once, within a deadline. The core emits `beginTransition` on the
-//     *last* `captureReady`, so a still that never arrives is a command that silently does nothing with
-//     no cover raised and no hold timer to rescue it. Failure, timeout and unknown-window all answer.
-//  2. No ack leaves a head batch before **every** base it needs has landed. A batch delivers its pieces
-//     as they land, and an overlay's own fill is black, so a raise with a base missing blacks out that
-//     display. One base per covered screen, because a base is a photograph of one screen — while a
-//     window still is filmed once however many screens are covered, its own surface being
-//     display-independent.
+//  1. Every `capture` answers exactly once, within a deadline. The core raises on the last
+//     `captureReady`, so a still that never arrives is a command that silently does nothing.
+//  2. No ack leaves a head batch before its base has landed: an overlay's own fill is black.
 //  3. The store is written before the acks go out: the last `captureReady` re-enters the pump
-//     synchronously and comes back out as `raiseCover`, which reads this store.
-//  4. A photograph outlives the cover it was taken for. Capture resolution is an entitlement a live
-//     cover holds — a window image at 2× is several megabytes — so releasing the last of them reduces
-//     the photograph in place rather than dropping it. One store, `SurfaceCache`, holds both, and the
-//     batch a piece came from goes with it — pieces reach the store in arrival order, which is not the
-//     order they were filmed in.
-//
-// `CoverMode` is the only policy here the core does not decide, and it changes two things: whether a
-// window whose kept still fits is ready *now*, its own capture following as a `captureRefreshed`, or
-// only once that capture lands; and whether the stills kept for the next cover are filmed again at rest
-// (`refresh`). The gate the core counts down is identical every way.
+//     synchronously and comes back out as `raiseCover`, which reads the store.
+//  4. Pieces reach the store in arrival order, which isn't the order they were filmed in, so each
+//     carries the batch it came from.
 
-/// A window's corner radius in points as one still read it, and whether that still showed the window at
-/// rest. A reading off a window the server is animating is near its corner, and stands in for one at rest
-/// until one arrives.
+/// In points. A reading off a window the server is animating is near its corner, and stands in until
+/// one at rest arrives.
 public struct CornerReading: Sendable, Equatable {
     /// Read inside whatever border the window was drawn in.
     public let radius: Double
-    /// Drawn at its frame to the pixel and inside no border, rather than as the server animates a window.
+    /// Drawn at its frame to the pixel and inside no border, not as the server animates a window.
     public let isAtRest: Bool
 
     public init(radius: Double, isAtRest: Bool) {
@@ -40,27 +25,19 @@ public struct CornerReading: Sendable, Equatable {
         self.isAtRest = isAtRest
     }
 
-    /// Of two readings of one window, the one to round it by: one at rest over one that is not, and `first`
-    /// where they are alike.
+    /// One at rest over one that isn't, and `first` where they're alike.
     public static func preferred(_ first: CornerReading?, _ second: CornerReading?) -> CornerReading? {
         first?.isAtRest == true || second?.isAtRest != true ? first ?? second : second
     }
 }
 
-/// One window's captured surface, and the frame it was taken from.
-///
-/// The frame travels *with* the image because the core only knows where the window was supposed to be,
-/// while the capture knows where it actually was. Core (top-left, global) space — no flip here.
+/// `frame` is where the window actually was when filmed, which the core can only suppose.
 public struct CapturedSurface: Sendable {
-    /// Captured at native backing resolution.
     public let image: CGImage
-    /// Where the window was when it was captured, in core coordinates.
     public let frame: Rect
-    /// The corner baked into `image` — `nil` when the pixels couldn't say. Its radius is what this still is
-    /// rounded by when it stands in for its window (`Reconstruction`), at rest or not.
+    /// `nil` when the pixels couldn't say.
     public let corner: CornerReading?
-    /// Whether the app painted the window's whole width (`measuredWhole`). `SurfaceCache` is what reads
-    /// it; `true` is the answer for anything nobody measured, so an unmeasured still is a usable one.
+    /// `true` for anything nobody measured, so an unmeasured still is a usable one.
     public let isWhole: Bool
 
     public init(image: CGImage, frame: Rect, corner: CornerReading? = nil, isWhole: Bool = true) {
@@ -70,9 +47,8 @@ public struct CapturedSurface: Sendable {
         self.isWhole = isWhole
     }
 
-    /// A bitmap context `image` draws into as a copy: its own colour space where that can host one, the
-    /// device's otherwise, in ScreenCaptureKit's layout. Any other converts every pixel of a still on each
-    /// draw — tens of milliseconds for a full-screen window, to read a handful of alpha values.
+    /// In the image's own colour space where that can host one, and in ScreenCaptureKit's layout: any
+    /// other converts every pixel on each draw, tens of milliseconds for a full-screen still.
     static func context(width: Int, height: Int, drawing image: CGImage) -> CGContext? {
         [image.colorSpace, CGColorSpaceCreateDeviceRGB()].lazy.compactMap { $0 }.compactMap {
             CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -80,7 +56,7 @@ public struct CapturedSurface: Sendable {
                           | CGBitmapInfo.byteOrder32Little.rawValue)
         }.first
     }
-    /// Where alpha sits in each pixel of a `context(width:height:drawing:)`: premultiplied B,G,R,A in memory.
+    /// Premultiplied B,G,R,A in memory.
     static let alphaByte = 3
 
     /// The widest border, in pixels, the window server draws a window inside. A margin both corners share
@@ -90,9 +66,8 @@ public struct CapturedSurface: Sendable {
     /// corner a window at rest is opaque to the last level, so this absorbs only rounding.
     static let edgeSlack = 0.1
 
-    /// A window's corner read out of its own capture: the alpha deficit of a block at each top corner, less
-    /// the border both corners share, inverted from a quarter-disc's `r²(1 − π/4)`. At rest as far as the
-    /// pixels can say — inside no border; `nil` is pixels that could not say, and a square corner answers 0.
+    /// The alpha deficit of a block at each top corner, less the border both corners share, inverted
+    /// from a quarter-disc's `r²(1 − π/4)`. At rest if inside no border; a square corner answers 0.
     public static func measuredCorner(of image: CGImage, scale: CGFloat) -> CornerReading? {
         guard scale > 0, image.width > 0, image.height > 0 else { return nil }
         // Comfortably past any plausible window corner, and within half the window, so its far strips
@@ -142,9 +117,8 @@ public struct CapturedSurface: Sendable {
         guard let context = context(width: probe, height: probe, drawing: image) else { return nil }
         let stride = context.bytesPerRow
 
-        // Core Graphics draws from a bottom-left origin into a top-down buffer, so aligning the image's
-        // *top* with the block's top means placing its origin `probe − height` below zero. Backwards
-        // measures the bottom corner instead: plausible, and wrong.
+        // Core Graphics draws from a bottom-left origin into a top-down buffer, so the image's top meets
+        // the block's at `probe − height`. Backwards measures the bottom corner: plausible, and wrong.
         context.draw(image, in: CGRect(x: CGFloat(x), y: CGFloat(probe - image.height),
                                        width: CGFloat(image.width), height: CGFloat(image.height)))
         guard let data = context.data else { return nil }
@@ -172,20 +146,10 @@ public struct CapturedSurface: Sendable {
                      isCorner: Double(inside) / lines <= edgeSlack)
     }
 
-    /// Whether `image` carries pixels across its whole width. An app that rasterizes what is on screen
-    /// leaves a still transparent where the window hung off the display, and that band is a hole a
-    /// stand-in would carry back across the glass.
-    ///
-    /// Columns only, because the strip scrolls on one axis and a window's height is the working area's.
-    /// Resampled rather than scanned — 0.004 ms against 7.3 ms for every pixel of a 2556×2090 still —
-    /// and a band has to average under one alpha level in 255 to count as unpainted, which a rounded
-    /// corner never approaches: it costs its band about a hundredth.
-    ///
-    /// A window whose own shape leaves a transparent margin down an edge reads the same as one with a
-    /// hole, and there is nothing in the pixels to tell them apart. It costs that window nothing: every
-    /// film of it answers alike, so none of them is ever the whole one another loses to.
-    ///
-    /// Unmeasurable answers `true`. A still nothing could read is one to use, not one to refuse.
+    /// Columns only, since the strip scrolls on one axis. Resampled, not scanned; a band has to average
+    /// under one alpha level in 255 to count as unpainted, which a rounded corner never approaches. A
+    /// window whose own shape leaves a clear margin reads as holed, but so does every film of it, so
+    /// none loses to another. Unmeasurable answers `true`.
     public static func measuredWhole(of image: CGImage) -> Bool {
         guard image.width > 0, image.height > 0 else { return true }
         let (columns, rows) = (20, 4)
@@ -206,8 +170,6 @@ public struct CapturedSurface: Sendable {
     }
 }
 
-/// One window to capture: the core's id and the public window number the capturer keys on. Translated
-/// here so nothing below this file knows what a `WindowId` is.
 public struct CaptureRequest: Sendable {
     public let id: WindowId
     public let number: CGWindowID
@@ -218,22 +180,14 @@ public struct CaptureRequest: Sendable {
     }
 }
 
-/// One thing a batch produced, handed over the moment it lands rather than with the rest of its batch.
-///
-/// Optional by absence in both directions: a window whose still failed simply never appears, and a base
-/// that failed never does either. No errors, because there is no decision to make from one.
-///
-/// The base carries no display id, and does not need one: a `SurfaceCapturer` *is* one display's, so
-/// which screen a base is of is a fact about who was asked rather than about the answer.
+/// Handed over as it lands. A still or base that failed simply never appears.
 public enum CapturePiece: Sendable {
-    /// The capturer's display *excluding* every requested window — the desktop the layers slide over.
     case base(CGImage)
     case window(WindowId, CapturedSurface)
 }
 
-/// What a batch opening a cover cuts from its base beyond the requests' own holes, filming none of it:
-/// `departed`, windows management has let go of that the server may still be fading out, and `concealed`,
-/// the parked windows a tarp is drawing over.
+/// What a base leaves out beyond the requested windows, filming none of it: `departed`, windows
+/// management has let go of that may still be fading out, and `concealed`, those under a tarp.
 public struct BaseRequest: Sendable, Equatable {
     public let departed: Set<CGWindowID>
     public let concealed: Set<CGWindowID>
@@ -244,24 +198,13 @@ public struct BaseRequest: Sendable, Equatable {
     }
 }
 
-/// The untestable half: ScreenCaptureKit behind one method.
+/// Delivers each piece as it arrives and calls `done` exactly once, on the main actor, however the
+/// batch turns out, the grant missing included. Pieces stream because the window server serialises
+/// screenshots, so a cover gated on the base needn't wait for the last still.
 ///
-/// Implementers must deliver each piece to `piece` as it arrives and call `done` exactly once, on the
-/// main actor, however the batch turns out — including when the grant is missing and nothing can be
-/// captured at all. Pieces stream because the window server *serializes* screenshots, so a batch's
-/// stills arrive about 10 ms apart and a cover gated on the base need not wait for the last.
-///
-/// `base` is `nil` for a batch *growing* an existing cover: a second base taken mid-transition would
-/// bake the first batch's windows, by then already teleported, into the desktop behind their own
-/// sliding layers.
-///
-/// **`requests` is both instructions at once**: photograph these windows, and cut them out of the base.
-/// The two can be one again now that a cover names its display — a batch goes to exactly one capturer,
-/// the one whose screen the cover is over, so the windows it films and the hole its base needs are the
-/// same list. (They had to be separate while one session covered every screen and only the first
-/// capturer filmed.) What the hole needs beyond that list is `BaseRequest`'s. A window straddling two
-/// displays is the case this does not serve: it is covered on the display its workspace lives on, and
-/// its other half is left in the neighbouring desktop.
+/// `requests` are filmed and also cut out of the base. A window straddling two displays leaves its far
+/// half in the neighbouring desktop. `base` is `nil` for a batch growing a cover: a second base would
+/// bake the first batch's windows, already teleported, into the desktop behind their own layers.
 @MainActor
 public protocol SurfaceCapturer: AnyObject {
     func capture(_ requests: [CaptureRequest], base: BaseRequest?,
@@ -269,8 +212,7 @@ public protocol SurfaceCapturer: AnyObject {
                  done: @escaping @MainActor () -> Void)
 }
 
-/// One window a transition needs pixels for, and the size the core records it at — which is what decides
-/// whether a kept still may stand in for it (`Effect.capture`, `SurfaceCache`).
+/// `size` decides whether a kept still may stand in for the window.
 public struct CaptureTarget: Sendable, Equatable {
     public let id: WindowId
     public let size: Size
@@ -281,9 +223,7 @@ public struct CaptureTarget: Sendable, Equatable {
     }
 }
 
-/// Names one display's cover's worth of stills, so a cross-fade finishing *after* a newer transition
-/// started capturing cannot free the newer one's pixels. A token rather than an `Int` because the only
-/// way to hold one is to have been handed it by `closeCover(on:)`.
+/// So a fade finishing after a newer transition started capturing can't free the newer one's pixels.
 public struct CoverToken: Sendable, Equatable {
     let monitor: MonitorId
     let generation: Int
@@ -293,120 +233,80 @@ public struct CoverToken: Sendable, Equatable {
     }
 }
 
-/// One window's pixels, outside every cover — what a hoist is drawn from (`Effect.setHoists`). Separate
-/// from `CaptureStore` because nothing about it is a cover's: no base, no session, no ack, and no
-/// entitlement, since the panel holds the `CGImage` itself. It shares only the capturer, and therefore
-/// the display a still is filmed at the backing scale of.
+/// Pixels outside every cover: no base, no session, no ack, and no entitlement, since the panel holds
+/// the image itself.
 @MainActor
 public protocol SurfaceFilmer: AnyObject {
-    /// Photograph `window` for a hoist on `monitor` and hand the result back, exactly once. `nil` for
-    /// every failure there is — an unknown window, a departed display, a missing Screen Recording
-    /// grant — because there is no decision to make from which.
+    /// Answers exactly once; `nil` for every failure.
     func film(_ window: WindowId, on monitor: MonitorId,
               then: @escaping @MainActor (CapturedSurface?) -> Void)
 }
 
-/// The reconstruction's source of pixels: ask for a batch, read what arrived, drop it when the cover
-/// comes down. `CompositingExecutor` drives `capture`/`discard` and `Reconstruction` reads
-/// `surface(for:)`/`base`; one object because those writes and reads are ordered against each other
-/// (rule 3 above).
+/// One object because its writes and reads are ordered against each other (rule 3).
 @MainActor
 public protocol CaptureStore: AnyObject {
-    /// Capture these windows for `monitor`'s cover — and, if that display has no cover session open,
-    /// the desktop behind them — then ack each through `feedback` as `Event.captureReady`, exactly once
-    /// and within a bounded time. A batch that finds that display's session already open is *growing*
-    /// its cover and takes no new base.
-    ///
-    /// Where `CoverMode.standsIn`, a window a kept still fits is acked at once, its own capture arriving
-    /// later as `Event.captureRefreshed` — still one `captureReady` per window.
+    /// Acks each target as `Event.captureReady` exactly once, within a bounded time; a batch opening
+    /// `monitor`'s cover also takes its base. Where `CoverMode.standsIn`, a window a kept still fits is
+    /// acked at once, and its own capture arrives later as `Event.captureRefreshed`.
     func capture(_ targets: [CaptureTarget], on monitor: MonitorId, feedback: EventSink)
 
-    /// This cover's still for `window`, if one arrived. Not keyed by display: a window is filmed once
-    /// and one still serves every cover, `SCContentFilter(desktopIndependentWindow:)` being
-    /// display-independent already.
+    /// Not keyed by display: a window's capture is display-independent.
     func surface(for window: WindowId) -> CapturedSurface?
 
-    /// This cover's desktop base for one display, if one arrived. Per display, because a base *is* a
-    /// photograph of a screen — the one thing in the store that cannot be shared between covers.
     func base(of monitor: MonitorId) -> CGImage?
 
-    /// `monitor`'s cover session is over: the next `capture` for it starts a fresh one and takes a
-    /// fresh base. The stills stay alive — on screen for the whole cross-fade — until the token reaches
-    /// `discard`.
+    /// The stills stay alive, on screen through the fade, until the token reaches `discard`.
     func closeCover(on monitor: MonitorId) -> CoverToken
 
-    /// Release the stills the cover `token` names, minus any another live cover is still showing.
-    /// Ignored if a newer cover on that display claimed them.
+    /// Keeps any still another live cover is showing. Ignored if a newer cover on that display has
+    /// claimed the stills.
     func discard(_ token: CoverToken)
 
-    /// Keep a still of each of `targets` at its size for `monitor`'s next cover, filming those with none
-    /// kept already. The whole set, replacing the last named for that display. Owes no ack, and a store
-    /// that keeps no stills has nothing to film.
+    /// The whole set for `monitor`'s next cover, replacing the last. Owes no ack.
     func keep(_ targets: [CaptureTarget], on monitor: MonitorId)
 }
 
-/// What one batch cost and yielded. Reported because the other instrument cannot see it:
-/// frames-per-transition is counted from the raise, and everything measured here precedes it.
+/// Everything here precedes the raise, which is where the frame count starts.
 public struct CaptureReport: Sendable {
-    /// How many windows the batch owed an ack for.
     public let windows: Int
-    /// How many of them still have no still afterwards — holes in the cover.
     public let missing: Int
-    /// How many windows a kept still was *installed* for — cache hits at request time, which is not the
-    /// same as how many the cover was actually built from (`standing`).
+    /// Cache hits at request time, not how many the cover was built from (`standing`).
     public let stoodIn: Int
-    /// How many of those still had nothing better to show when the batch stopped owing acks — the layers
-    /// the raise paints with kept pixels. Zero against a high `stoodIn` is a cover that came out exact
-    /// because every stand-in was overtaken before the gate opened.
+    /// Stand-ins not yet overtaken by their own capture when the batch stopped owing acks.
     public let standing: Int
-    /// Wall-clock from the request to the moment the batch stopped owing acks — **the head latency**,
-    /// i.e. what a keypress feels like before anything moves. `nil` if it never stopped owing them.
+    /// From the request until no ack is owed: the head latency, what a keypress feels like before
+    /// anything moves.
     public let gate: TimeInterval?
-    /// Wall-clock from the request to the base landing, `nil` if it never did. The gate can be no
-    /// earlier than this, and where the mode stands in it should be barely later.
+    /// From the request until the base lands. The gate can be no earlier, and where the mode stands in
+    /// it should be barely later.
     public let base: TimeInterval?
-    /// Wall-clock from the request to the resolution: `SCShareableContent` plus the fan-out.
+    /// `SCShareableContent` plus the fan-out.
     public let elapsed: TimeInterval
-    /// Whether the deadline resolved it rather than the capturer.
     public let timedOut: Bool
-    /// The display whose cover this batch was for — two covers are two transitions, and a log line
-    /// that cannot say which screen it is about describes neither.
     public let monitor: MonitorId
-    /// Whether this batch opened the cover (and so took the base), or grew one already raised.
+    /// Opened the cover and took the base, rather than grew one.
     public let isHead: Bool
 }
 
-/// The capture plane's policy: batch, bound, ack, cache.
 @MainActor
 public final class CaptureService: CaptureStore, SurfaceFilmer {
 
-    /// How long a batch may hold the head of a transition: a five-window strip on a 5K display lands near
-    /// 320 ms. Past it a head batch with no base snaps (`Event.coverUnavailable`), and a window still out
-    /// is a hole in the cover, or a stand-in that sharpens late.
+    /// A five-window strip on a 5K display lands near 320 ms. Past it a head batch with no base snaps,
+    /// and a window still out is a hole in the cover, or a stand-in that sharpens late.
     public static let defaultDeadline: TimeInterval = 0.4
 
     private let registry: WindowRegistry
-    /// One capturer per display, keyed by it. **A batch goes to exactly one of them** — the display
-    /// whose cover it is for — which is what makes the still's scale the destination overlay's, the one
-    /// thing §8 says a cross-display move must get right. A window's own surface is display-independent,
-    /// so a window owed by two covers is filmed once per cover and the second film is what carries the
-    /// second display's scale.
+    /// A batch goes to the one capturer whose display its cover is over, so a still has that overlay's
+    /// scale, and a window owed by two covers is filmed once for each.
     private var capturers: [MonitorId: any SurfaceCapturer]
-    /// Whether a display this was built for is still attached. **A departed display's capturer can
-    /// produce no base at all**, and a head batch owing one abandons that cover — so without this an
-    /// unplug would put every transition for the rest of the session on the `snap` path. The shell's
-    /// set of capturers is fixed at launch; which of them still name a display is not.
+    /// A departed display's capturer can produce no base, so its batches are resolved at once.
     public var isAttached: @MainActor (MonitorId) -> Bool = { _ in true }
-    /// The parked windows a tarp is drawing over (`Scrims.concealedNumbers`), cut from every base.
     public var concealed: @MainActor () -> Set<CGWindowID> = { [] }
     private let scheduler: any DelayScheduler
     private let deadline: TimeInterval
-    /// Where stills go to outlive their cover, and where a stand-in comes from.
     private let cache: SurfaceCache
 
-    /// When a cover may be raised. Read when a batch is *issued*, so a config reload landing mid-flight
-    /// changes the next transition rather than the one in the air — the same rule `Reconstruction`
-    /// applies to `WindowAnimation`.
+    /// Read when a batch is issued, so a reload changes the next transition, not the one in the air.
     public var mode: CoverMode {
         didSet {
             guard mode != oldValue else { return }
@@ -416,93 +316,67 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         }
     }
 
-    /// How often `CoverMode.immediateFresh` looks for a kept still to film again, and so about the oldest
-    /// a stand-in gets while the desktop is in use. Half of it is young enough to be left alone, which
-    /// is a cover's film and the last refresh's own.
+    /// About the oldest a stand-in gets while the desktop is in use. A still younger than half of it is
+    /// left alone.
     public static let refreshInterval: TimeInterval = 3
-    /// How long input may sit untouched before refreshing pauses: nobody is there to see a stand-in.
     public static let refreshAttention: TimeInterval = 30
-    /// Seconds since the last keypress, click or pointer motion anywhere in the session.
     public var secondsSinceInput: @MainActor () -> TimeInterval = { 0 }
-    /// Called as each refresh finishes having filmed anything: how many windows, and how long it took.
     public var onRefreshed: (@MainActor (Int, TimeInterval) -> Void)?
 
-    /// The windows the core last named for each display's next cover (`keep`), which `refresh` films.
     private var kept: [MonitorId: [CaptureTarget]] = [:]
-    /// Names the armed refresh, bumped by every arming, so a superseded one does nothing.
     private var refreshGeneration = 0
 
-    /// Called as each batch resolves. The daemon logs it; nothing decides on it.
     public var onBatchResolved: (@MainActor (CaptureReport) -> Void)?
 
-    /// One base per covered display. Absent means that display's overlay would raise onto its own black
-    /// fill, which is why a head batch that ends with one missing abandons that cover instead. Not in
-    /// the cache: a base is a photograph of a screen, not of a window, and has no second lifetime.
+    /// Not in the cache: a base has no second lifetime.
     private var baseImages: [MonitorId: CGImage] = [:]
 
-    /// Which displays have a cover session open: whether the next batch for one *grows* its cover
-    /// (merge, no new base) or *opens* one (clear its stills, take its base).
     private var openCovers: Set<MonitorId> = []
-    /// Names each display's current cover session, bumped by every head batch for it.
     private var coverGeneration: [MonitorId: Int] = [:]
-    /// Stills `film` has asked for that have not come back. They gate nothing, but hold the window server.
+    /// They gate nothing, but hold the window server.
     private var filming = 0
 
-    /// A batch in flight: which windows still owe an ack, and where to send it.
-    ///
-    /// Keyed by generation because two can be live at once — a retarget arriving before the cover is up
-    /// starts a second batch while the first is still out, and superseding the first would ack its
-    /// windows with no pixels. Each batch owes its own acks and pays them itself.
     private struct Pending {
-        /// Every window this batch owes a `captureReady`, in scope order.
+        /// In scope order.
         let windows: [WindowId]
-        /// Those a kept still stands in for. They have pixels from the moment the batch is issued, so
-        /// their own capture — if it lands at all — is a `captureRefreshed`, never a second ack.
+        /// They have pixels from the moment the batch is issued, so their own capture is a
+        /// `captureRefreshed`, never a second ack.
         let stoodIn: Set<WindowId>
         let feedback: EventSink
         let startedAt: Date
         let isHead: Bool
-        /// The display this batch's cover is over, and which generation of it. A batch that answers
-        /// after its cover was abandoned still owes its acks, but its images belong to nothing and must
-        /// not reach the store.
+        /// A batch answering after its cover was abandoned still owes its acks, but its images belong
+        /// to nothing.
         let monitor: MonitorId
         let cover: Int
 
-        /// Windows still owing their one `captureReady`.
         var owed: Set<WindowId>
-        /// Windows that have pixels but may not say so yet — rule 2. Ordered, so the acks a release
-        /// flushes go out in the order the pixels arrived.
+        /// Pixels that may not say so yet (rule 2), in arrival order.
         var held: [WindowId] = []
-        /// The displays this batch still owes a base. Empty ⇒ a raise built on it would have a desktop
-        /// under it on every covered screen. A batch that takes no base is growing a cover already
-        /// standing on one, so it starts satisfied.
+        /// A batch growing a cover starts with none owed.
         var basesOwed: Set<MonitorId>
-        /// Capturers that have yet to report themselves finished. The batch resolves when the last one
-        /// does, or when the deadline fires — whichever comes first.
         var repliesOwed: Int
 
-        /// When the *last* base arrived, and when the last ack went out — the two numbers that say
-        /// whether standing in did anything. Both relative to `startedAt`, both recorded once.
+        /// Relative to `startedAt`, each recorded once.
         var baseAt: TimeInterval?
         var gateAt: TimeInterval?
-        /// Windows this batch's own captures reached the store for — what a stand-in is overtaken by.
+        /// What a stand-in is overtaken by.
         var refreshed: Set<WindowId> = []
-        /// Stand-ins whose own capture had not yet overtaken them at `gateAt`.
         var standingAtGate = 0
     }
+    /// Two can be live at once: a retarget before the cover is up starts a second batch while the first
+    /// is out, and superseding the first would ack its windows with no pixels.
     private var pending: [Int: Pending] = [:]
-    /// A batch the deadline settled while its capturer was still filming. Its acks are paid; its stills
-    /// still reach the store, and one that overtakes a stand-in still repaints it while the cover is up.
+    /// A batch the deadline settled while its capturer was still filming. Its stills still reach the
+    /// store, and one that overtakes a stand-in still repaints it while the cover is up.
     private struct Trailing {
         let stoodIn: Set<WindowId>
         let feedback: EventSink
         let monitor: MonitorId
         let cover: Int
     }
-    /// Keyed as `pending` is, and dropped when the capturer reports itself done.
     private var trailing: [Int: Trailing] = [:]
-    /// Bumped by every batch, so the two racers — the capturer answering and the deadline firing — can
-    /// each tell whether they are still the live one. The loser must do nothing at all.
+    /// Mints every batch and film in request order, which the cache uses to tell newer from older.
     private var generation = 0
 
     public init(registry: WindowRegistry,
@@ -521,7 +395,6 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         armRefresh()
     }
 
-    /// One display's worth — the ordinary case, and what every test that is not about the routing wants.
     public convenience init(registry: WindowRegistry,
                             monitor: MonitorId = MonitorId(1),
                             capturer: any SurfaceCapturer,
@@ -533,13 +406,8 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
                   cache: cache, mode: mode, deadline: deadline)
     }
 
-    /// Replace the capturers — hot-plug, and a display whose backing scale changed under it. A
-    /// departing display's cover session is over, so its stills and its base go with it; the store is
-    /// the only thing here keyed by display, and leaving a base behind would let the next cover on a
-    /// re-plugged id raise onto a photograph of the desktop as it was two configurations ago.
-    ///
-    /// A batch still in flight for a retired display keeps owing its acks and pays them from `finish`
-    /// (rule 1) — its images simply never reach the store, which is what `isCurrent` already decides.
+    /// A departing display's stills and base go with it, or a re-plugged id's next cover would raise
+    /// onto an old desktop. A batch still in flight for it pays its acks from `finish` (rule 1).
     public func setCapturers(_ capturers: [(monitor: MonitorId, capturer: any SurfaceCapturer)]) {
         self.capturers = Dictionary(capturers.map { ($0.monitor, $0.capturer) },
                                     uniquingKeysWith: { first, _ in first })
@@ -556,8 +424,7 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
 
     public func base(of monitor: MonitorId) -> CGImage? { baseImages[monitor] }
 
-    /// Whether no batch is owed, no cover is open and no film is out, so a screenshot taken now delays none
-    /// of theirs.
+    /// So a screenshot taken now delays nobody's.
     public var isIdle: Bool { pending.isEmpty && openCovers.isEmpty && filming == 0 }
 
     public func closeCover(on monitor: MonitorId) -> CoverToken {
@@ -566,9 +433,7 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
     }
 
     public func discard(_ token: CoverToken) {
-        // A cross-fade takes 0.22 s and a new transition can open inside it; by then that display's
-        // stills may already belong to the new one, and freeing them would blank the cover it is about
-        // to raise.
+        // A new transition can open inside the fade, and by then the stills may be its.
         guard token.generation == coverGeneration[token.monitor] ?? 0 else { return }
         clearStore(of: token.monitor)
     }
@@ -581,7 +446,6 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         }
     }
 
-    /// Start the clock `refresh` runs on, or stop it where the mode does not refresh.
     private func armRefresh() {
         refreshGeneration &+= 1
         guard mode.refreshes else { return }
@@ -592,9 +456,6 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         }
     }
 
-    /// Film again every kept window whose still is past half the interval, one at a time, then rearm.
-    /// Skipped while nobody is at the input, and given up on as soon as anything else is filming:
-    /// the window server takes one screenshot at a time, and a cover's head is the latency anyone feels.
     private func refresh(_ armed: Int) {
         var due: [(MonitorId, WindowId)] = []
         if secondsSinceInput() < Self.refreshAttention {
@@ -621,7 +482,7 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         }
     }
 
-    /// Forget the photograph kept of `window`: its id now names another window.
+    /// For an id that now names another window.
     public func forgetStill(of window: WindowId) {
         cache.drop(window)
     }
@@ -630,9 +491,8 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
                      then: @escaping @MainActor (CapturedSurface?) -> Void) {
         guard let number = registry.record(window)?.number,
               isAttached(monitor), let capturer = capturers[monitor] else { return then(nil) }
-        // Ordered against the covers' films on the one counter, so the newer photograph of a window
-        // wins in the store whichever path took it (`SurfaceCache` rule 3, arrival order is not film
-        // order). The batch machinery is untouched: this owes no ack and gates nothing.
+        // Minted on the batches' counter, so the newer photograph wins in the store whichever path
+        // took it.
         generation &+= 1
         let mint = generation
         filming += 1
@@ -641,9 +501,8 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
                          piece: { [weak self] piece in
                              guard case .window(let id, let surface) = piece, id == window else { return }
                              filmed = surface
-                             // Unpinned: what keeps this photograph on the screen is the panel's own
-                             // layer, not an entitlement, so the store may reduce or collect it freely.
-                             // A cover that comes along meanwhile gets a stand-in it did not pay for.
+                             // Unpinned: the panel's own layer keeps it on screen, so the store may
+                             // reduce or collect it freely.
                              self?.cache.record(surface, mintedAt: mint, for: id, pinnedBy: nil)
                          },
                          done: { [weak self] in
@@ -653,9 +512,6 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
     }
 
     public func capture(_ targets: [CaptureTarget], on monitor: MonitorId, feedback: EventSink) {
-        // A batch for a display with no cover session open is *opening* one: it owns that display's
-        // base and starts its stills clean. One with a session open grows a raised cover and merges
-        // into what is there.
         let isHead = !openCovers.contains(monitor)
         if isHead {
             coverGeneration[monitor, default: 0] &+= 1
@@ -663,9 +519,9 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
             clearStore(of: monitor)
         }
 
-        // Which windows a photograph can already answer for. Pinned *before* any ack goes out (rule 3),
-        // and before the batch is even on the wire: a synchronous capturer could otherwise film a window
-        // whose stand-in had not been claimed yet, and its own photograph would then read as a match.
+        // Pinned before any ack goes out (rule 3) and before the batch is on the wire: a synchronous
+        // capturer could otherwise film a window before its stand-in was claimed, and its own photograph
+        // would read as a match.
         var stoodIn: Set<WindowId> = []
         if mode.standsIn {
             for target in targets where cache.surface(for: target.id, at: target.size) != nil {
@@ -677,38 +533,30 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         generation &+= 1
         let mine = generation
         let windows = targets.map(\.id)
-        // Exactly one capturer: the display this cover is over, if it is still there to answer.
         let asked = isAttached(monitor) ? capturers[monitor] : nil
         pending[mine] = Pending(windows: windows, stoodIn: stoodIn, feedback: feedback,
                                 startedAt: Date(), isHead: isHead, monitor: monitor,
                                 cover: coverGeneration[monitor] ?? 0,
                                 owed: Set(windows),
-                                // Owed whether or not anyone was asked: a head batch with no capturer
-                                // to answer it has no base, and a cover with no base is not a cover.
+                                // Owed whether or not anyone was asked: a cover with no base isn't one.
                                 basesOwed: isHead ? [monitor] : [],
                                 repliesOwed: asked == nil ? 0 : 1)
 
-        // An id the registry doesn't know has no window number to ask about, but is still owed an ack —
-        // dropped from the *request*, kept in the ack list. It reaches the cover as a missing layer,
-        // which is truthful for the likely cause: destroyed between the reducer scoping it and here —
-        // and its number, if the registry let it go, is among the departed the base cuts below.
-        // A stood-in window is still filmed: the stand-in buys the raise, not the transition. Filmed
-        // *last*, because the window server serializes stills and the gate waits on the others.
+        // An id the registry doesn't know is dropped from the request but still owed an ack, and
+        // reaches the cover as a missing layer. A stood-in window is still filmed, since the stand-in
+        // buys only the raise, but last: the window server serialises stills and the gate waits on
+        // the others.
         let gating = targets.filter { !stoodIn.contains($0.id) }
         let requests = (gating + targets.filter { stoodIn.contains($0.id) }).compactMap { target in
             registry.record(target.id).map { CaptureRequest(id: target.id, number: $0.number) }
         }
 
-        // The stand-ins have pixels already, so they are ready as soon as anything is — `ready` still
-        // routes them through rule 2's hold, which is the whole of what standing in waits for. Before
-        // the batch goes on the wire, so that a capturer answering synchronously cannot deliver a
-        // window's own still before the stand-in it replaces has been declared.
+        // Still through rule 2's hold. Before the batch is on the wire, so a synchronous capturer can't
+        // deliver a window's own still before its stand-in is declared.
         for id in stoodIn { ready(generation: mine, id) }
 
-        // One capturer, filming what its own base has to have a hole where: with a cover per display
-        // those are the same list, so a second screen costs a transition nothing unless it is also
-        // being covered. The departed are the hole's other half — still on the glass, filmed by nobody,
-        // and the close that let them go is very often what opened this cover.
+        // The departed are still on the glass and filmed by nobody, and the close that let them go is
+        // often what opened this cover.
         if let asked {
             let base = BaseRequest(departed: registry.departedNumbers, concealed: concealed())
             asked.capture(requests, base: isHead ? base : nil,
@@ -717,8 +565,7 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
                           },
                           done: { [weak self] in self?.replied(generation: mine) })
         } else {
-            // Nobody to ask — the display has left — is a batch that owes acks and can never be
-            // answered by anyone, so it is resolved here rather than left to the deadline.
+            // Nobody to ask can ever answer, so it's resolved now rather than at the deadline.
             finish(generation: mine, timedOut: false)
         }
         scheduler.schedule(after: deadline) { [weak self] in
@@ -726,7 +573,6 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         }
     }
 
-    /// One capturer has nothing further to deliver. The batch resolves when the last of them says so.
     private func replied(generation: Int) {
         guard var batch = pending[generation] else { trailing[generation] = nil; return }
         batch.repliesOwed -= 1
@@ -735,25 +581,17 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         finish(generation: generation, timedOut: false)
     }
 
-    /// Take one piece of the batch `generation` names, from `monitor`'s capturer: store it, then say so.
     private func receive(generation: Int, from monitor: MonitorId, piece: CapturePiece) {
         let batch = pending[generation]
         let late = batch == nil ? trailing[generation] : nil
-        // Whether this batch's cover still exists: a session can be abandoned, or a whole further
-        // transition can start, while a slow batch is out, and its pixels would then be somebody else's
-        // desktop. The acks are still owed; the entitlement to paint stops here.
+        // A cover can be abandoned or superseded while a slow batch is out. Its acks are still owed,
+        // but its entitlement to paint ends.
         let isCurrent = batch.map { isLive($0.monitor, $0.cover) }
             ?? late.map { isLive($0.monitor, $0.cover) } ?? false
 
-        // The one write, and it precedes both guards below. A piece arriving after its batch stopped
-        // owing acks, or after its cover was superseded, is a photograph that was paid for and reached
-        // us: entitlement is about painting it, and neither guard is a reason to forget it.
-        //
-        // The batch is the mint: this line runs in arrival order, and one that ran long reaches it after
-        // the batch that superseded it.
-        // Whether the store took these pixels. A film the store declined — overtaken by a later batch, or
-        // holed where the window hung off the display — overtakes no stand-in and asks for no repaint:
-        // what is on the layer is what the store still holds.
+        // Stored before either guard below: a piece arriving late or for a superseded cover was still
+        // paid for. A film the store declines (overtaken, or holed) overtakes no stand-in and asks for
+        // no repaint.
         var stored = false
         if case .window(let id, let surface) = piece {
             stored = cache.record(surface, mintedAt: generation, for: id,
@@ -761,8 +599,8 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         }
 
         guard let batch else {
-            // Settled by the deadline: nothing owes an ack, but a stand-in overtaken now is still on the
-            // cover. A late base is dropped — its batch either had one or abandoned the cover without.
+            // Settled by the deadline, but a stand-in overtaken now is still on the cover. A late base
+            // is dropped: its batch either had one or abandoned the cover.
             if let late, isCurrent, stored, case .window(let id, _) = piece, late.stoodIn.contains(id) {
                 late.feedback(.captureRefreshed(id))
             }
@@ -771,11 +609,9 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
 
         switch piece {
         case .base(let image):
-            // Order is the contract (rule 3): releasing the hold below can ack the last window the core
-            // is waiting on, which re-enters the pump synchronously and comes back out as `raiseCover`.
+            // Stored before the release below (rule 3).
             if isCurrent { baseImages[monitor] = image }
             pending[generation]?.basesOwed.remove(monitor)
-            // The base is the one the gate waits on, so the time is recorded when the set empties.
             if pending[generation]?.basesOwed.isEmpty == true {
                 pending[generation]?.baseAt = Date().timeIntervalSince(batch.startedAt)
             }
@@ -785,18 +621,15 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
             if isCurrent, stored { pending[generation]?.refreshed.insert(id) }
             // Before the `stored` gate, never behind it: rule 1 is owed whatever the store decided.
             guard batch.stoodIn.contains(id) else { return ready(generation: generation, id) }
-            // A stand-in has spent its `captureReady`, so this asks for a repaint instead, which settles
-            // no gate. Only once that ack has gone out — before it there is no layer, and the raise finds
-            // these pixels in the store anyway — and only if the cover they belong to is still up.
+            // A stand-in has spent its `captureReady`, so this asks for a repaint. Only once that ack
+            // has gone out: before it there's no layer, and the raise finds these pixels in the store.
             guard isCurrent, stored, pending[generation]?.owed.contains(id) == false else { return }
             batch.feedback(.captureRefreshed(id))
         }
     }
 
-    /// This window has pixels: ack it, or hold the ack until the base lands (rule 2).
-    ///
-    /// Holding does not clear `owed` — `finish` pays from that set when a base never lands — so the hold
-    /// list is what dedupes a piece delivered twice.
+    /// Holding doesn't clear `owed`, which `finish` pays from when a base never lands, so the hold list
+    /// is what dedupes a piece delivered twice.
     private func ready(generation: Int, _ id: WindowId) {
         guard var batch = pending[generation], batch.owed.contains(id) else { return }
         guard batch.basesOwed.isEmpty else {
@@ -810,7 +643,6 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         batch.feedback(.captureReady(id))
     }
 
-    /// Every base has landed: everything held on them may speak.
     private func release(generation: Int) {
         guard var batch = pending[generation], batch.basesOwed.isEmpty else { return }
         let held = batch.held
@@ -821,10 +653,8 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         for id in held { batch.feedback(.captureReady(id)) }
     }
 
-    /// The batch owes nothing further: record when, and how many stand-ins the cover will be built from.
-    ///
-    /// Measured before the acks go out: the last of them re-enters the pump synchronously and comes back
-    /// out as the raise, so measuring after would time the raise itself.
+    /// Before the acks go out: the last re-enters the pump synchronously and comes back out as the
+    /// raise, so measuring after would time the raise itself.
     private func noteGate(_ generation: Int) {
         guard var batch = pending[generation], batch.gateAt == nil, batch.owed.isEmpty else { return }
         batch.gateAt = Date().timeIntervalSince(batch.startedAt)
@@ -832,8 +662,8 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
         pending[generation] = batch
     }
 
-    /// Close the batch `generation` names and pay whatever it still owes. Idempotent by generation,
-    /// which is what makes "exactly once" true when the deadline and the capturer both fire.
+    /// Idempotent by generation, which keeps "exactly once" true when the deadline and the capturer
+    /// both fire.
     private func finish(generation: Int, timedOut: Bool) {
         guard let batch = pending.removeValue(forKey: generation) else { return }
         let isCurrent = batch.cover == coverGeneration[batch.monitor] ?? 0
@@ -854,10 +684,8 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
             monitor: batch.monitor,
             isHead: batch.isHead))
 
-        // A head batch with no base has nothing to build that display's cover from, and an overlay's own
-        // fill is black — acking here would black out that screen for the whole transition. The core
-        // abandons that session before anything has moved there, and snaps instead. The held acks die
-        // with it, and the other display's cover is untouched.
+        // No base: acking would raise onto the overlay's black fill. The core abandons this cover before
+        // anything has moved, and the held acks die with it.
         if batch.isHead, isCurrent, !batch.basesOwed.isEmpty {
             openCovers.remove(batch.monitor)    // no cover raised there; the next scroll starts fresh
             clearStore(of: batch.monitor)
@@ -865,31 +693,25 @@ public final class CaptureService: CaptureStore, SurfaceFilmer {
             return
         }
 
-        // Whatever never arrived is acked anyway, in scope order — rule 1. Held acks are among them: the
-        // base has landed by now, or this is not a head batch and never waited on one.
+        // Whatever never arrived is acked anyway (rule 1), held acks included.
         for window in batch.windows where batch.owed.contains(window) {
             batch.feedback(.captureReady(window))
         }
     }
 
-    /// Whether the cover session `cover` on `monitor` is still up — entitled to paint what it filmed.
     /// Closed counts as gone: a still landing after `closeCover` would otherwise stay pinned at full
     /// resolution past the `discard` meant to release it.
     private func isLive(_ monitor: MonitorId, _ cover: Int) -> Bool {
         cover == coverGeneration[monitor] ?? 0 && openCovers.contains(monitor)
     }
 
-    /// One display's cover is over: it stops being entitled to the photographs it was showing, and its
-    /// base — the one thing that cannot outlive it — goes. The single point every cover passes through
-    /// on its way down, which is why the release is here and not in `discard`.
+    /// Every cover passes through here on its way down, which is why the release is here and not in
+    /// `discard`.
     private func clearStore(of monitor: MonitorId) {
         cache.unpin(monitor)
         baseImages[monitor] = nil
     }
 
-    /// Drop every photograph no cover is showing — the desktop they were filmed on is gone, and
-    /// `SurfaceCache`'s rule 2 holds only while the geometry a size was computed against does. Live
-    /// covers' own stay: `Event.screensChanged` takes those transitions down itself.
     public func forgetKeptStills() {
         cache.removeAll()
         kept.removeAll()

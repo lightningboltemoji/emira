@@ -2,9 +2,6 @@ import CoreGraphics
 import Testing
 @testable import EmiraShell
 
-// The onboarding wordmark's loop, as numbers. `scene.ts` is where the loop is designed and the README's
-// copy is rendered; `WordmarkGolden.swift` is what it draws, and the port has to draw the same.
-
 @Suite struct WordmarkSceneTests {
 
     struct Drawn: Sendable {

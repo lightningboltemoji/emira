@@ -1,19 +1,13 @@
 import AppKit
 import CoreGraphics
 
-// App icons for the guide's placeholders, resolved once per bundle id and kept for the daemon's life.
-//
-// Two facts make the cache trivially safe. An app's icon does not change while it is running — and if
-// it did, a stale one in a 6%-scale minimap is not a defect worth a file-system watch. And a bundle id
-// that resolves to nothing is cached *as* nothing, so a window whose app has no icon costs one lookup
-// rather than one per frame.
+// Kept for the daemon's life: an app's icon doesn't change while it runs, and a stale one in a minimap
+// isn't worth a file-system watch.
 
-/// `bundleId → CGImage`, rasterized once at a fixed size.
 @MainActor
 public final class GuideIcons {
 
-    /// Points on a side to rasterize at. Well above any tile the guide draws — a placeholder is scaled
-    /// down into its tile, never up — and small enough that a desktop's worth costs a few hundred KB.
+    /// Above any tile the guide draws, so an icon is only ever scaled down.
     private static let side = 64
 
     /// `nil` is a cached answer, not a miss: the outer optional is "have we looked".
@@ -21,7 +15,6 @@ public final class GuideIcons {
 
     public init() {}
 
-    /// The icon for `bundleId`, or `nil` if the app can't be found or won't rasterize.
     public func icon(for bundleId: String) -> CGImage? {
         if let known = icons[bundleId] { return known }
         let image = Self.rasterize(bundleId)
@@ -29,7 +22,7 @@ public final class GuideIcons {
         return image
     }
 
-    /// Drop everything — nothing calls this in the daemon; it is the seam a test needs.
+    /// For tests; the daemon never calls it.
     public func removeAll() { icons.removeAll() }
 
     private static func rasterize(_ bundleId: String) -> CGImage? {

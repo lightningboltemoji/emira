@@ -3,11 +3,8 @@ import EmiraConfig
 import EmiraCore
 @testable import EmiraSettings
 
-// `layout.center-focused-column`, which needs a set that does **not** fit on one screen: where
-// everything is already visible, centring and the minimal reveal are the same arrangement.
-//
-// The claim: on three screens of strip the two rungs put a revealed column in **different places**, and
-// the difference is where it comes to rest.
+// `layout.center-focused-column` needs a set that doesn't fit on one screen: where everything is
+// already visible, centring and the minimal reveal are the same arrangement.
 
 @Suite struct LongStripTests {
 
@@ -31,7 +28,6 @@ import EmiraCore
             union.map { $0.union(frame) } ?? frame
         }
         let extent = try #require(strip)
-        // Three screens, near enough — a reveal needs something off the edge to reveal.
         #expect(extent.width > Self.area.width * 2.5)
     }
 
@@ -45,7 +41,6 @@ import EmiraCore
     @Test func offStopsTheRevealedColumnFlushAgainstTheEdge() throws {
         let off = try Self.state(false, at: 2.9)
         let focused = try #require(off.focusFrame)
-        // The minimal reveal: the column that was partly off the right edge is now just inside it.
         #expect(abs(focused.maxX - (Self.area.maxX)) < 1.0)
     }
 
@@ -56,8 +51,8 @@ import EmiraCore
     }
 
     @Test func togglingRetargetsTheViewportRatherThanTheSet() throws {
-        // The set is the same either way; only where it rests differs. A take that changed its columns
-        // under the toggle would be showing two desktops rather than one setting.
+        // A take that changed its columns under the toggle would be showing two desktops rather than
+        // one setting.
         let off = try Self.state(false, at: 2.9)
         let on = try Self.state(true, at: 2.9)
         #expect(off.scene == on.scene)

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Encodes a render as an animated WebP, which GitHub plays inline, looped, where a video waits for a
-# click: WIDTH wide at FPS, lossless, since lossy leaves blocks wherever something fades. Fails if
-# it's over `limit` bytes (an image upload's 10 MB).
 # Usage: encode.sh render.mp4 out.webp [limit]
+# Lossless, since lossy leaves blocks wherever something fades. Fails over `limit` bytes, by default
+# the 10 MB an image upload takes.
 set -euo pipefail
 in="$1"
 out="$2"

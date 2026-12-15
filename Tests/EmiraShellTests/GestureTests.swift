@@ -3,18 +3,9 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// The trackpad subsystem's policy — everything above the tap, which is `GestureTapper`, two methods
-// wide, with `CGGestureTap` untestable by construction. What is tested is the arithmetic: which
-// episodes become a scroll, how much travel the frame is handed, how fast the hand was going when it
-// let go, and what happens when the samples simply stop.
-//
-// Driven from synthesized contact frames, so no window server and no TCC grant.
-
 @Suite @MainActor struct GestureTests {
 
-    /// A `GestureTapper` a test pushes frames through.
     final class FakeTapper: GestureTapper {
-        /// What the system pretends to answer when asked for a tap.
         var isAvailable = true
         private(set) var isInstalled = false
         private(set) var installs = 0
@@ -56,7 +47,6 @@ import EmiraCore
         private(set) var events: [Event] = []
         lazy var sink = EventSink { [self] event in events.append(event) }
 
-        /// Every `trackpadScrolled` travel, in order.
         var travels: [Double] {
             events.compactMap { if case .trackpadScrolled(let d) = $0 { return d }; return nil }
         }
@@ -71,7 +61,7 @@ import EmiraCore
         }
     }
 
-    /// Three fingers whose mean sits at `(x, y)`, spread so no single contact is the mean.
+    /// Spread so no single contact is the mean.
     static func frame(_ x: Double, _ y: Double = 0.5, at time: Double) -> TouchSample {
         TouchSample(contacts: [Point(x: x - 0.05, y: y),
                                Point(x: x, y: y + 0.02),
@@ -109,15 +99,13 @@ import EmiraCore
 
     @Test func aRestingHandCommitsToNothing() {
         let rig = Rig()
-        // Jitter well under the threshold, for a good long while.
         rig.swipe((0..<40).map { 0.5 + Double($0 % 3) * 0.001 })
         #expect(rig.log.events.isEmpty)
     }
 
     @Test func aVerticalSwipeLatchesTheEpisodeDead() {
         let rig = Rig()
-        // Up first, then a long horizontal run: a diagonal that starts upward must not become a scroll
-        // halfway through.
+        // A diagonal that starts upward must not become a scroll halfway through.
         for (i, y) in [0.5, 0.52, 0.56, 0.60].enumerated() {
             rig.tapper.send(Self.frame(0.5, y, at: Double(i) * 0.008))
         }
@@ -139,7 +127,6 @@ import EmiraCore
         rig.swipe([0.5, 0.502])
         rig.tapper.send(TouchSample(contacts: [Point(x: 0.5, y: 0.5)], time: 0.1))
         #expect(rig.log.events.isEmpty)
-        // …and the next episode is a fresh one.
         rig.swipe([0.5, 0.52, 0.55], from: 0.2)
         #expect(rig.log.began == 1)
     }
@@ -157,7 +144,7 @@ import EmiraCore
 
     @Test func theFirstDrainCarriesTheTravelFromBeforeTheCommit() {
         let rig = Rig()
-        rig.swipe([0.5, 0.505, 0.52, 0.55])       // committed at 0.52; total travel 0.05
+        rig.swipe([0.5, 0.505, 0.52, 0.55])
         rig.recognizer.drain()
         #expect(rig.log.travels.count == 1)
         #expect(abs((rig.log.travels[0]) - 0.05) < 1e-9)
@@ -170,7 +157,7 @@ import EmiraCore
         #expect(rig.log.travels.count == 1)
         rig.recognizer.drain()
         rig.recognizer.drain()
-        #expect(rig.log.travels.count == 1)       // nothing moved, so nothing entered the pump
+        #expect(rig.log.travels.count == 1)
     }
 
     @Test func everySampleBetweenTwoFramesArrivesAsOneEvent() {
@@ -199,11 +186,11 @@ import EmiraCore
         let rig = Rig()
         rig.swipe([0.5, 0.6])
         rig.recognizer.drain()
-        rig.swipe([0.65], from: 0.1)              // never drained — the fingers left first
+        rig.swipe([0.65], from: 0.1)
         rig.tapper.send(Self.lifted(at: 0.11))
 
         #expect(abs(rig.log.travels.reduce(0, +) - 0.15) < 1e-9)
-        // Order matters: the projection starts from where the fingers actually left the strip.
+        // The projection starts from where the fingers actually left the strip.
         if case .trackpadScrolled = rig.log.events[rig.log.events.count - 2] {} else {
             Issue.record("the residual travel should be the event before the lift")
         }
@@ -212,7 +199,7 @@ import EmiraCore
 
     @Test func velocityIsSmoothedOverTheTrailingSamples() {
         let rig = Rig()
-        // 0.02 of pad every 8 ms — 2.5 pads per second, held steady, then let go on the next frame.
+        // 0.02 of pad every 8 ms is 2.5 pads per second.
         rig.swipe((0..<10).map { 0.2 + Double($0) * 0.02 })
         rig.tapper.send(Self.lifted(at: 0.08))
         let v = try! #require(rig.log.lift)
@@ -222,7 +209,6 @@ import EmiraCore
     @Test func aHandThatStoppedBeforeLettingGoReadsAsTheStopItWas() {
         let rig = Rig()
         rig.swipe((0..<10).map { 0.2 + Double($0) * 0.02 })
-        // …and then held still for a third of a second before lifting.
         rig.tapper.send(Self.lifted(at: 0.4))
         let v = try! #require(rig.log.lift)
         #expect(abs(v) < 0.6)
@@ -235,7 +221,7 @@ import EmiraCore
         #expect(rig.log.lift == nil)
     }
 
-    // The watchdog (no state without an exit)
+    // The watchdog
 
     @Test func silenceWithACommittedEpisodeSynthesizesALift() {
         let rig = Rig()
@@ -243,7 +229,7 @@ import EmiraCore
         #expect(rig.log.began == 1)
         rig.scheduler.fire()                      // samples arrived in this window; look again
         #expect(rig.log.lift == nil)
-        rig.scheduler.fire()                      // …and this one was genuinely silent
+        rig.scheduler.fire()
         #expect(rig.log.lift == 0)                // nothing saw a lift, so no momentum is claimed
     }
 
@@ -253,7 +239,7 @@ import EmiraCore
         for i in 1...4 {
             rig.scheduler.fire()
             #expect(rig.log.lift == nil)
-            #expect(rig.scheduler.pending == 1)   // one timer at a time, however long the gesture runs
+            #expect(rig.scheduler.pending == 1)
             rig.swipe([0.6 + Double(i) * 0.01], from: Double(i) * 0.1)
         }
         rig.scheduler.fire()
@@ -294,7 +280,7 @@ import EmiraCore
     @Test func takingTheTapDownEndsAnOpenGesture() {
         let rig = Rig()
         rig.swipe([0.5, 0.6])
-        // No more samples are coming, so no lift report ever would — the latch has to be let go of.
+        // No more samples are coming, so no lift would ever be reported.
         rig.recognizer.observe(false)
         #expect(rig.log.lift == 0)
     }

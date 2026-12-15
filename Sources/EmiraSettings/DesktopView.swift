@@ -4,62 +4,33 @@ import EmiraCore
 import EmiraGuide
 import EmiraMotion
 
-// The mock monitor: a floating slab holding the user's own wallpaper, a menu-bar band at the real
-// height, and one pooled `CALayer` per mock window — the guide's tile pool at another scale.
-//
-// **It takes no input, and it absorbs it.** Nothing inside the mock is reachable by the pointer — no
-// hover, no focus, no drag — but a click on it is *swallowed* rather than passed through. Those are two
-// different things and the difference is the whole of dismissal: the mock is the thing the user is
-// looking at, so a click on it must not be a click on the scrim behind it.
-//
-// A pane is **opaque and shadowed**, because a translucent one stops reading as a window and starts
-// reading as a diagram. It carries a suggestion of content — a header tinted from the icon and a few
-// skeleton rules — for the same reason: at this scale a bare slab with a centred glyph reads as a
-// diagram too. Suggestion, never simulation: it must not look like a screenshot of an app, because it
-// isn't one.
-
 @MainActor
 final class DesktopView: NSView {
 
     private let monitor = CALayer()
-    /// The display's own rounded edge, and the clip the camera moves inside. **Fixed** — the bezel never
-    /// travels, or the slab would fight `Stage`'s own placement zoom.
+    /// The display's rounded edge, and the clip the camera moves inside.
     private let ground = CALayer()
-    /// The desktop picture, placed at the camera's projection of the whole display: at rest it fills the
-    /// clip exactly, and a push-in slides and enlarges it like everything else on the screen.
     private let paper = CALayer()
     private let menuBar: MockMenuBar
-    /// The mock pointer, above every pane. Hidden unless the set carries one.
     private let pointer = CAShapeLayer()
-    /// The guides, above the panes and under the pointer — the order the real ones keep. **The real
-    /// renderers**, drawn at the mock's own scale rather than a second drawing of the same thing.
     private var guides: [GuideStyle: any GuideRenderer]
-    /// The one non-geometric mark: the gutter under the hand, or the tick where a column edge landed.
     private let mark = CALayer()
-    /// The rect the band's ink was last measured against, and what it came out. A wallpaper sample per
-    /// frame would be a `CGImage` crop and a downscale to move a lens.
+    /// Cached: a sample per frame would be a crop and a downscale to move a lens.
     private var sampledInk: (over: CGRect, ink: CGColor)?
-    /// The input badge — the settings window supplying a cause the desktop cannot show.
     private let cue: CueLayer
-    /// Pooled by mock window id, built and torn down only as the id *set* changes.
     private var panes: [WindowId: PaneLayer] = [:]
 
-    /// The display at rest — the slab's size, and what a camera is resolved against.
     private var projection: Projection
-    /// The projection **this frame** is drawn through: `projection` looking at wherever the camera has
-    /// got to. Everything inside the clip is placed with it, so one number carries the push-in.
+    /// `projection` looking wherever the camera has got to this frame; everything inside the clip is
+    /// placed with it.
     private var framing: Projection
-    /// The band the menu bar was last laid out across, so a still camera re-measures no text.
     private var placedBand: CGSize = .zero
-    /// What the pointer's opacity is already on its way to, so a fade is started once rather than once
-    /// a frame.
+    /// Where each fade is already headed, so it starts once rather than every frame.
     private var pointerShown: Float?
     private var cueShown: Float?
-    /// The same, per guide: two can be on their way out at once, and a shared memory would let one
-    /// answer for the other.
+    /// Per guide, since two can be fading out at once.
     private var guideOpacity: [GuideStyle: Float] = [:]
     private var backingScale: CGFloat
-    /// The desktop picture and how it is fitted — also what the menu bar asks how bright it is.
     private var wallpaper = Wallpaper(image: nil, gravity: .resizeAspectFill, fill: .windowBackgroundColor)
 
     init(projection: Projection, backingScale: CGFloat) {
@@ -77,22 +48,15 @@ final class DesktopView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
-    /// The mock desktop is a picture, and a click lands on it and stops there.
-    ///
-    /// Answering `self` rather than `nil` is what keeps a click off the dim behind: `nil` would let the
-    /// pointer fall straight through to the scrim, which dismisses. Nothing *inside* is addressable —
-    /// `hitTest` never answers a sublayer or a pane, so there is still nothing here to drive.
+    /// A click on the mock stops here: `nil` would let it fall through to the scrim, which dismisses.
     override func hitTest(_ point: NSPoint) -> NSView? {
         // In this view's superview's coordinates, which is what `hitTest` is handed.
         frame.contains(point) ? self : nil
     }
 
-    /// Swallowed. The mock is not a desktop to be operated, and it is not a way out of the window
-    /// either — the way out is Escape, or a deliberate double click on the blur.
     override func mouseDown(with event: NSEvent) {}
 
-    /// So the first click into a window that is not already active is swallowed here too, rather than
-    /// activating and then reaching whatever is underneath.
+    /// So a first click into an inactive window is swallowed here too.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private func build() {
@@ -112,8 +76,6 @@ final class DesktopView: NSView {
         monitor.shadowOffset = SettingsStyle.monitorShadowOffset
         host.addSublayer(monitor)
 
-        // Clipped and rounded: a column running off the strip's end is cut at the display's edge, which
-        // is what the real one does — and it is the same clip the camera lives inside.
         ground.frame = CGRect(origin: .zero, size: projection.mockSize)
         ground.contentsScale = backingScale
         ground.cornerRadius = SettingsStyle.monitorRadius
@@ -121,8 +83,6 @@ final class DesktopView: NSView {
         ground.masksToBounds = true
         monitor.addSublayer(ground)
 
-        // Under everything, and the only layer whose *frame* is the whole display rather than a rect on
-        // it — a camera pushing in enlarges the wallpaper exactly as it enlarges a window.
         paper.contentsScale = backingScale
         paper.contentsGravity = .resizeAspectFill
         paper.zPosition = -10
@@ -130,9 +90,8 @@ final class DesktopView: NSView {
 
         ground.addSublayer(menuBar.layer)
 
-        // **Above the panes by rank, not by insertion order.** A pane is pooled and added whenever its
-        // window first appears, so anything added at build time is underneath every window that arrives
-        // later — which for the guide and the pointer means never being seen at all.
+        // By rank, not insertion order: panes are added as their windows appear, so anything added now
+        // would end up under them.
         mark.zPosition = 5
         pointer.zPosition = 20
 
@@ -147,7 +106,6 @@ final class DesktopView: NSView {
         pointer.lineWidth = 0.75
         pointer.lineJoin = .round
         pointer.isHidden = true
-        // Its own soft shadow, the way the real one reads over a busy desktop.
         pointer.shadowColor = NSColor.black.cgColor
         pointer.shadowOpacity = 0.4
         pointer.shadowRadius = 2
@@ -158,15 +116,10 @@ final class DesktopView: NSView {
         layoutChrome()
     }
 
-    /// The slab's own size, for the scrim to place it by.
     var mockSize: CGSize { projection.mockSize }
 
-    /// Take the appearance again. Every `CGColor` here was resolved when its layer was built, so a live
-    /// light/dark switch is a restyle rather than a redraw.
-    ///
-    /// The panes are **dropped rather than repainted**: a pane owns half a dozen resolved colours across
-    /// three layers, and the pool rebuilds one on the next frame anyway. Re-listing them here would be a
-    /// second copy of `PaneLayer.init` to keep in step.
+    /// Panes are dropped rather than repainted: the pool rebuilds them on the next frame, so nothing
+    /// re-lists their colours.
     func restyle() {
         monitor.borderColor = SettingsStyle.monitorEdge
         mark.backgroundColor = SettingsStyle.markInk
@@ -180,7 +133,6 @@ final class DesktopView: NSView {
         layoutChrome()
     }
 
-    /// Re-home on a new projection — a display change, or the window moving to another screen.
     func reproject(_ projection: Projection, backingScale: CGFloat) {
         self.projection = projection
         self.framing = projection
@@ -191,13 +143,10 @@ final class DesktopView: NSView {
         menuBar.reproject(scale: backingScale)
         cue.reproject(scale: backingScale)
         cueShown = nil
-        // Every pooled layer holds the old display's `contentsScale`; moving between a Retina panel and
-        // a 1× one without this leaves the mock rendered at the wrong resolution until its next rebuild.
+        // Pooled layers carry the old display's `contentsScale`, so panes and guides are rebuilt rather
+        // than adjusted.
         for pane in panes.values { pane.layer.removeFromSuperlayer() }
         panes.removeAll()
-        // Rebuilt rather than adjusted, like a pane: a renderer's whole tree carries the old display's
-        // `contentsScale`, and moving between a Retina panel and a 1× one would otherwise leave a guide
-        // rendered at the wrong resolution until its next rebuild.
         for renderer in guides.values { renderer.layer.removeFromSuperlayer() }
         guides = Self.renderers(contentsScale: backingScale)
         adoptGuides()
@@ -209,11 +158,7 @@ final class DesktopView: NSView {
         layoutChrome()
     }
 
-    /// Place the wallpaper and the menu bar for the framing this frame is drawn through.
-    ///
-    /// The bar's *contents* are re-measured only when the band's shape changes, which is never while the
-    /// camera is still — laying out seven text layers per frame to move a lens would be paying for a
-    /// pan in font metrics.
+    /// The bar's contents are re-measured only when the band changes shape, not on every frame of a pan.
     private func layoutChrome() {
         paper.frame = framing.mock(projection.displayFrame)
 
@@ -226,34 +171,26 @@ final class DesktopView: NSView {
                           luminance: wallpaper.luminanceUnderMenuBar(layer: projection.mockSize,
                                                                      band: CGFloat(projection.menuBandHeight)))
         }
-        // Bottom-left space, and against the *wallpaper* rather than the clip: the band belongs to the
-        // display, so a camera that has slid the display sideways slides the bar with it.
+        // Against the wallpaper rather than the clip, so the bar slides with the display under a camera.
         menuBar.layer.frame = CGRect(x: paper.frame.minX, y: paper.frame.maxY - band,
                                      width: width, height: band)
     }
 
-    /// The user's own wallpaper, fitted the way their own desktop fits it.
     private func loadWallpaper() {
         let screen = window?.screen ?? NSScreen.main ?? NSScreen.screens[0]
         wallpaper = Wallpaper.current(for: screen)
         paper.contents = wallpaper.image
         paper.contentsGravity = wallpaper.gravity
         paper.minificationFilter = .trilinear
-        // Shows wherever the image does not reach: the letterbox of a genuine "Fit to Screen", and
-        // nothing at all under a fill.
         paper.backgroundColor = wallpaper.fill.cgColor
         ground.backgroundColor = wallpaper.fill.cgColor
-        // A different picture is a different answer to what reads over it.
         sampledInk = nil
     }
 
     // A frame
 
-    /// Draw one frame of the mock desktop. `frames` are true points on the display; `k` is applied here
-    /// and nowhere earlier.
-    ///
-    /// `targets` are the same windows where the *layout* puts them, with no in-flight displacement —
-    /// which is what says whether a pane has arrived, and therefore when its still is taken again.
+    /// `targets` are where the layout puts each window, with nothing in flight: what says a pane has
+    /// arrived and its still can be retaken.
     func render(scene: Scene, frames: [WindowId: Rect], targets: [WindowId: Rect],
                 camera: Rect, pointer location: Point? = nil, cursor: MockPointer? = nil,
                 showsPointer: Bool = true, animation: WindowAnimation = .stretch,
@@ -261,8 +198,7 @@ final class DesktopView: NSView {
                 raised: WindowId? = nil, showsFocus: Bool = true,
                 guides: [GuideFrame] = [], mark drawn: Mark.Drawn? = nil) {
         CATransaction.begin()
-        // The geometry comes from the preview's own animators, frame by frame; without this each
-        // assignment would start an implicit quarter-second animation of its own.
+        // The animators drive every frame; an implicit animation would fight them.
         CATransaction.setDisableActions(true)
 
         framing = projection.looking(at: camera)
@@ -275,10 +211,7 @@ final class DesktopView: NSView {
             pane.place(framing.mock(frame),
                        focused: showsFocus && window.id == scene.focus, projection: framing,
                        animation: animation, blur: motionBlur)
-            // A float is over the strip, wherever its app put it — which is what makes it the one kind
-            // of window `focus.system-events`' `ignore` rung still honours. A window with a hand on its
-            // edge is over it for the length of the drag, because it is growing across a neighbour that
-            // has not moved.
+            // A dragged edge grows across a neighbour that hasn't moved, so its window is raised.
             pane.layer.zPosition = window.id == raised ? 2 : (scene.isFloat(window.id) ? 1 : 0)
         }
         place(cue: scene.cue)
@@ -289,13 +222,8 @@ final class DesktopView: NSView {
         CATransaction.commit()
     }
 
-    /// The mark, in whichever of its two forms.
-    ///
-    /// **The band is the desktop's and the tick is the window's.** A gutter is a real region of the
-    /// screen, so it is projected like everything else and it grows with the camera; a tick is an
-    /// annotation on top, so it stays one point wide however far in the lens is — one that grew with the
-    /// zoom would read as a rule someone had drawn on the wallpaper. Both are floored at a point,
-    /// because a gutter of zero still has to say which edge the row is about.
+    /// The gutter is a region of the screen and grows with the camera; the tick is an annotation and
+    /// stays a point wide however far in the lens is.
     private func place(mark drawn: Mark.Drawn?) {
         guard let drawn else { return mark.isHidden = true }
         mark.isHidden = false
@@ -308,18 +236,14 @@ final class DesktopView: NSView {
             mark.backgroundColor = SettingsStyle.markInk
             mark.borderWidth = 0
         case .gutter:
-            // **A washed region inside an accent outline**, and the two do different jobs: the outline
-            // says *which* edge and where content starts, in the one colour everything the window says
-            // about the desktop is drawn in; the wash says *how much*, and is measured because it lies
-            // on the user's own picture. At `0` the rect is a point thick and the border fills it, so a
-            // gap of nothing is an accent hairline without a special case anywhere.
+            // The accent outline says which edge; the wash, inked against the wallpaper, says how much.
+            // At `0` the border fills a point-thick rect, with no special case.
             mark.backgroundColor = gutterInk(over: thick)
             mark.borderColor = SettingsStyle.markInk
             mark.borderWidth = Self.markThickness
         }
-        // **Slid inside the panel's own edge.** At `outer-gap = 0` the hairline lies on the display's
-        // outermost point, which is exactly where the monitor paints its border — and a mark nobody can
-        // see is worse than none, since the row it explains is four numbers with no picture at all.
+        // Slid inside the monitor's border, which would otherwise paint over a mark at the display's
+        // edge.
         let inside = ground.bounds.insetBy(dx: SettingsStyle.monitorEdgeWidth,
                                            dy: SettingsStyle.monitorEdgeWidth)
         mark.frame = CGRect(
@@ -328,16 +252,10 @@ final class DesktopView: NSView {
             width: thick.width, height: thick.height)
     }
 
-    /// A mark is never thinner than a point, which is what makes `outer-gap = 0` a row with a picture.
     private static let markThickness: CGFloat = 1
 
-    /// Black or white over the desktop picture the band covers, whichever reads — the mock menu bar's
-    /// own question asked of another strip.
-    ///
-    /// Sampled through the **wallpaper layer** rather than the slab: that layer is where the picture
-    /// actually is, and under a push-in it is bigger than the clip and slid sideways. A band thinner
-    /// than the sample depth asks about the ground it sits on instead, since a hairline is thinner than
-    /// a pixel of a desktop picture and would answer whatever the interpolator felt like.
+    /// Sampled through the wallpaper layer rather than the slab: under a push-in the picture is bigger
+    /// than the clip and slid sideways.
     private func gutterInk(over band: CGRect) -> CGColor {
         if let sampled = sampledInk, sampled.over == band { return sampled.ink }
         let depth = SettingsStyle.inkSampleDepth
@@ -352,12 +270,9 @@ final class DesktopView: NSView {
         return ink
     }
 
-    /// The badge, and its 140 ms in and 100 ms out. Placed against the **slab** rather than the camera:
-    /// it belongs to the settings window rather than to the desktop, so a push-in leaves it where it is.
+    /// Against the slab rather than the camera: it belongs to the window, so a push-in leaves it put.
     private func place(cue badge: Cue?) {
         cue.place(badge, in: projection.mockSize)
-        // Declined is a dimming as well as a colour, and it rides the same fade — so a cue that arrives
-        // already refused arrives *as* a refusal rather than brightening and then giving up.
         let opacity: Float = switch badge?.answer {
         case nil: 0
         case .taken: 1
@@ -366,12 +281,8 @@ final class DesktopView: NSView {
         fade(cue.layer, to: opacity, from: &cueShown)
     }
 
-    /// Bring a layer to `opacity`, over the house style's own in and out.
-    ///
-    /// **Furniture, so the window's curve and not the user's springs** — and it has to be an explicit
-    /// animation, since the frame is drawn inside a transaction with implicit ones turned off. `was`
-    /// remembers what is already on screen: re-adding the same animation every frame would restart it
-    /// every frame, which is a fade that never finishes.
+    /// Explicit, since frames are drawn with implicit animations off. `was` is what's already on screen:
+    /// re-adding the animation every frame would restart it every frame.
     private func fade(_ layer: CALayer, to opacity: Float, from was: inout Float?,
                       rising: CFTimeInterval = SettingsStyle.fadeIn,
                       falling: CFTimeInterval = SettingsStyle.fadeOut) {
@@ -391,10 +302,6 @@ final class DesktopView: NSView {
         layer.add(fade, forKey: "fade")
     }
 
-    /// **A still is taken when the window arrives, never while it is travelling.** Mid-flight the pane
-    /// paints the picture it had before the move into a rect that no longer fits it, which is what the
-    /// compositor does with a real window's screenshot — and what `animation.window` is a choice about.
-    /// A pane that has never had one takes it at once, since there is nothing to stand in for.
     private func capture(_ pane: PaneLayer, drawn: Size, target: Size?) {
         guard let target else { return }
         guard pane.capturedSize != nil else { return pane.capture(size: target, projection: projection) }
@@ -403,17 +310,11 @@ final class DesktopView: NSView {
         if arrived { pane.capture(size: target, projection: projection) }
     }
 
-    /// How close to its target a pane counts as arrived, in true points. `PreviewMotion`'s own settle
-    /// epsilon, so a pruned animator and a re-taken still are the same moment.
+    /// `PreviewMotion`'s settle epsilon, so a pruned animator and a retaken still are one moment.
     private static let arrivalEpsilon: Double = 0.5
 
-    /// The guides, at the mock's scale — **the same renderers the daemon hosts**. A panel is the
-    /// *sprung* one rather than the one the model placed, and the two agree in size because both are the
-    /// same panel at the same scale.
     private func place(guides frames: [GuideFrame]) {
-        // **Instant up and gentle down, which is the daemon's own pair** — and `duration` is a setting
-        // whose whole subject is that exit, so a preview that cut it away would be wrong about the one
-        // number beside it. A guide on the way out keeps the panel and the picture it went away with.
+        // A guide on its way out keeps the panel and the picture it left with.
         let live = Set(frames.map(\.style))
         for (style, renderer) in guides {
             var shown = guideOpacity[style]
@@ -429,20 +330,13 @@ final class DesktopView: NSView {
         }
     }
 
-    /// One guide's root layer — what the fade is carried on, readable so a test can ask what the view
-    /// actually did rather than re-deriving what it should have.
     func guideLayer(_ style: GuideStyle) -> CALayer? { guides[style]?.layer }
 
-    /// One renderer per style, from the same list the daemon builds its set from — so which class draws
-    /// which guide, and in what order, is stated once.
     private static func renderers(contentsScale: CGFloat) -> [GuideStyle: any GuideRenderer] {
         GuideStyle.renderers(contentsScale: contentsScale)
             .reduce(into: [:]) { set, renderer in set[renderer.style] = renderer }
     }
 
-    /// Put the guides' roots in the tree, above the panes by **rank rather than insertion order**: a
-    /// pane is pooled and added whenever its window first appears, so a layer added at build time would
-    /// otherwise be underneath every window that arrives later.
     private func adoptGuides() {
         guideOpacity = [:]
         for (index, style) in GuideStyle.allCases.enumerated() {
@@ -454,8 +348,7 @@ final class DesktopView: NSView {
         }
     }
 
-    /// Where a guide's pictures and words come from on a mock desktop. **The pane's own still rather
-    /// than a fresh drawing at tile size**, which would put a 28 pt title bar across half of a 25 pt
+    /// The pane's own still, not one drawn at tile size, whose 28 pt title bar would cover half a 25 pt
     /// tile.
     private var mockSources: GuideSources {
         GuideSources(still: { [weak self] id in self?.panes[id]?.image },
@@ -463,10 +356,6 @@ final class DesktopView: NSView {
                      name: MockNames.name(for:))
     }
 
-    /// The pointer, drawn at true scale like everything else: `k` applied once, here.
-    ///
-    /// Kept above the panes by re-adding it — a pane built later would otherwise be composited over the
-    /// cursor, which no desktop does.
     private func place(pointer location: Point?, cursor: MockPointer?, shown: Bool) {
         guard let location else {
             pointer.isHidden = true
@@ -492,18 +381,15 @@ final class DesktopView: NSView {
                                    width: width, height: side * 0.5)
         }
 
-        // **Pressed is a dimming, not a shrink.** A cursor that changed size under the button would be
-        // the only thing on the mock drawn at a size it is not; going darker is the press without the
-        // lie, and it is the same accent the ring and the marks use.
+        // Pressed is the accent rather than a shrink, which would draw the cursor at a size it isn't.
         pointer.fillColor = cursor?.isPressed == true
             ? SettingsStyle.markInk : NSColor.white.cgColor
     }
 
-    /// The macOS arrow's height in true points, so it projects like everything else.
+    /// The macOS arrow's, in true points.
     private static let pointerHeight: Double = 20
 
-    /// The classic arrow, drawn rather than rasterized: a path is exact at any `k`, where a bitmap of a
-    /// cursor would be resampled twice.
+    /// A path rather than a bitmap, which would be resampled twice.
     private static func arrow(height: CGFloat) -> CGPath {
         let w = height * 0.62
         let path = CGMutablePath()
@@ -519,8 +405,6 @@ final class DesktopView: NSView {
         return path
     }
 
-    /// The east–west resize cursor: a bar with a head at each end. **The handle announcing itself**,
-    /// which is what makes a drag read as a drag rather than as a window resizing on its own.
     private static func resizeEW(width w: CGFloat, height h: CGFloat) -> CGPath {
         let path = CGMutablePath()
         let head = w * 0.22, bar = h * 0.3
@@ -538,7 +422,6 @@ final class DesktopView: NSView {
         return path
     }
 
-    /// Match the pane pool to the set. A pane survives everything but its window leaving the scene.
     private func reconcile(_ scene: Scene) {
         let live = Set(scene.windows.map(\.id))
         for id in Set(panes.keys).subtracting(live) {
@@ -552,28 +435,14 @@ final class DesktopView: NSView {
     }
 }
 
-/// One mock window: an opaque rounded slab carrying a **still** of its own interior.
-///
-/// **Two layers, because a shadow and a clip cannot share one.** `masksToBounds` clips the shadow along
-/// with the sublayers, so the outer layer carries the shadow and nothing else while the inner one is the
-/// window: rounded, clipped, and therefore able to cut the still's square top corners to its own. It is
-/// the same split `Reconstruction` makes for the same reason — "it costs `root` its alpha-derived
-/// shadow, hence the shadow a layer up". And the same `SmearLayer` around both, at the mock's scale, so
-/// `animation.motion-blur` previews itself rather than being mimed.
-///
-/// **The interior is one image, not a dozen layers.** `MockContent` draws the whole window — band,
-/// stoplights, icon and furniture — at the size the window was when it last came to rest, and the pane
-/// paints that image into whatever rect it now occupies. That is what a compositor does with a still,
-/// and it is why `animation.window` is a `contentsGravity` here rather than a second mechanism.
+/// Two layers, since `masksToBounds` would clip the shadow: the outer one casts it, and the inner one is
+/// the window, rounded and clipping the still to its corners.
 @MainActor
 final class PaneLayer {
 
-    /// What the ground hosts: the smear around the pane.
     var layer: CALayer { smear.layer }
     private let smear: SmearLayer
-    /// The shadow, and the frame everything else is measured against.
     private let outer = CALayer()
-    /// The window itself — rounded and clipping, so the still is cut to its corners.
     private let body = CALayer()
     /// The still. Its own layer rather than `body.contents`, so a crop can place it at its captured
     /// size inside a body that is a different one.
@@ -581,13 +450,8 @@ final class PaneLayer {
 
     private let role: MockRole
     private var scale: CGFloat
-    /// The true-point size the still was drawn at, or `nil` before the first capture. What says whether
-    /// the picture on screen is the window's own size or a stand-in being stretched.
     private(set) var capturedSize: Size?
 
-    /// The still itself. **The guide borrows it** rather than drawing its own: a guide drawing
-    /// `stills` showing the window's last still is the relationship the real one has with the cover, and
-    /// a tile that re-drew the furniture at tile size would be a different picture of the same app.
     var image: CGImage? { still.contents as! CGImage? }
 
     init(role: MockRole, scale: CGFloat) {
@@ -612,11 +476,8 @@ final class PaneLayer {
         body.addSublayer(still)
     }
 
-    /// Draw the interior again, at `size` true points, **cross-fading over 80 ms**.
-    ///
-    /// That fade is the punchline of `animation.window` and it is what the compositor really does: what
-    /// you were looking at was a stand-in, and this is the app catching up. Without it the take says a
-    /// still is distorted and never says it stops.
+    /// Cross-fades, as the compositor does when the app catches up with its stand-in: without it the
+    /// take never shows a distorted still ending.
     func capture(size: Size, projection: Projection) {
         guard size != capturedSize, !size.isEmpty else { return }
         let first = capturedSize == nil
@@ -629,12 +490,8 @@ final class PaneLayer {
         still.add(crossFade, forKey: "re-render")
     }
 
-    /// Put the pane at `frame` — a mock-local rect that already carries `k`.
-    ///
-    /// **`animation.window` is where the still is put, and nothing else.** `stretch` scales it to fill,
-    /// so rules stretch wide and the title bar's icon goes oval; `crop` holds it at the scale it was
-    /// captured at, anchored top-left — a growing window shows wallpaper through the strip it has not
-    /// filled, and a shrinking one is cut off at the corner by the pane's own rounded clip.
+    /// `frame` already carries `k`. `animation.window` decides only where the still goes: `stretch` fills,
+    /// and `crop` holds it at its captured scale, top left.
     func place(_ frame: CGRect, focused: Bool, projection: Projection,
                animation: WindowAnimation = .stretch, blur: MotionBlur = .off) {
         smear.place(frame, blur: blur, scale: projection.mock(1))
@@ -647,8 +504,8 @@ final class PaneLayer {
             body.backgroundColor = SettingsStyle.paneFill
             still.frame = CGRect(origin: .zero, size: frame.size)
         case .crop:
-            // Nothing paints the ground the still does not reach, which is what makes the shortfall
-            // read as desktop showing through rather than as an empty window.
+            // Nothing paints where the still doesn't reach, so a shortfall reads as desktop showing
+            // through.
             body.backgroundColor = nil
             let captured = capturedSize.map {
                 CGSize(width: projection.mock($0.width), height: projection.mock($0.height))
@@ -658,12 +515,9 @@ final class PaneLayer {
                                  width: captured.width, height: captured.height)
         }
 
-        // The compositor's own shadow spec, at mock scale, and the same one of the two — a mock desktop
-        // whose panes are all lit alike is not the desktop it stands for. Cast from the pane's own
-        // rounded silhouette: the outer layer paints nothing, so there is no alpha to derive one from.
+        // The compositor's own shadow, at mock scale. Its path is the rounded pane, since the outer
+        // layer paints no alpha to cast from.
         WindowShadow.of(focused: focused).scaled(by: projection.mock(1)).apply(to: outer)
-        // Every dimension below is a **real** window's, projected — a fixed mock radius is a different
-        // real radius at every `k`, and next to an actual desktop that reads as the wrong window.
         let radius = min(projection.mock(SettingsStyle.paneRadius), min(frame.width, frame.height) / 4)
         body.cornerRadius = radius
         outer.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: frame.size),

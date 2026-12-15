@@ -15,11 +15,11 @@ When two goals collide, these decide:
 5. **What emira takes, it can hand back.** No default keybindings, and gestures and guides are off by default. Quitting places every window in a readable cascade. No state without an exit: the pointer is hidden only while emira can see the motion that unhides it.
 6. **Stay small.** emira is not a platform.
 
-Not doing: anything that needs SIP off (SkyLight, code injection, scripting additions); native macOS Spaces, whose animations nobody else can control.
+Not doing: anything that needs SIP off (SkyLight, code injection, scripting additions); native macOS Spaces, whose animations emira couldn't control; a workspace is a region of the strip's own space, parked off screen.
 
 ## Shape
 
-Functional core, imperative shell, and the core owns the clock. `Engine.reduce(State, Event) -> (State, [Effect])` is pure and decides everything; the shell performs the effects and reports results and observations back as events; animation is springs the core advances on each tick. Dependencies point up the list:
+Functional core, imperative shell, and the core owns the clock. `Engine.reduce(State, Event) -> (State, [Effect])` is pure and decides everything; the shell performs the effects and reports results and observations back as events; animation is springs the core advances on each tick. Each module depends only on ones above it:
 
 ```
 EmiraMotion    springs, curves: scalar motion given dt                 pure

@@ -1,16 +1,11 @@
 import AppKit
 
-// A scene names **roles**; this resolves each to an app actually installed on the machine and asks the
-// workspace for its icon. That keeps a scene a scripted fact rather than a snapshot of whatever happens
-// to be open, while still making the demo look like the user's own desktop.
-//
-// `NSWorkspace.icon(forFile:)` — no grant, no capture, and nothing about the running desktop.
+// A scene names roles, and each resolves to an app installed here for its icon alone: the preview never
+// shows what happens to be open, and `icon(forFile:)` needs no grant.
 
 enum MockIcons {
 
-    /// Candidates per role, most-wanted first. Bundle identifiers rather than paths: an app the user
-    /// moved or installed somewhere else still answers, and the system apps stay right whatever Apple
-    /// does with `/Applications` next.
+    /// Most wanted first. Bundle ids rather than paths, so an app installed anywhere still answers.
     static let candidates: [MockRole: [String]] = [
         .editor: ["com.microsoft.VSCode", "com.apple.dt.Xcode", "dev.zed.Zed",
                   "com.sublimetext.4", "com.apple.TextEdit"],
@@ -23,19 +18,11 @@ enum MockIcons {
         .music: ["com.apple.Music", "com.spotify.client"],
     ]
 
-    /// The side, in device pixels, every icon is rasterized at. Comfortably above the largest a pane
-    /// draws one at, so the layer is always *down*-scaling — which is sharp, where upscaling is not.
+    /// Above the largest a pane draws, so a layer only ever scales an icon down, which stays sharp.
     static let rasterSide = 512
 
-    /// The icon for `role`, rasterized and ready to be a layer's `contents`.
-    ///
-    /// **Not the `NSImage`.** `NSWorkspace.icon(forFile:)` answers an image whose `size` is 32 points
-    /// even though it carries representations up to 2048 px, and `CALayer.contents` resolves an
-    /// `NSImage` through that size — so a layer gets a 64 px bitmap and scales it up six-fold to fill a
-    /// pane. Asking for the pixels wanted, once, is the whole fix.
-    ///
-    /// Cached: a scene asks for the same handful of roles on every rebuild, and this reads a bundle off
-    /// disk and rasterizes half a megapixel.
+    /// Rasterized, not the `NSImage`: `icon(forFile:)` answers an image 32 points in `size`, and
+    /// `CALayer.contents` resolves an `NSImage` at that size, so a pane would scale up a 64 px bitmap.
     @MainActor
     static func icon(for role: MockRole) -> CGImage? {
         if let cached = cache[role] { return cached }
@@ -44,18 +31,14 @@ enum MockIcons {
         return image
     }
 
-    /// `image` drawn into a bitmap `side` pixels square. For artwork that **is** square — an app icon.
+    /// Square artwork only, such as an app icon.
     @MainActor
     static func rasterize(_ image: NSImage, side: Int) -> CGImage? {
         rasterize(image, pixels: CGSize(width: side, height: side))
     }
 
-    /// `image` drawn `height` pixels tall, **at its own aspect ratio**.
-    ///
-    /// The distinction matters because `NSImage.draw(in:)` scales to *fill* the rect it is handed and
-    /// does not preserve aspect. An SF Symbol is rarely square — a battery is about two to one — so
-    /// rasterizing one into a square bitmap squashes it, and no `contentsGravity` downstream can undo
-    /// that: by then the pixels themselves are wrong.
+    /// At the image's own aspect ratio: `draw(in:)` fills the rect it's given, and an SF Symbol drawn
+    /// into a square bitmap is squashed for good.
     @MainActor
     static func rasterize(_ image: NSImage, height: Int) -> CGImage? {
         let aspect = image.size.height > 0 ? image.size.width / image.size.height : 1
@@ -63,8 +46,8 @@ enum MockIcons {
         return rasterize(image, pixels: CGSize(width: width, height: height))
     }
 
-    /// `draw(in:)` picks the best representation for the rect it is given, which is what reaches past a
-    /// 32-point `size` to the 512 px artwork underneath it.
+    /// `draw(in:)` picks the representation for the rect, which reaches past a 32-point `size` to the
+    /// full-size artwork.
     @MainActor
     private static func rasterize(_ image: NSImage, pixels: CGSize) -> CGImage? {
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
@@ -94,8 +77,6 @@ enum MockIcons {
         return nil
     }
 
-    /// The system's generic application icon — a real icon rather than a drawn placeholder, so a machine
-    /// with none of the candidates installed still shows something that reads as an app.
     @MainActor
     private static var generic: NSImage {
         NSWorkspace.shared.icon(for: .application)

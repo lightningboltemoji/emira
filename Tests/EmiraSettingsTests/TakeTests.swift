@@ -2,9 +2,6 @@ import Testing
 import EmiraCore
 @testable import EmiraSettings
 
-// A take is pure and total in `t`. That is what makes the demonstration testable without a clock and
-// without a window: playing to a time gives a set, and the same time always gives the same one.
-
 @Suite struct TakeTests {
 
     static let scene = Scenes.fourColumns
@@ -14,8 +11,6 @@ import EmiraCore
     static let take = Take(scene: scene,
                            beats: [(0.5, .focusRight), (1.0, .focusRight), (2.0, .focus(first))],
                            period: 3.0)
-
-    // The one the phase is done when it passes.
 
     @Test func playingToATimeGivesTheArrangementItClaims() throws {
         #expect(Self.take.scene(at: 0).focus == WindowId(11))
@@ -30,7 +25,6 @@ import EmiraCore
         let start = Self.take.scene(at: 0)
         #expect(Self.take.scene(at: 3.0) == start)
         #expect(Self.take.scene(at: 6.0) == start)
-        // And a take played for an hour is somewhere in its loop, not off the end of it.
         #expect(Self.take.scene(at: 3600 + 1.2) == Self.take.scene(at: 1.2))
     }
 
@@ -46,7 +40,6 @@ import EmiraCore
                          beats: [(1, .focusRight), (2, .focusRight), (3, .focusRight),
                                  (4, .focusRight), (5, .focusRight)],
                          period: 10)
-        // Four columns, five steps: the last two ask for something that isn't there.
         #expect(right.scene(at: 6).focus == WindowId(14))
 
         let left = Take(scene: Self.scene.focusing(WindowId(11)),
@@ -62,8 +55,6 @@ import EmiraCore
         let focusedBefore = try #require(before.focusedColumn)
         let focusedAfter = try #require(after.focusedColumn)
         #expect(focusedAfter.widthPreset == focusedBefore.widthPreset + 1)
-
-        // Its neighbours are where they were.
         #expect(after.columns[0].widthPreset == before.columns[0].widthPreset)
         #expect(after.columns[2].widthPreset == before.columns[2].widthPreset)
     }
@@ -74,7 +65,6 @@ import EmiraCore
         #expect(take.scene(at: 0).focusedColumn?.widthPreset == 0)
         #expect(take.scene(at: 1.5).focusedColumn?.widthPreset == 1)
         #expect(take.scene(at: 2.5).focusedColumn?.widthPreset == 2)
-        // Still two beats' worth at the end of the loop, not one per frame drawn since.
         #expect(take.scene(at: 9.9).focusedColumn?.widthPreset == 2)
     }
 }

@@ -1,11 +1,7 @@
 import CoreGraphics
 import EmiraMotion
 
-// The wordmark's loop as numbers: where every window is at an instant. A port of `.github/logo/scene.ts`,
-// which stays the design tool and renders the README's copy; `WordmarkSceneTests` holds the two to
-// agreement through the golden `bun run ship` writes. Change one and you change both.
-//
-// Motion is emira's spring in closed form, so any instant is exact and none depends on the frames before it.
+// A port of `.github/logo/scene.ts`, held to it by `WordmarkSceneTests`: change one and you change both.
 
 enum WordmarkScene {
 
@@ -36,7 +32,6 @@ enum WordmarkScene {
         return order.map { drawn($0, moving[$0]!.at) }
     }
 
-    /// How long the loop runs before it starts again, in seconds.
     static let duration = script.reduce(0) { $0 + $1.hold }
 
     // MARK: - Look

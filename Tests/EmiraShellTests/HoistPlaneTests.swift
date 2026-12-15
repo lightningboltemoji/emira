@@ -4,13 +4,8 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// The hoist plane's policy: the diff that keeps the panels matching the core's set, the standby that
-// makes a burial an alpha flip rather than a screenshot, and the fence that holds a released picture up
-// until the window server says the real window is in front of it.
-
 @Suite @MainActor struct HoistPlaneTests {
 
-    /// A `HoistSurface` that is a record of calls rather than a window.
     final class RecordingSurface: HoistSurface {
         let window: WindowId
         private(set) var frame: Rect
@@ -58,8 +53,6 @@ import EmiraCore
         }
     }
 
-    /// Answers the stack question with whatever the test last said, and counts the asking. A reading of
-    /// what is over each float answers from `over` — at once, or when the test says, under `holding`.
     final class FakeProbe: StackProbe {
         var covered = false
         private(set) var asks = 0
@@ -81,7 +74,6 @@ import EmiraCore
             held.append { [self] in then(over.filter { windows.contains($0.key) }) }
         }
 
-        /// Every held reading lands, describing the desktop as `over` says it is now.
         func release() {
             let due = held
             held = []
@@ -89,7 +81,6 @@ import EmiraCore
         }
     }
 
-    /// Films on request and holds the answer, so a test says when the photograph lands.
     final class HeldFilmer: SurfaceFilmer {
         private(set) var films: [WindowId] = []
         private var pending: [@MainActor (CapturedSurface?) -> Void] = []
@@ -100,7 +91,6 @@ import EmiraCore
             pending.append(then)
         }
 
-        /// Every film in flight lands.
         func deliver() {
             let due = pending
             pending = []
@@ -122,7 +112,6 @@ import EmiraCore
             self.work.append(work)
         }
 
-        /// Fire every pending item — "the interval elapsed".
         func fire() {
             let due = work
             work = []
@@ -140,8 +129,7 @@ import EmiraCore
         let scheduler = ManualScheduler()
         final class Box { var made: [WindowId: RecordingSurface] = [:] }
         let box = Box()
-        // A grace measured in milliseconds: the fence reads a clock, and a test should not spend half a
-        // second proving it eventually stops looking at it.
+        // The fence reads a real clock, so the grace is short.
         let panels = HoistPanels(filmer: filmer, probe: probe, scheduler: scheduler,
                                  grace: 0.01, refresh: refresh) { window, frame, _, _, _ in
             let surface = RecordingSurface(window: window, frame: frame)
@@ -159,8 +147,6 @@ import EmiraCore
 
     // Standby
 
-    /// The point of standby: the panel is built and filmed while the float is still in the open, and
-    /// shows nothing until something covers it.
     @Test func aStandbyFloatIsFilmedAndStaysInvisible() {
         let (panels, filmer, _, _, made) = Self.harness()
         panels.setHoists([Self.binding(1, .standby)], feedback: .nowhere)
@@ -171,8 +157,6 @@ import EmiraCore
         #expect(made()[WindowId(1)]?.log == ["place", "order>0", "image"])
     }
 
-    /// …so burial costs no screenshot at all: the pixels are already loaded and revealing is the whole
-    /// of it. This is the flash on the way in, closed.
     @Test func buryingAStandbyFloatRevealsItWithoutFilmingFirst() {
         let (panels, filmer, _, _, made) = Self.harness()
         panels.setHoists([Self.binding(1, .standby)], feedback: .nowhere)
@@ -181,16 +165,14 @@ import EmiraCore
 
         let surface = made()[WindowId(1)]!
         #expect(surface.isRevealed)
-        // Revealed before the burial's own film was even asked for, let alone landed.
         #expect(surface.log.firstIndex(of: "reveal")! < (surface.log.firstIndex(of: "refresh") ?? .max))
     }
 
-    /// A float buried before its standby film lands owes the reveal, and the film pays it.
     @Test func aRevealBeforeThePixelsExistIsOwedAndThenPaid() {
         let (panels, filmer, _, _, made) = Self.harness()
         panels.setHoists([Self.binding(1, .standby)], feedback: .nowhere)
         panels.setHoists([Self.binding(1, .covered)], feedback: .nowhere)
-        #expect(made()[WindowId(1)]?.isRevealed == false)      // nothing to show yet
+        #expect(made()[WindowId(1)]?.isRevealed == false)
 
         filmer.deliver()
         #expect(made()[WindowId(1)]?.isRevealed == true)
@@ -198,9 +180,8 @@ import EmiraCore
 
     // The release fence
 
-    /// The defect the fence exists for. The core stops covering a float on an AX focus report, which
-    /// says the app told us its focus moved — not that the raise reached the glass. Concealing then
-    /// shows the window still in front of it.
+    /// The core lets a float go on an AX focus report, which says the app moved its focus, not that
+    /// the raise has reached the glass.
     @Test func aReleasedPictureStaysUpWhileTheWindowServerSaysItIsStillCovered() {
         let (panels, filmer, probe, scheduler, made) = Self.harness()
         panels.setHoists([Self.binding(1, .covered)], feedback: .nowhere)
@@ -212,7 +193,7 @@ import EmiraCore
         #expect(surface.log.contains("release"))          // clicks let go at once…
         #expect(surface.isRevealed)                       // …picture held
 
-        scheduler.fire()                                  // still covered: asked again, still held
+        scheduler.fire()
         #expect(probe.asks == 2)
         #expect(surface.isRevealed)
 
@@ -222,7 +203,6 @@ import EmiraCore
         #expect(surface.log.contains("conceal"))
     }
 
-    /// Nothing over it: the picture goes at once, on one ask.
     @Test func anUncoveredFloatConcealsWithoutWaiting() {
         let (panels, filmer, probe, _, made) = Self.harness()
         panels.setHoists([Self.binding(1, .covered)], feedback: .nowhere)
@@ -235,9 +215,8 @@ import EmiraCore
         #expect(probe.asks == 1)
     }
 
-    /// A fence is a delay, not a veto. An activation the system refused leaves the float genuinely
-    /// behind, and a shell that kept a picture the core had dropped would be a second opinion about what
-    /// is on the screen.
+    /// An activation the system refused leaves the float really behind, and a picture the core has
+    /// dropped would be a second opinion about what is on the screen.
     @Test func aFenceThatNeverClearsGivesUp() {
         let (panels, filmer, probe, scheduler, made) = Self.harness()
         panels.setHoists([Self.binding(1, .covered)], feedback: .nowhere)
@@ -253,8 +232,6 @@ import EmiraCore
         #expect(surface.log.contains("conceal"))
     }
 
-    /// The float was buried again while its picture was being let go. It keeps the panel and the pixels
-    /// — nothing is rebuilt and nothing is refilmed, because neither ever left.
     @Test func aFloatBuriedAgainMidReleaseKeepsItsPictureUp() {
         let (panels, filmer, probe, scheduler, made) = Self.harness()
         panels.setHoists([Self.binding(1, .covered)], feedback: .nowhere)
@@ -268,7 +245,7 @@ import EmiraCore
         #expect(made().count == 1)
         #expect(filmer.films == [WindowId(1)])
 
-        // …and the fence it left behind cannot take it down under the float that came back.
+        // The fence it left behind mustn't take it down.
         probe.covered = false
         scheduler.fire()
         #expect(surface.isRevealed)
@@ -277,7 +254,6 @@ import EmiraCore
 
     // Teardown
 
-    /// A float that closed, stopped floating or left the screen has nothing left to stand in for.
     @Test func aFloatTheCoreStopsNamingIsRetired() {
         let (panels, filmer, probe, _, made) = Self.harness()
         panels.setHoists([Self.binding(1, .covered)], feedback: .nowhere)
@@ -302,8 +278,7 @@ import EmiraCore
 
     // The diff
 
-    /// Bottom→top, each above the one before it. `0` is the front of the level, so the first is simply
-    /// put there and the rest stack on it.
+    /// Bottom to top. Handle `0` is the front of the level.
     @Test func theSetIsStackedInTheOrderItArrives() {
         let (panels, _, _, _, made) = Self.harness()
         panels.setHoists([Self.binding(1), Self.binding(2)], feedback: .nowhere)
@@ -312,8 +287,6 @@ import EmiraCore
         #expect(made()[WindowId(2)]!.log.contains("order>1"))
     }
 
-    /// A float that only moved keeps its photograph — the size is the freshness test, as it is in
-    /// `SurfaceCache`.
     @Test func aFloatThatMovedIsNotRefilmed() {
         let (panels, filmer, _, _, made) = Self.harness()
         panels.setHoists([Self.binding(1)], feedback: .nowhere)
@@ -324,7 +297,6 @@ import EmiraCore
         #expect(made()[WindowId(1)]!.frame == moved)
     }
 
-    /// A float its app resized is showing pixels of another size, so it is filmed again.
     @Test func aFloatThatResizedIsRefilmed() {
         let (panels, filmer, _, _, _) = Self.harness()
         panels.setHoists([Self.binding(1)], feedback: .nowhere)
@@ -336,8 +308,7 @@ import EmiraCore
 
     // A picture kept honest
 
-    /// The burial's own film: the standby still buys the instant, and the window as it looks behind
-    /// overtakes it — a still filmed the moment a window appeared can be one its app had not drawn yet.
+    /// A still filmed the moment a window appeared can be one its app hadn't drawn yet.
     @Test func aBurialIsFilmedAgainOnceTheCapturePlaneIsIdle() {
         let (panels, filmer, _, scheduler, made) = Self.harness()
         panels.setHoists([Self.binding(1, .standby)], feedback: .nowhere)
@@ -349,7 +320,7 @@ import EmiraCore
         let idle = Shared(false)
         panels.isIdle = { idle.value }
         panels.setHoists([Self.binding(1, .covered)], feedback: .nowhere)
-        #expect(made()[WindowId(1)]!.isRevealed)          // revealed from the standby still at once
+        #expect(made()[WindowId(1)]!.isRevealed)
         scheduler.fire()                                  // the settle passes; a cover is still filming
         #expect(filmer.films.count == 2)
         idle.value = true
@@ -359,8 +330,7 @@ import EmiraCore
         #expect(made()[WindowId(1)]!.log.last == "refresh")
     }
 
-    /// A picture that stays up is filmed again when a cover comes down — paced, since covers come down
-    /// in bursts, and only while it is showing.
+    /// Paced, since covers come down in bursts.
     @Test func aShowingPictureIsRefreshedWhenTheDesktopSettles() {
         let (panels, filmer, _, scheduler, _) = Self.harness(refresh: 0)
         panels.setHoists([Self.binding(1, .covered), Self.binding(2, .standby)], feedback: .nowhere)
@@ -381,8 +351,6 @@ import EmiraCore
         #expect(pacedFilmer.films.count == filmed + 1)    // the opening's look, and no refresh on top
     }
 
-    /// The id now names another window, so the picture is of the wrong one: filmed again at once,
-    /// whatever its size says.
     @Test func aPictureOfAWindowItsIdNoLongerNamesIsFilmedAgain() {
         let (panels, filmer, _, scheduler, _) = Self.harness()
         panels.setHoists([Self.binding(1, .covered)], feedback: .nowhere)
@@ -404,8 +372,6 @@ import EmiraCore
         return (EventSink { box.events.append($0) }, { box.events })
     }
 
-    /// A picture up over a float the window server draws nothing over is a picture over a window in
-    /// front — the core is told, and it decides.
     @Test func aCoveredFloatWithNothingOverItIsReported() {
         let (panels, _, probe, scheduler, _) = Self.harness()
         let (sink, events) = Self.recording()
@@ -415,7 +381,7 @@ import EmiraCore
         #expect(events() == [.stackRead(WindowId(1), over: [])])
     }
 
-    /// …and a float standing by under something is the other half: a focus report that went missing.
+    /// A focus report that went missing.
     @Test func aStandbyFloatWithSomethingOverItIsReportedOnce() {
         let (panels, _, probe, scheduler, _) = Self.harness()
         let (sink, events) = Self.recording()
@@ -426,7 +392,6 @@ import EmiraCore
         #expect(events() == [.stackRead(WindowId(1), over: [WindowId(7)])])
     }
 
-    /// A reading that agrees with the set says nothing.
     @Test func anAgreeingReadingIsNotReported() {
         let (panels, _, probe, scheduler, _) = Self.harness()
         let (sink, events) = Self.recording()
@@ -460,7 +425,7 @@ import EmiraCore
         #expect(events().isEmpty)
     }
 
-    /// Nothing is read while a transition paints: the reading waits on our own frames.
+    /// A reading waits on our own frames.
     @Test func noReadingWhileATransitionPaints() {
         let (panels, _, probe, scheduler, _) = Self.harness()
         panels.isPainting = { true }

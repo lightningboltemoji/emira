@@ -5,24 +5,17 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// The mask's own bookkeeping: which shapes stand, what each is drawn at, and which of them a set is
-// allowed to disturb. The look is the render server's and is not asserted. The claim is that a veil on
-// its way somewhere is left alone by everything that is not moving it — the desktop catches up under a
-// mask for several frames after every set (`Scrims.watch`), and every one of those arrives as a `cut`.
-
 @Suite @MainActor struct ScrimMaskTests {
 
     static let display = Rect(x: 0, y: 0, width: 1000, height: 800)
 
-    /// A scrim with a photograph behind it — a mask with no desktop draws nothing, and the gate is not
-    /// what these are about.
+    /// With a desktop, since a mask without one draws nothing.
     static func scrim() -> ScrimWindow {
         let scrim = ScrimWindow(display: display, scale: 2, geometry: ScreenGeometry(flipHeight: 800))
         scrim.setDesktop(pixel)
         return scrim
     }
 
-    /// Enough for "there is a photograph".
     static let pixel: CGImage = {
         let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                             space: CGColorSpaceCreateDeviceRGB(),
@@ -34,7 +27,6 @@ import EmiraCore
         CGPath(rect: CGRect(x: x, y: 0, width: 100, height: 100), transform: nil)
     }
 
-    /// Window `raw`, see-through at `veil`, standing at `x` — the two things a set can move.
     static func veil(_ raw: UInt64, _ veil: Double = 0.3, at x: Double = 0) -> ScrimVeil {
         ScrimVeil(window: WindowId(raw), shape: box(x), veil: veil)
     }
@@ -58,9 +50,7 @@ import EmiraCore
         #expect(fade.duration == ScrimWindow.fadeDuration)
     }
 
-    /// **The one this file exists for.** The window server catches up 8 to 42 ms after the write that
-    /// moved a window, which is inside the fade: those re-cuts carry the shapes and the same veils, and
-    /// a fade they stopped would be a fade nobody ever sees.
+    /// The recuts while the window server catches up land inside the fade, carrying the same veils.
     @Test func aCutUnderAFadeLeavesItRunning() throws {
         let scrim = Self.scrim()
         scrim.setVeils([Self.veil(1)], change: .dissolve)
@@ -73,8 +63,7 @@ import EmiraCore
         #expect(layer.path == Self.box(40), "and the shape went at once, which is what a cut is for")
     }
 
-    /// A cut that *does* move the veil is still a cut: a correction that faded would read as the window
-    /// deciding to become transparent by itself.
+    /// A correction that faded would read as the window deciding to become transparent by itself.
     @Test func aCutThatMovesTheVeilTakesItAtOnce() throws {
         let scrim = Self.scrim()
         scrim.setVeils([Self.veil(1)], change: .dissolve)
@@ -86,8 +75,6 @@ import EmiraCore
         #expect(layer.opacity == 0.6)
     }
 
-    /// The same rule on the way out: a shape fading to nothing is the landing's to drop, so a cut under
-    /// it leaves both the fade and the layer it is running on.
     @Test func aShapeOnItsWayOutSurvivesACutUnderIt() throws {
         let scrim = Self.scrim()
         scrim.setVeils([Self.veil(1), Self.veil(2, at: 200)], change: .cut)
@@ -100,8 +87,7 @@ import EmiraCore
         #expect(Self.isFading(scrim, 2))
     }
 
-    /// And a hand's lift is unchanged by all of it: the veils it takes away are standing, so the cut
-    /// moves every one of them and the shapes go with it.
+    /// A window in the hand lifts the veils this way.
     @Test func aCutToNothingTakesTheStandingShapesAtOnce() {
         let scrim = Self.scrim()
         scrim.setVeils([Self.veil(1), Self.veil(2, at: 200)], change: .cut)

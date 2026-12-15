@@ -3,9 +3,6 @@ import EmiraConfig
 import EmiraCore
 @testable import EmiraSettings
 
-// The pointer as an actor. `focus.follows-mouse` is the cursor moving and focus answering it;
-// `mouse.follows-focus` is focus moving and the cursor answering. Two settings, opposite directions.
-
 @Suite struct PointerActorTests {
 
     static let area = PreviewModelTests.workingArea
@@ -26,9 +23,9 @@ import EmiraCore
     // `focus.follows-mouse` — the pointer acts, focus answers.
 
     @Test func theRingTransfersOnTheSeamCrossingAndNotOnTheBeat() throws {
-        // **The assertion of the setting.** The beat that starts the travel is at 1.0 s and the cursor
-        // takes half a second to get there, so a ring that moved with the beat would move while the
-        // cursor was still in the window it came from.
+        // The beat that starts the travel is at 1.0 s and the cursor takes half a second to get there,
+        // so a ring that moved with the beat would move while the cursor was still in the window it
+        // came from.
         let on = Self.config(followsMouse: true)
         let take = try #require(Catalog.take(for: "focus.follows-mouse", config: on))
 
@@ -46,7 +43,6 @@ import EmiraCore
         let ring = try #require(transferred)
         // The same sampled frame: one hundredth of a second is the sampling, not a lag.
         #expect(abs(seam - ring) <= 0.011)
-        // And it is genuinely later than the beat that set the hand going.
         #expect(seam > 1.05)
     }
 
@@ -57,13 +53,11 @@ import EmiraCore
 
         #expect(mid.scene.focus == WindowId(41))
         #expect(after.scene.focus == WindowId(41))
-        // Legible precisely because the pointer visibly kept moving.
         let cursor = try #require(after.pointer)
         #expect(after.frames[WindowId(42)]?.contains(cursor) == true)
     }
 
     @Test func crossingIntoTheOffScreenColumnScrollsTheStripToRevealIt() throws {
-        // The clause that makes emira's version of this setting unlike every other window manager's.
         let on = Self.config(followsMouse: true)
         let before = try Self.state("focus.follows-mouse", on, at: 2.3)
         let after = try Self.state("focus.follows-mouse", on, at: 3.4)
@@ -85,7 +79,6 @@ import EmiraCore
 
     // `mouse.follows-focus` — four rungs, and every one gets a distinct picture.
 
-    /// Where the cursor rests at each of the take's three staged moments, per rung.
     static func rests(_ rung: MouseFollowsFocus) throws -> [Point] {
         let config = Self.config(followsFocus: rung)
         // Sampled at the end of each beat's hold, where the travel has finished.
@@ -140,8 +133,6 @@ import EmiraCore
     }
 
     @Test func everyRungGetsADistinctReading() throws {
-        // The point of three beats: no two rungs trace the same three resting places, so the control is
-        // a comparison rather than four words with one picture.
         var seen: [[Point]] = []
         for rung in MouseFollowsFocus.allCases {
             let rests = try Self.rests(rung)
@@ -153,23 +144,19 @@ import EmiraCore
     // The hand
 
     @Test func aScriptedTravelAcceleratesCoastsAndDeceleratesAndIsBowed() throws {
-        // A hand reaching for something does not set off and stop dead inside one frame, and one that
-        // does is the tell that reads as a cursor teleporting and then sliding. It does not go in a
-        // straight line either, which is the other difference between a person and a timer.
         let config = Self.config(followsMouse: true)
         let take = try #require(Catalog.take(for: "focus.follows-mouse", config: config))
         func at(_ t: Double) throws -> Point {
             try #require(PreviewModel.state(of: take, at: t, config: config,
                                             workingArea: Self.area).pointer)
         }
-        // Four quarter-points of the first travel. The middle two steps are the fastest and the ends
-        // are the slowest, which is the whole shape of a reach.
+        // The first travel, in quarters.
         let a = try at(1.0), b = try at(1.125), c = try at(1.25), d = try at(1.375), e = try at(1.5)
         let steps = [b.x - a.x, c.x - b.x, d.x - c.x, e.x - d.x].map(abs)
         #expect(steps[1] > steps[0] * 2, "it has to leave slowly")
         #expect(steps[2] > steps[3] * 2, "and arrive slowly")
         #expect(abs(steps[1] - steps[2]) < steps[1] * 0.2, "and be symmetric about the middle")
-        // The path through space is unchanged: the middle of it is still off the line between its ends.
+        // Bowed: the middle of the path is off the line between its ends.
         let straight = (a.y + e.y) / 2
         #expect(abs(c.y - straight) > 5)
     }
@@ -183,8 +170,6 @@ import EmiraCore
             try #require(PreviewModel.state(of: take, at: t, config: config,
                                             workingArea: Self.area).pointer)
         }
-        // The beat is at 1.0 and the travel takes `handTravel`; a hair before the end it is all but
-        // there, and at the end it is exactly there.
         let landed = try at(1.0 + Scenes.handTravel)
         let nearly = try at(1.0 + Scenes.handTravel - 0.02)
         #expect(abs(landed.x - nearly.x) < 2)

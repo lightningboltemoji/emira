@@ -2,21 +2,14 @@ import Darwin
 import Foundation
 import EmiraCore
 
-// The client half of the seam: dial the daemon, write one `Request`, read one `Reply`, hang up — or,
-// for `watch`, keep reading one per change until the daemon goes. `SocketServer` (EmiraShell) is the
-// other half, speaking the same framing and version probe. Blocking on purpose — `emira` is a one-shot
-// process with no run loop and nothing else to do while it waits, so a blocking socket with
-// `SO_RCVTIMEO`/`SO_SNDTIMEO` is the simplest correct thing. The daemon's side is the opposite and must
-// never block its main thread.
+// Blocking on purpose: `emira` is a one-shot process with no run loop and nothing else to do while it
+// waits. The daemon's side must never block its main thread.
 
-/// What can go wrong dialing the daemon, as distinct from what the daemon *replies* (`ReplyError`).
 public enum SocketClientError: Error, Equatable, CustomStringConvertible {
-    /// Nothing listening — the CLI maps this, and only this, to exit code 69 (`EX_UNAVAILABLE`).
     case daemonUnreachable(path: String)
     case timedOut(seconds: TimeInterval)
-    /// The connection closed before a complete reply line arrived (a daemon that crashed mid-request).
     case closedWithoutReply
-    /// A `watch` the daemon stopped answering, having answered at least once — it quit or restarted.
+    /// A `watch` that had answered at least once, then closed.
     case streamEnded
     /// The mirror of `ReplyError.versionMismatch`, for when the *reply* is the unreadable message.
     case versionMismatch(daemon: Int, client: Int)
@@ -41,20 +34,16 @@ public enum SocketClientError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// The socket client. Stateless: one request, one reply, then close — or a stream of them for `watch`.
-/// Not `Client` (`Request.swift`), which is *who* is asking; this is *how*.
 public enum SocketClient {
 
-    /// Send one request and return the daemon's reply. `timeout` bounds both the write and the wait,
-    /// and is a liveness bound, not a work bound: the daemon answers *accepted*, not *completed*.
+    /// `timeout` bounds the write and the wait for an answer, which means accepted, not completed.
     public static func send(_ request: Request,
                             to path: String = Wire.socketPath(),
                             timeout: TimeInterval = 5) throws -> Reply {
         try decodeReply(exchange(line: try Wire.encode(request), to: path, timeout: timeout))
     }
 
-    /// The byte-level half of `send`: write one already-framed line, return the first complete line
-    /// back. Split out because the typed API can't express a malformed request, which a test must send.
+    /// Split out of `send` so a test can send a malformed line.
     static func exchange(line: Data, to path: String, timeout: TimeInterval = 5) throws -> Data {
         let fd = try connect(to: path, timeout: timeout)
         defer { close(fd) }
@@ -68,7 +57,6 @@ public enum SocketClient {
         while true {
             let received = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
             if received > 0 {
-                // The first complete line is the answer; nothing follows it.
                 if let line = try buffer.append(Data(chunk[0..<received])).first { return line }
                 continue
             }
@@ -79,9 +67,8 @@ public enum SocketClient {
         }
     }
 
-    /// Hand each snapshot's JSON to `line` while the daemon keeps the connection open. No normal return:
-    /// the stream ending is `streamEnded`, and a caller stops early by throwing from `line`. `timeout`
-    /// bounds only dialing and asking, since a desktop nobody touches is silent for hours.
+    /// Never returns normally: the stream ending throws `streamEnded`, and a caller stops early by
+    /// throwing from `line`. `timeout` bounds only dialing and asking: a quiet desktop is silent for hours.
     public static func watch(_ request: Request = Request(.watch(.desktop)),
                              to path: String = Wire.socketPath(),
                              timeout: TimeInterval = 5,
@@ -119,8 +106,6 @@ public enum SocketClient {
         }
     }
 
-    /// Whether *something* is accepting connections at `path`. `SocketServer` uses it to tell a live
-    /// daemon (refuse to steal its socket) from a socket file left by a crash (unlink and rebind).
     public static func isListening(at path: String) -> Bool {
         guard let fd = try? connect(to: path, timeout: 1) else { return false }
         close(fd)
@@ -135,7 +120,6 @@ public enum SocketClient {
         var succeeded = false
         defer { if !succeeded { close(fd) } }
 
-        // A vanished daemon must be a failed write to report, not a SIGPIPE that kills the CLI.
         var enabled: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
         var bound = timeval(tv_sec: Int(timeout),
@@ -156,7 +140,6 @@ public enum SocketClient {
         return fd
     }
 
-    /// Write every byte, tolerating the short writes a stream socket is allowed to do.
     private static func writeAll(_ data: Data, to fd: Int32, timeout: TimeInterval) throws {
         try data.withUnsafeBytes { raw in
             var offset = 0
@@ -170,8 +153,6 @@ public enum SocketClient {
         }
     }
 
-    /// Decode the reply — and, if it doesn't decode, check whether it came from another build. An old
-    /// CLI meeting a new daemon is as likely as the reverse, so the probe runs in this direction too.
     static func decodeReply(_ line: Data) throws -> Reply {
         do {
             return try Wire.decode(Reply.self, from: line)

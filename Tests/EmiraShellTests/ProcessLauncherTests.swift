@@ -3,15 +3,10 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-// The system plane's real half. It spawns actual processes, as `SocketServerTests` opens actual
-// sockets: what is worth proving here is exactly what a double cannot say — that the line reaches a
-// shell with its quoting intact, and that a failure is reported rather than swallowed. The report is
-// the whole feature's safety net: a keybind that silently does nothing is what `exec` invites, since
-// a bundled daemon inherits launchd's bare PATH and not the user's.
+// Spawns real processes: what's worth proving is what a double can't say, that the line reaches a
+// shell with its quoting intact and that a failure is reported rather than swallowed.
 @Suite @MainActor struct ShellLauncherTests {
 
-    /// Wait for `condition`, up to two seconds. A spawn is not synchronous and the alternative — a
-    /// fixed sleep long enough to be safe — is slower every run and flaky anyway.
     private func eventually(_ condition: () -> Bool) async {
         for _ in 0..<200 {
             if condition() { return }
@@ -19,8 +14,6 @@ import EmiraCore
         }
     }
 
-    /// The happy path, proved by its side effect: the line really reached `/bin/sh` — quoting and all
-    /// — and a run that worked says nothing, because both command surfaces already logged the ask.
     @Test func aSuccessfulRunIsSilentAndReachesTheShellIntact() async throws {
         // A path with a space in it, so a naive argv split would fail this.
         let path = NSTemporaryDirectory() + "emira exec \(UUID().uuidString)"
@@ -37,8 +30,6 @@ import EmiraCore
         #expect(reported.isEmpty)
     }
 
-    /// A command that exits badly is reported, late and asynchronously — which is the only way an
-    /// `exec` ever reports anything, since the launch itself never waits.
     @Test func aNonzeroExitIsReported() async {
         let launcher = ShellLauncher()
         var reported: [ShellLauncher.Outcome] = []
@@ -50,8 +41,7 @@ import EmiraCore
         #expect(reported == [.exited(line: "exit 3", status: 3)])
     }
 
-    /// The one status worth naming: `sh` could not find the command. It is what a Homebrew binary
-    /// produces under launchd's PATH, so the diagnostic carries the fix rather than the number.
+    /// 127 is what a Homebrew binary gets under launchd's bare PATH, so its diagnostic carries the fix.
     @Test func commandNotFoundExplainsItself() async {
         let launcher = ShellLauncher()
         var reported: [ShellLauncher.Outcome] = []
@@ -69,7 +59,6 @@ import EmiraCore
         #expect("\(outcome!)".contains("absolute path"))
     }
 
-    /// A child killed by a signal is not an exit status, and reads as one thing rather than as `0`.
     @Test func aSignalledChildIsReportedAsSuch() async {
         let launcher = ShellLauncher()
         var reported: [ShellLauncher.Outcome] = []
@@ -85,8 +74,6 @@ import EmiraCore
         #expect(signal == SIGTERM)
     }
 
-    /// Several at once, each reported against its own line — the handler must not capture whichever
-    /// launch happened to be last.
     @Test func concurrentLaunchesAreReportedAgainstTheirOwnLines() async {
         let launcher = ShellLauncher()
         var reported: [ShellLauncher.Outcome] = []
@@ -95,7 +82,6 @@ import EmiraCore
         for status in 1...5 { launcher.launch("exit \(status)") }
         await eventually { reported.count == 5 }
 
-        // Keyed by line, so the assertion is about the *pairing* and not about completion order.
         let byLine: [String: Int32] = reported.reduce(into: [:]) { into, outcome in
             if case .exited(let line, let status) = outcome { into[line] = status }
         }

@@ -4,9 +4,6 @@ import EmiraCore
 import EmiraMotion
 @testable import EmiraSettings
 
-// `animation.transition`, `animation.cover`, and the pacing of the spring dials. Every rung has to be
-// its own picture, and every dial has to drive the motion its own help sentence names.
-
 @Suite struct ArrivalTests {
 
     static let area = PreviewModelTests.workingArea
@@ -32,10 +29,7 @@ import EmiraMotion
     // `animation.transition`
 
     @Test func theThreeRungsAreThreeDifferentPictures() throws {
-        // Three rungs that rendered identically would be the worst kind of preview: it says the setting
-        // does nothing.
-        // Sampled a frame or two in: on the *first* frame every rung reproduces the old layout exactly,
-        // which is the point — nothing pops. What differs is what happens next.
+        // Sampled a frame or two in: on the first frame every rung reproduces the old layout exactly.
         func firstFrame(_ mode: TransitionMode) throws -> [WindowId: Rect] {
             var (motion, state) = try Self.played("animation.transition", Self.config(mode),
                                                   from: 1.0, to: 1.3)
@@ -52,8 +46,6 @@ import EmiraMotion
     }
 
     @Test func snapChangesEveryFrameAtOnce() throws {
-        // The one sanctioned cut in the whole window, and the held frames either side are what make it
-        // read as atomicity.
         let (motion, state) = try Self.played("animation.transition", Self.config(.snap),
                                               from: 1.0, to: 1.3)
         #expect(motion.frames(of: state) == state.frames)
@@ -63,17 +55,14 @@ import EmiraMotion
     @Test func offLeavesTheStripGenuinelyHalfArranged() throws {
         var (motion, state) = try Self.played("animation.transition", Self.config(.off),
                                               from: 1.0, to: 1.3)
-        // Nothing has arrived on the first frame.
         #expect(motion.frames(of: state) != state.frames)
         #expect(!motion.isSettled())
 
-        // A tenth of a second in, some windows have landed and others have not — which is the picture.
         motion.advance(by: 0.1)
         let mid = motion.frames(of: state)
         let arrived = mid.filter { state.frames[$0.key] == $0.value }.count
         #expect(arrived > 0 && arrived < mid.count)
 
-        // And by the end of the stagger every one of them is home.
         motion.advance(by: PreviewMotion.stagger.last! + 0.01)
         #expect(motion.frames(of: state) == state.frames)
         #expect(motion.isSettled())
@@ -117,10 +106,8 @@ import EmiraMotion
     @Test func theHeadIsAWaitAndThenTheWholeMotion() throws {
         var (motion, state) = try Self.played("animation.cover", Self.config(.off, cover: .exact),
                                               from: 0.5, to: 1.2)
-        // Still exactly where it was, a quarter of a second in.
         motion.advance(by: 0.25)
         #expect(motion.frames(of: state) != state.frames)
-        // And home once the round trip has been paid for.
         motion.advance(by: PreviewModel.coverHead + PreviewMotion.stagger.last! + 0.01)
         #expect(motion.frames(of: state) == state.frames)
     }
@@ -156,7 +143,6 @@ import EmiraMotion
         }
         #expect(before.frames != after.frames)
 
-        // And the four are four different pictures rather than one repeated.
         let sets = [movement.scene, glide.scene, resize.scene, scroll.scene]
         var distinct: [Scene] = []
         for set in sets where !distinct.contains(set) { distinct.append(set) }

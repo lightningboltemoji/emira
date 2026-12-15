@@ -3,8 +3,6 @@ import Testing
 import EmiraMotion
 @testable import EmiraCore
 
-/// `[[display]]` blocks: which display one names, what it leaves `[layout]`'s, and that the reducer lays
-/// each display out against its own.
 @Suite struct DisplayRuleTests {
 
     static let builtIn = "Built-in Retina Display"
@@ -31,8 +29,7 @@ import EmiraMotion
         #expect(!rule.matches(Self.external))
     }
 
-    /// A rule naming nothing would be `[layout]` a second time; the reader refuses one, and one built
-    /// in code matches nothing rather than everything.
+    /// Matching everything would make it `[layout]` a second time.
     @Test func aRuleWithNoMatcherMatchesNothing() {
         #expect(!DisplayRule(columnGap: 4).matches(Self.builtIn))
     }
@@ -57,8 +54,6 @@ import EmiraMotion
         #expect(seen.outerGaps == EdgeInsets(top: 0, left: 20, bottom: 20, right: 20))
     }
 
-    /// Two blocks naming one display apply in file order, the later winning key by key — and an edge
-    /// of `outer-gap` is a key of its own, so one block's top and another's left both stand.
     @Test func aLaterBlockWinsKeyByKey() {
         var config = Self.base
         config.displays = [
@@ -74,8 +69,6 @@ import EmiraMotion
 
     // The reducer
 
-    /// The laptop on the left, a monitor to its right, and `[layout]` asking for a 50 pt margin that
-    /// only the laptop overrides.
     static func desktop(_ config: Config) -> State {
         let (s, _) = Engine.reduce(State(config: config), .screensChanged([
             MonitorInfo(id: MonitorId(1), frame: Rect(x: 0, y: 0, width: 1000, height: 800),
@@ -103,8 +96,6 @@ import EmiraMotion
         #expect(monitor.outerGaps == EdgeInsets(uniform: 50))
     }
 
-    /// A reload is where a user meets this: the block is written, the file saved, and the window on the
-    /// display it names moves to its new margin without anything else having to happen.
     @Test func aReloadMovesTheDisplayABlockNames() throws {
         var config = Self.margined
         config.displays = []
@@ -117,7 +108,7 @@ import EmiraMotion
             guard case .setFrame(WindowId(1), let rect) = effect else { return nil }
             return rect
         }.last
-        // Alone on the strip, so the whole content area: the laptop's 10 pt margin, not the file's 50.
+        // The laptop's 10 pt margin, not the file's 50.
         #expect(frame == Rect(x: 10, y: 10, width: 980, height: 780))
     }
 }

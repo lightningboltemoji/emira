@@ -5,13 +5,8 @@ import Testing
 import EmiraCore
 @testable import EmiraGuide
 
-// The tile's own state machine: what it carries, and how what it carries is fitted. No window server —
-// a `CALayer` off-screen answers all of this, which is why it is asserted here and the window around it
-// (an `NSScreen`, an `NSWindow`) is not.
-//
-// The property under test is that **a tile outlives its content**. A window's still reaches
-// `SurfaceCache` only when the cover it was filmed for comes down, which is strictly later than the
-// frame the tile was built in, so every preview in the guide arrives at a tile already on screen.
+// A tile outlives its content: a window's still reaches `SurfaceCache` only when the cover it was
+// filmed for comes down, strictly later than the frame that built the tile.
 
 @MainActor
 @Suite struct GuideTileTests {
@@ -48,8 +43,8 @@ import EmiraCore
         let picture = try #require(Self.picture(of: tile))
         #expect(picture.contents != nil)
         #expect(picture.contentsGravity == .resize)
-        // Fitted to the shape it was placed at on an earlier frame: a content swap gets no `place` of
-        // its own, so an unfitted picture would draw at zero size until the strip next changed shape.
+        // A content swap gets no `place` of its own, so an unfitted picture would draw at zero size
+        // until the strip next changed shape.
         #expect(picture.frame == CGRect(origin: .zero, size: Self.square.size))
     }
 
@@ -60,16 +55,14 @@ import EmiraCore
 
         let inscribed = try #require(Self.picture(of: tile))
         #expect(inscribed.contentsGravity == .resizeAspect)
-        // An icon is square in a rectangular tile, so it is centred and padded well clear of the corners
-        // — which is what lets it go without a mask.
+        // Padded well clear of the corners, which is what lets an icon go without a mask.
         #expect(inscribed.frame.width == inscribed.frame.height)
         #expect(inscribed.frame.width < Self.square.width)
         #expect(inscribed.mask == nil)
 
         tile.carry(.still(Self.image()))
 
-        // The same layer, refitted: a window that acquires a still is the window it already was, and
-        // rebuilding its tile would throw away a path about to be drawn identically.
+        // The same layer, refitted: rebuilding it would throw away a path about to be drawn identically.
         let filling = try #require(Self.picture(of: tile))
         #expect(filling === inscribed)
         #expect(filling.contentsGravity == .resize)
@@ -97,7 +90,7 @@ import EmiraCore
         tile.carry(.blank)
 
         #expect(Self.picture(of: tile) == nil)
-        #expect(tile.layer.path != nil)   // still its own silhouette
+        #expect(tile.layer.path != nil)
     }
 
     /// Content is offered every frame, so the frame that changes nothing has to cost nothing.

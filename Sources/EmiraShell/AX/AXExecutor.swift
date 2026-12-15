@@ -1,35 +1,18 @@
 import EmiraCore
 import Foundation
 
-// The truth plane's `Executor`; the framework calls live below it in `AXWriter.swift`. A batch is
-// grouped into one lane job per app — per-app order is the only order that means anything across
-// separate processes, and grouping collapses the `AXEnhancedUserInterface` toggle to once. An effect
-// naming an unknown window fails loudly rather than evaporating, and "landed" and "landed where we
-// asked" are different questions (see `report`).
-//
-// Nothing here is async or blocks: `execute` hands work to lanes and returns. The feedback for an unknown
-// window is delivered synchronously from inside `execute`; `Runtime` queues rather than re-reducing.
-
-/// Executes the truth-plane effects — AX geometry, focus and stacking — against real windows.
 @MainActor
 public final class AXExecutor: Executor {
 
     private let registry: WindowRegistry
     private let writer: any WindowWriter
     private let scheduler: any DelayScheduler
-    /// Asks the window server whether a pin has reached the top (`Effect.confirmFocus`). `nil` where
-    /// nothing can ask — a headless test, or a machine with no window server answer — and the report
-    /// then goes out at once, which is the same degradation the grace expiring already gives.
+    /// `nil` where nothing can ask the window server, and `confirmFocus` is then reported at once, as
+    /// when its grace expires.
     private let fence: PinFence?
-    /// The writes out on the lanes, which `WorldWatcher` reads to drop their echoes.
     private let writes: FrameWrites
-    /// Every attached display, in core coordinates — what says a write crosses displays, and where
-    /// `focusNothing` stands the sink.
     private let displays: @MainActor () -> [MonitorInfo]
 
-    /// - Parameter scheduler: for the one turn `appActivated` waits (see `execute`). Defaulted because
-    ///   it is the only asynchrony in this type and every other test of it is about geometry; a test
-    ///   that cares injects a manual one rather than every test that doesn't naming a real one.
     public init(registry: WindowRegistry, writer: any WindowWriter,
                 scheduler: any DelayScheduler = DispatchScheduler(), fence: PinFence? = nil,
                 writes: FrameWrites = FrameWrites(),
@@ -44,16 +27,14 @@ public final class AXExecutor: Executor {
 
     public func execute(_ effects: [Effect], feedback: EventSink) {
         var groups: [pid_t: [WindowMove]] = [:]
-        // Lane dispatch order, first-touched-first: a dictionary's order is not an order, and a hash
-        // seed shouldn't be able to change which app's group goes out first.
+        // First touched, first out: a dictionary's order changes with the hash seed.
         var lanes: [pid_t] = []
         let attached = displays()
         let screens = attached.map(\.frame)
 
         for effect in effects {
             switch effect {
-            // Geometry: gathered now, dispatched per app below. `park` is the same *write* as
-            // `setFrame`, but carried along because it decides what a drifted landing means (`report`).
+            // `park` is the same write as `setFrame`, but decides what a drifted landing means.
             case .setFrame(let id, let rect), .park(let id, let rect):
                 guard let record = registry.record(id) else {
                     feedback(.axFailed(id))
@@ -67,44 +48,32 @@ public final class AXExecutor: Executor {
                 groups[record.pid, default: []].append(
                     WindowMove(record: record, target: rect, isPark: isPark, crossesDisplays: crossing))
 
-            // Focus and stacking: issued as encountered. They commute with placement — keyboard and
-            // z-order versus geometry — so sending the geometry afterwards reorders nothing observable.
-            // An unknown id is dropped rather than acked; there is no "focus failed" event.
+            // Focus and stacking go out as encountered: they commute with placement, so sending the
+            // geometry afterwards reorders nothing observable.
             case .focus(let id):
                 guard let record = registry.record(id) else { continue }
-                // The one thing focus acks, and it is not about focus: bringing an app forward discards
-                // a background cursor hide, *including* the redundant activation that moves focus
-                // between two windows of one app — which `NSWorkspace` announces to nobody, so the
-                // writer that asked for it is the only witness there is.
-                //
-                // Reported a turn after the writer says it activated something, because the window
-                // server re-establishes the cursor *after* the activation call returns and a hide
-                // re-asserted inside that window is thrown away along with the one it replaced. The
-                // delay is here rather than in the writer: what it defers is an **event**, which is
-                // this type's half of the seam, and the writer has no business knowing a cursor exists.
+                // `appActivated` is for the cursor: an activation discards a background cursor hide, even
+                // one between two windows of an app, which `NSWorkspace` doesn't announce. A turn later,
+                // since the window server re-establishes the cursor after the activation call returns
+                // and a hide re-asserted before then is thrown away.
                 writer.focus(record) { [scheduler] in
                     scheduler.schedule(after: 0) { feedback(.appActivated) }
                 }
 
-            // The correction's write, and the same ack: an activation is an activation whatever asked
-            // for it. What separates it from `focus` is a question about the window's app that only the
-            // system can answer and only at the moment of writing, so it is the writer's to ask.
             case .restoreFocus(let id):
                 guard let record = registry.record(id) else { continue }
                 writer.restoreFocus(record) { [scheduler] in
                     scheduler.schedule(after: 0) { feedback(.appActivated) }
                 }
 
-            // The same ack as `focus`, for the same reason: the sink coming forward is an activation.
             case .focusNothing(let monitor):
                 guard let display = attached.first(where: { $0.id == monitor }) else { continue }
                 writer.focusNothing(on: display.frame) { [scheduler] in
                     scheduler.schedule(after: 0) { feedback(.appActivated) }
                 }
 
-            // The same write as `focus`, reported when the *window server* has the pin on top — asked
-            // from the activation on, since a read before it describes the desktop before anything was
-            // asked. An unknown window is reported at once: nothing can raise it.
+            // Reported when the window server has the pin on top, asked from the activation on, since a
+            // read before it describes the desktop before anything was asked.
             case .confirmFocus(let id, let over, let band):
                 guard let record = registry.record(id), let fence else {
                     feedback(.focusConfirmed(id))
@@ -120,14 +89,12 @@ public final class AXExecutor: Executor {
                 guard let record = registry.record(id) else { continue }
                 writer.raise(record)
 
-            // Lifetime: also issued as encountered, and also unacked. Whether the window actually goes
-            // is the app's call, and the answer arrives as a destroy observation rather than here.
+            // Unacked: whether the window goes is the app's call, answered by a destroy observation.
             case .closeWindow(let id):
                 guard let record = registry.record(id) else { continue }
                 close(record)
 
-            // The other planes, routed by `CompositingExecutor` before they reach here. Exhaustive so a
-            // new `Effect` case must be assigned a home rather than falling through.
+            // The other planes', routed elsewhere by `CompositingExecutor`.
             case .capture, .keepStills, .setHoists, .setPeeks, .setScrims, .setTarp, .setDesktopShown,
                  .setCoverClearing,
                  .beginTransition, .extendCover, .elevateLayer, .setLayerFrame, .setLayerOpacity,
@@ -155,9 +122,8 @@ public final class AXExecutor: Executor {
         }
     }
 
-    /// Close a window, asking again while its app has not answered: a command is given once, and nothing
-    /// was pressed. Unlike a read this has no `reconcile` behind it, since a close that fires long after
-    /// the user gave it is not a request they are still making.
+    /// Asked again while the app hasn't answered, within a budget and with no `reconcile` behind it: a
+    /// close that fires long after the user gave it isn't a request they're still making.
     private func close(_ record: WindowRegistry.Record, attempt: Int = 1) {
         writer.close(record) { [weak self] answered in
             guard let self, !answered, attempt < WorldWatcher.maxUnansweredAttempts,
@@ -166,24 +132,10 @@ public final class AXExecutor: Executor {
         }
     }
 
-    /// Turn one app's landings into events. Two facts, two events, not alternatives: `Engine` updates
-    /// `World` optimistically, so anything the app did differently is corrected here.
-    ///
-    ///  · `placementCorrected` when a *tiled* window landed elsewhere. Carries the request alongside the
-    ///    reality, which lets the core stop building a column around a width the app refuses.
-    ///  · `parkCorrected` when a *parked* one did. Also carries the request, and the core reads only the
-    ///    chrome out of it: a window can refuse a resize at its 1 px sliver that it accepts once scrolled
-    ///    back into view, so the size half would freeze the column at its parked width — but how far off
-    ///    the bottom edge the app will go is a fact about the window, and re-asking is a write per pass.
-    ///  · `axLanded`/`axFailed` for the *write*, not the geometry. A terminal that quantizes to character
-    ///    cells accepts every set and lands short every time; `axFailed` means the app said no.
-    ///
-    ///    **A landing with no frame is one of them**: the read-back runs under the same messaging
-    ///    timeout the sets did, so an app that took both writes and then went busy leaves where they put
-    ///    it unknown, and the optimistic frame in `World` unverified.
-    ///
-    /// Order matters: truth first, then the verdict. `axLanded` can close a transition and snap the
-    /// viewport, and the frame it snaps against should already be the real one.
+    /// The correction first, then the verdict: `axLanded` can close a transition and snap the viewport,
+    /// and the frame it snaps against should already be the real one. The verdict is on the write, not
+    /// the geometry (a terminal quantising to character cells accepts every write and lands short), and
+    /// a landing with no frame fails: the app went busy before the read-back, so where it is is unknown.
     private static func report(_ landings: [WindowLanding], for moves: [WindowMove],
                                to feedback: EventSink) {
         let requested = Dictionary(moves.map { ($0.record.id, $0) },

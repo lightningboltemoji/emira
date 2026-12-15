@@ -3,11 +3,9 @@ import Testing
 import EmiraCore
 @testable import EmiraShell
 
-/// `PinFence` — the wait between a pin's activation and the teleport it entitles.
 @MainActor
 @Suite struct PinFenceTests {
 
-    /// Holds each question until the test answers it, and keeps what it was asked.
     final class HeldProbe: StackProbe {
         private(set) var asked: [(window: WindowId, over: Set<WindowId>)] = []
         private var pending: [@MainActor (Bool) -> Void] = []
@@ -30,7 +28,7 @@ import EmiraCore
         }
     }
 
-    /// Timers the test fires, oldest first — the grace is armed before any re-ask.
+    /// The grace is armed before any re-ask, so it's always the oldest.
     final class ManualScheduler: DelayScheduler {
         private(set) var delays: [TimeInterval] = []
         private var work: [@MainActor () -> Void] = []
@@ -54,8 +52,6 @@ import EmiraCore
     static let pin = WindowId(1)
     static let band = Rect(x: 1200, y: 0, width: 500, height: 1000)
 
-    /// **Nothing is read before the pin's app is activated** — the desktop then is the one from before
-    /// anything was asked, and its order may be about to change.
     @Test func nothingIsAskedUntilThePinIsActivated() {
         let probe = HeldProbe()
         let fence = PinFence(probe: probe, scheduler: ManualScheduler())
@@ -70,7 +66,6 @@ import EmiraCore
         #expect(reports == 1)
     }
 
-    /// A covered reading is asked again, and only the clear one reports.
     @Test func aCoveredPinIsAskedAgainUntilItIsNot() {
         let probe = HeldProbe()
         let scheduler = ManualScheduler()
@@ -87,8 +82,7 @@ import EmiraCore
         #expect(reports == 1)
     }
 
-    /// **A delay, not a veto** — and an activation that never came is waited out rather than awaited,
-    /// since a superseded or refused one never says so.
+    /// A superseded or refused activation never says so.
     @Test func anActivationThatNeverComesIsWaitedOut() {
         let probe = HeldProbe()
         let scheduler = ManualScheduler()
@@ -103,8 +97,6 @@ import EmiraCore
         #expect(probe.asked.isEmpty)
     }
 
-    /// The fence waits half the transition's own deadline, leaving the rest to the teleport and its
-    /// landings — and follows that deadline when a reload changes it.
     @Test func theGraceIsHalfTheHoldTimeout() {
         let scheduler = ManualScheduler()
         let fence = PinFence(probe: HeldProbe(), scheduler: scheduler, holdTimeout: 1.0)
@@ -114,8 +106,7 @@ import EmiraCore
         #expect(scheduler.delays == [0.5, 1.0])
     }
 
-    /// **A second request for the same pin replaces the first**, which never reports: the event names
-    /// only the window, so the first's reading would answer the second's question.
+    /// The event names only the window, so the first's reading would answer the second's question.
     @Test func aNewerRequestForThePinReplacesTheOlder() {
         let probe = HeldProbe()
         let scheduler = ManualScheduler()

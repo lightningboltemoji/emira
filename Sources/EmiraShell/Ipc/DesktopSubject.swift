@@ -2,18 +2,15 @@ import Foundation
 import EmiraCore
 import EmiraProtocol
 
-// The read that turns a `State` into what `watch` publishes. Here rather than beside the type in
-// `EmiraProtocol` for `GuideSubject`'s reason: the schema is a contract anyone can decode, and the
-// truth plane it is read off is the shell's.
+// Here rather than beside the schema in `EmiraProtocol`: the schema is a contract anyone can decode, and
+// the `State` it's read off is the shell's.
 //
-// **A column is named by its natural geometry**, the layout's own answer with no animation applied, so
-// the name a watcher sees cannot flicker while the column it names is still resizing.
+// A column is named off its natural geometry, with no animation applied, so the name can't flicker while
+// the column resizes.
 
 extension DesktopStatus {
 
-    /// The desktop as `watch` publishes it. `name` turns a bundle id into the word a user calls the app
-    /// — the caller's, since only the shell can answer it. A display's name is the state's own, which is
-    /// what makes it the name a `[[display]]` block matches.
+    /// A display's name is the state's own, the one a `[[display]]` block matches.
     public init(state: State, name: (String) -> String) {
         let focused = state.world.focusedWindow
         func window(_ id: WindowId) -> Window? {
@@ -65,8 +62,6 @@ extension DesktopStatus {
                   displays: displays, workspaces: workspaces)
     }
 
-    /// Where the focused window is: the workspace holding it and the display holding that, or the
-    /// display a pin is held at, or — for a window on neither — the display it is drawn on.
     private static func focus(of window: WindowState, in state: State,
                               name: (String) -> String) -> Focus {
         let workspace = state.workspaces.workspace(of: window.id)

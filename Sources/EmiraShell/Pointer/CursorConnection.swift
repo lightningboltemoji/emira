@@ -2,24 +2,12 @@ import CoreGraphics
 import Darwin
 import Foundation
 
-// **emira's private window-server surface, and nothing else in the repository mentions CGS.**
-//
-// `PRINCIPLES.md` §2 takes the cursor's exception here, on terms this file is built to keep: the two
-// symbols are reached by `dlsym` and are neither linked nor `dlopen`ed, so a macOS that stops exporting
-// them makes emira's cursor setting unavailable rather than making emira unlaunchable — arm64 binaries
-// use chained fixups with no lazy binding, so a *linked* symbol that went away would fail in dyld before
-// `main`. Nothing here decides where a window goes: if every call below fails, silently or loudly, every
-// window still lands exactly where it would have.
-//
-// The property is set **lazily, on the first hide**, so a user who leaves `[mouse] hide` off has emira
-// execute no private call at all. Deletable in one commit if the policy is ever reversed.
+// Looked up with `dlsym`, never linked: arm64 binaries use chained fixups with no lazy binding, so a
+// linked symbol a later macOS dropped would fail in dyld before `main`. The property is set on the first
+// hide, so with `[mouse] hide` off emira makes no private call at all.
 
-/// The private half of hiding the pointer: telling the window server that this connection may hide the
-/// cursor while it is not the frontmost app.
-///
-/// The public API cannot do it — `cursorUpdate` is not delivered to non-active applications, which
-/// closes cursor rects, tracking areas and `NSCursor.push`/`set` — so an `.accessory` app has exactly
-/// one route. `CGDisplayHideCursor` is public and lives on the other side of the seam.
+/// Lets this connection hide the cursor while it isn't frontmost. `CGDisplayHideCursor` itself is
+/// public, and lives on the other side of the seam.
 @MainActor
 enum CursorConnection {
 
@@ -37,18 +25,12 @@ enum CursorConnection {
     private static let setConnectionProperty: SetConnectionProperty? =
         symbol("CGSSetConnectionProperty")
 
-    /// Whether the private route exists in this macOS at all — a *capability*, in the shape
-    /// `transitionMode`'s Screen Recording grant has, and the thing `[mouse] hide` is clamped against.
-    /// Looking the symbols up costs nothing and calls nothing.
     static var isAvailable: Bool { mainConnectionID != nil && setConnectionProperty != nil }
 
-    /// Whether the property has been set on this connection. Once is enough — it is a property of the
-    /// connection, which lives as long as the process.
     private static var isMarked = false
 
-    /// Mark this connection as one that may hide the cursor in the background, and answer whether it
-    /// worked. Called on the first hide and never again. A property that stops being honoured while the
-    /// symbol survives is a silent no-op nothing can detect; a symbol that has gone is `isAvailable`'s.
+    /// A property that stops being honoured while the symbol survives is a silent no-op nothing can
+    /// detect.
     static func markConnection() -> Bool {
         guard !isMarked else { return true }
         guard let mainConnectionID, let setConnectionProperty else { return false }
@@ -58,9 +40,8 @@ enum CursorConnection {
         return isMarked
     }
 
-    /// One symbol, by name, out of whatever is already loaded. `RTLD_DEFAULT` rather than a handle:
-    /// CoreGraphics is linked for its public half regardless, and opening a library by path is the
-    /// half of "no private symbols" this exception does not take.
+    /// From what's already loaded rather than a library opened by path: CoreGraphics is linked for its
+    /// public half anyway.
     private static func symbol<T>(_ name: String) -> T? {
         // `RTLD_DEFAULT` is a `#define` for `((void *)-2)`, so it does not import into Swift.
         guard let address = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil }

@@ -1,9 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// What happened in a take, and when, for the studio: the camera keys off its markers and steps, and
-/// draws keys from it. Times are seconds into the movie; places are take display points, from the top
-/// left.
+/// Times are seconds into the movie; places are take display points, from the top left.
 struct Timeline: Encodable {
     struct Rect: Encodable {
         var x, y, width, height: Double

@@ -2,12 +2,8 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-/// The exhaustive input vocabulary and its boundary DTOs. `Event` *is* the deterministic replay log,
-/// so a faithful `Codable` round-trip is the contract that matters.
 @Suite struct EventTests {
 
-    /// One value of every case, including all three `focusChanged` shapes and payloads that carry the
-    /// DTOs. This list is the exhaustiveness checklist for `Event`.
     static let all: [Event] = [
         .command(.focus(.left)),
         .command(.closeWindow),
@@ -50,9 +46,6 @@ import Testing
         }
     }
 
-    /// `focusChanged(nil)` (focus left every managed window) and `focusChanged(someWindow)` are
-    /// genuinely different events and both must survive the log — the snap-reveal logic branches on
-    /// exactly this distinction.
     @Test func focusChangedNilIsDistinctAndRoundTrips() throws {
         #expect(Event.focusChanged(nil, origin: .system)
                 != Event.focusChanged(WindowId(1), origin: .system))
@@ -62,9 +55,8 @@ import Testing
         #expect(decoded == .focusChanged(nil, origin: .system))
     }
 
-    /// The origin is part of the event's identity, not a hint attached to it: `[focus] system-events` refuses
-    /// on exactly this distinction, so a log that flattened the two would replay a refusal as an
-    /// admission.
+    /// `[focus] system-events` refuses on this distinction, so a log that flattened it would replay a
+    /// refusal as an admission.
     @Test func focusOriginIsPartOfTheEventsIdentityAndSurvivesTheLog() throws {
         let ours = Event.focusChanged(WindowId(1), origin: .ours)
         #expect(ours != Event.focusChanged(WindowId(1), origin: .system))
@@ -72,7 +64,6 @@ import Testing
         #expect(try decoder.decode(Event.self, from: encoder.encode(ours)) == ours)
     }
 
-    /// Only `.standard` tiles; every other role floats.
     @Test func onlyStandardRoleTiles() {
         #expect(WindowRole.standard.tiles)
         for role in WindowRole.allCases where role != .standard {
@@ -100,9 +91,7 @@ import Testing
         #expect(decoded == mon)
     }
 
-    /// Pin the committed wire shape for one bare case and one integer-id payload case — no `Double`,
-    /// so the assertion is independent of floating-point formatting (the `tick`/`Rect` cases carry
-    /// `Double`s and are covered by round-trip instead).
+    /// Integer payloads only, so the assertion doesn't depend on floating-point formatting.
     @Test func eventWireShapeIsStable() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

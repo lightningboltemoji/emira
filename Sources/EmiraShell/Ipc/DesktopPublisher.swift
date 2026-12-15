@@ -2,27 +2,18 @@ import Foundation
 import EmiraCore
 import EmiraProtocol
 
-// `watch`'s other half: a peripheral on `Runtime.onStateChanged`, beside `Guide` and `MenuBarItem`,
-// that diffs the published projection and hands a line to every watcher when it changes. It displays
-// state rather than changing it, so it is not an `Effect`, and with nobody watching it builds nothing.
-
-/// Publishes `DesktopStatus` to the watchers whenever it changes.
 @MainActor
 public final class DesktopPublisher {
 
-    /// Set once the server exists, since the server's handler is what answers a `watch` from here.
     public weak var watchers: (any Watchers)?
 
     private let names: GuideNames
-    /// The snapshot every watcher has, or `nil` while there are none — the next one to attach is sent a
-    /// fresh one, and the drains between built nothing to compare against.
     private var last: DesktopStatus?
 
     public init(names: GuideNames) {
         self.names = names
     }
 
-    /// One drain's worth of state.
     public func stateChanged(_ state: State) {
         guard let watchers, watchers.isWatched(.desktop) else {
             last = nil
@@ -34,8 +25,8 @@ public final class DesktopPublisher {
         if let reply = Self.reply(next) { watchers.broadcast(reply, to: .desktop) }
     }
 
-    /// The first line a new watcher is sent: the desktop as it stands, which is also what every other
-    /// watcher already has, since the socket's hop to main lands between drains.
+    /// The first line a new watcher is sent, which every other watcher already has: the socket's hop to
+    /// main lands between drains.
     public func snapshot(_ state: State) -> Reply {
         let now = status(of: state)
         last = now

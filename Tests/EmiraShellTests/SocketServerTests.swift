@@ -5,15 +5,12 @@ import EmiraCore
 @testable import EmiraProtocol
 @testable import EmiraShell
 
-// The IPC seam, end to end over a real unix-domain socket: `SocketClient` dials, `SocketServer`
-// accepts, `RequestRouter` answers, a command lands in the pump. Also the path rules — the socket can
-// resolve into world-writable `/tmp`, so each is a filesystem-destroying bug if wrong. Every client
-// call goes through the `async` helpers below: the suite is `@MainActor` and the server hops to the
-// main actor to reply, so a synchronous dial from a test would deadlock on the thread it needs.
+// Every client call goes through the `async` helpers below: the suite is `@MainActor` and the server
+// hops to the main actor to reply, so a synchronous dial from a test would deadlock on the thread it
+// needs.
 @Suite @MainActor struct SocketServerTests {
 
-    /// A unique socket path in the per-user temporary directory (short enough to bind, cleaned up by
-    /// each test's `stop()`).
+    /// Short enough to fit `sockaddr_un`.
     static func temporaryPath() -> String {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("emira-test-\(UUID().uuidString.prefix(8)).sock").path
@@ -24,8 +21,8 @@ import EmiraCore
                        frame: Rect(x: 0, y: 0, width: 200, height: 200))
     }
 
-    /// A runtime that already knows one display and three tiled windows (window 3 focused). Default
-    /// width presets, so all three fit the viewport and a `focus left` snaps — no clock to settle.
+    /// At the default width presets all three windows fit the viewport, so a `focus left` snaps, with no
+    /// clock to settle.
     static func bootedRuntime() -> Runtime {
         let runtime = Runtime(executor: MockExecutor(mode: .simulate))
         runtime.dispatch(.screensChanged([MonitorInfo(id: MonitorId(1),
@@ -34,18 +31,16 @@ import EmiraCore
         return runtime
     }
 
-    /// What `watch` publishes from `runtime`, wired the way the daemon wires it: on every drain.
     static func publisher(for runtime: Runtime) -> DesktopPublisher {
         let desktop = DesktopPublisher(names: GuideNames())
         runtime.onStateChanged = { desktop.stateChanged($0) }
         return desktop
     }
 
-    /// A started server routing to `runtime`. Callers `defer { server.stop() }`.
+    /// Callers `defer { server.stop() }`.
     static func started(at path: String, routing runtime: Runtime,
                         idleTimeout: TimeInterval = 5) throws -> SocketServer {
         let desktop = publisher(for: runtime)
-        // No cover is ever up here, so what the presentation plane draws is nothing.
         let presentation = PresentationPublisher(drawn: { [] }, number: { _ in nil })
         let server = SocketServer(path: path, idleTimeout: idleTimeout) {
             RequestRouter.reply(to: $0, from: runtime, desktop: desktop, presentation: presentation)
@@ -56,13 +51,10 @@ import EmiraCore
         return server
     }
 
-    /// The client's 5s default bounds a human waiting at a terminal; here it would bound every other
-    /// `@MainActor` suite in the process, which the reply hop queues behind. These tests claim an
-    /// answer comes back and is right, never that it is prompt. `nonisolated`: the dial is off-actor.
+    /// Not the client's 5 s default: the reply hop queues behind every other `@MainActor` suite in the
+    /// process, and these tests claim an answer comes back and is right, never that it is prompt.
     nonisolated static let timeout: TimeInterval = 60
 
-    /// Dial from a background thread and await the answer, so the main actor stays free to run the
-    /// server's handler hop.
     static func send(_ request: Request, to path: String) async throws -> Reply {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async {
@@ -73,7 +65,7 @@ import EmiraCore
         }
     }
 
-    /// The same, at the byte level — for the requests the typed API can't express.
+    /// For the requests the typed API can't express.
     static func exchange(_ line: Data, with path: String) async throws -> Reply {
         let reply: Data = try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async {
@@ -85,8 +77,6 @@ import EmiraCore
         return try Wire.decode(Reply.self, from: reply)
     }
 
-    /// Bind a socket and close the descriptor without unlinking — what a crashed daemon leaves
-    /// behind: a socket file with nobody answering.
     static func leaveStaleSocket(at path: String) throws {
         let address = try Wire.socketAddress(for: path)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -101,7 +91,6 @@ import EmiraCore
         return info.st_mode
     }
 
-    /// A word typed in a terminal becomes an `Event` in the core.
     @Test func aCommandRoundTripsIntoThePump() async throws {
         let path = Self.temporaryPath()
         let runtime = Self.bootedRuntime()
@@ -118,7 +107,6 @@ import EmiraCore
         #expect(runtime.state.world.focusedWindow == WindowId(2))
     }
 
-    /// `emira debug` must answer with the live state, and it must survive the wire intact.
     @Test func debugAnswersWithTheLiveStateAsJSON() async throws {
         let path = Self.temporaryPath()
         let runtime = Self.bootedRuntime()
@@ -138,8 +126,6 @@ import EmiraCore
         #expect(decoded.world.windows.count == 3)
     }
 
-    /// A verb the reducer hasn't implemented is still accepted: the wire's job is delivery, not
-    /// judgement.
     @Test func aDeferredCommandIsStillAccepted() async throws {
         let path = Self.temporaryPath()
         let server = try Self.started(at: path, routing: Self.bootedRuntime())
@@ -148,8 +134,6 @@ import EmiraCore
         #expect(try await Self.send(Request(.cycleWidth), to: path).outcome == .ok)
     }
 
-    /// The daemon probes the version before decoding, so a client from another build is told what
-    /// happened.
     @Test func aClientFromAnotherBuildIsToldSoNotDecodeFailed() async throws {
         let path = Self.temporaryPath()
         let server = try Self.started(at: path, routing: Self.bootedRuntime())
@@ -162,8 +146,7 @@ import EmiraCore
         #expect(reply.version == Wire.version, "the daemon answers at its own version")
     }
 
-    /// Garbage on the socket (a stray `nc`, a half-written line) is *answered*, then hung up on —
-    /// never silently dropped, which would leave a client waiting on a reply that never comes.
+    /// Dropped silently, it would leave a client waiting on a reply that never comes.
     @Test func garbageIsAnsweredNotIgnored() async throws {
         let path = Self.temporaryPath()
         let server = try Self.started(at: path, routing: Self.bootedRuntime())
@@ -176,8 +159,6 @@ import EmiraCore
                 .error?.code == .malformedRequest)
     }
 
-    /// One connection carries one request (`Wire`). A second line on the same connection is not a
-    /// second command — the server stops reading at the first, answers, and closes.
     @Test func aSecondRequestOnTheSameConnectionIsNotExecuted() async throws {
         let path = Self.temporaryPath()
         let runtime = Self.bootedRuntime()
@@ -192,9 +173,7 @@ import EmiraCore
         #expect(runtime.state.world.focusedWindow == WindowId(2))
     }
 
-    /// The idle deadline is for a peer that never speaks or never reads. A busy daemon answers late
-    /// rather than hanging up — reaped instead, the client sees a dead connection and the command it
-    /// asked for ran anyway.
+    /// Reaped instead, the client would see a dead connection for a command that ran anyway.
     @Test func aReplyHeldUpPastTheIdleDeadlineIsStillDelivered() async throws {
         let path = Self.temporaryPath()
         let runtime = Self.bootedRuntime()
@@ -238,7 +217,6 @@ import EmiraCore
         server.stop()                                   // idempotent: a signal handler may double-call
     }
 
-    /// A socket file with nobody behind it is ours to remove: a restart needs no manual cleanup.
     @Test func aStaleSocketIsReplaced() async throws {
         let path = Self.temporaryPath()
         try Self.leaveStaleSocket(at: path)
@@ -250,8 +228,7 @@ import EmiraCore
         #expect(try await Self.send(Request(.focus(.left)), to: path).outcome == .ok)
     }
 
-    /// …but a socket someone is *answering* on is a running daemon. The second one must exit, not
-    /// steal the path — otherwise `emira` reaches whichever process won the race.
+    /// Stolen, the path would take `emira` to whichever process won the race.
     @Test func aLiveDaemonsSocketIsNotStolen() async throws {
         let path = Self.temporaryPath()
         let first = try Self.started(at: path, routing: Self.bootedRuntime())
@@ -260,13 +237,10 @@ import EmiraCore
         let second = SocketServer(path: path) { _ in .ok }
         #expect(throws: SocketServerError.alreadyRunning(path)) { try second.start() }
 
-        // The incumbent is untouched and still answering.
         #expect(try await Self.send(Request(.focus(.left)), to: path).outcome == .ok)
         #expect(first.isListening)
     }
 
-    /// The one that must never be got wrong: something at our path that *isn't* a socket is a user's
-    /// file. Refuse — and leave it exactly where it is.
     @Test func aRegularFileAtThePathIsRefusedAndSurvives() throws {
         let path = Self.temporaryPath()
         let contents = "someone else's data"
@@ -280,8 +254,7 @@ import EmiraCore
         #expect(!server.isListening)
     }
 
-    /// A path that can't fit in `sockaddr_un` fails at address construction, not at `bind` — because
-    /// `sun_path` truncates *silently*, and a truncated path names a different socket.
+    /// Not left to `bind`: `sun_path` truncates silently, and a truncated path names a different socket.
     @Test func anUnbindablyLongPathIsRefusedUpFront() {
         let long = "/tmp/" + String(repeating: "d", count: 200) + ".sock"
         let server = SocketServer(path: long) { _ in .ok }

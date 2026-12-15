@@ -3,23 +3,8 @@ import QuartzCore
 import EmiraCore
 import EmiraGuide
 
-// The tarp's surface: a click-through window over the strip of the lot's display where nubs can be,
-// drawing a patch of the desktop over the parked windows standing there.
-//
-// **What it draws is the corner with nothing parked in it.** That is the desktop photograph — which holds
-// no window and no shadow — with the shadow of every window that is *not* parked drawn back in, exactly as
-// the cover's stand-ins draw theirs (`WindowShadow`), and each of those windows cut out so its own pixels
-// stay live. The patch reaches as far past the nubs as their shadows do, and fades in over its inner
-// edges, so what little of a shadow lies beyond it meets the desktop without a seam.
-//
-// **The window holds `alpha 0.999`, never 1**: at full alpha it marks the nubs beneath it occluded, and an
-// occluded parked window is one its app may stop drawing — which is the flash on revealing it that parking
-// at a sliver exists to prevent. Its alpha is a gate, never a fade, so it need not sit as low as a cover's.
-//
-// The idioms are `ScrimWindow`'s, at its level and for its reasons.
-
-/// One window near the tarp that it does not draw over: its shadow is drawn into the patch and its
-/// silhouette is cut out of it. Core (top-left, global) coordinates.
+/// A window near the tarp that it doesn't draw over: its shadow is drawn into the patch and its
+/// silhouette cut out of it.
 public struct TarpNeighbour: Equatable, Sendable {
     public let frame: Rect
     public let cornerRadius: Double
@@ -33,16 +18,11 @@ public struct TarpNeighbour: Equatable, Sendable {
     }
 }
 
-/// What a tarp draws for one reading of the window server: where, over which windows, and around which.
 public struct TarpCut: Equatable, Sendable {
-    /// The patch, in core coordinates and whole points: every parked window's on-screen part, padded by
-    /// the reach of its shadow and clipped to the strip.
+    /// In whole points.
     public let region: Rect
-    /// The parked windows drawn over, by number — what the cover's base leaves out to match.
     public let concealed: Set<CGWindowID>
     public let neighbours: [TarpNeighbour]
-    /// How far each edge of `region` fades in: `TarpWindow.feather` where it is inside the display, 0
-    /// where it is the display's own edge.
     public let feather: EdgeInsets
 
     public init(region: Rect, concealed: Set<CGWindowID>, neighbours: [TarpNeighbour],
@@ -53,9 +33,7 @@ public struct TarpCut: Equatable, Sendable {
         self.feather = feather
     }
 
-    /// The cut `tarp` asks for over this reading, or `nil` where no parked window stands in its slot.
-    /// **A window is drawn over only where the server shows it in the slot it was parked in**: one still
-    /// on its way, or one its app refused, is a neighbour like any other window.
+    /// `nil` where no parked window stands in its slot.
     @MainActor
     static func cut(for tarp: Tarp,
                     over stacked: [(window: WindowId?, pane: StackedWindow)],
@@ -72,9 +50,8 @@ public struct TarpCut: Equatable, Sendable {
         let shown = nubs.compactMap { $0.pane.frame.intersection(display) }
         guard let first = shown.first else { return nil }
 
-        // A parked window can hold the key window's shadow, which reaches further: one the core says is
-        // focused, or any of them when it names none — a workspace with nothing on it leaves macOS's key
-        // window wherever it was, parked.
+        // With no focus named, any parked window may be macOS's key window: a workspace with nothing on
+        // it leaves the key window where it was.
         let keyMayBeParked = tarp.focused == nil || nubs.contains { $0.window == tarp.focused }
         let reach = keyMayBeParked ? WindowShadow.focused.reach : WindowShadow.unfocused.reach
         let padded = shown.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -reach, dy: -reach)
@@ -102,47 +79,40 @@ public struct TarpCut: Equatable, Sendable {
     }
 }
 
-/// The tarp's surface — what `Scrims` drives. A protocol for `ScrimSurface`'s reason.
 @MainActor
 public protocol TarpSurface: AnyObject {
-    /// Draw this cut, or take the tarp off the glass for `nil`.
     func setCut(_ cut: TarpCut?)
-    /// The desktop photograph of the strip, untouched — no frost, no shade. With none, nothing is drawn.
+    /// The strip as it is, not frosted or shaded. With none, nothing is drawn.
     func setDesktop(_ image: CGImage?)
     func retire()
 }
 
-/// A borderless click-through window over one strip of a display, drawing the tarp's patch.
 @MainActor
 public final class TarpWindow: NSObject, TarpSurface {
 
-    /// `ScrimWindow.level`: under the cover, which must hide it outright, and over every app's window.
     public nonisolated static let level = ScrimWindow.level
 
-    /// How far inside the lot's edge the strip begins: room for a nub four lanes deep and the key
-    /// window's shadow past it (`WindowShadow.maxReach`).
+    /// Room inside the lot's edge for a nub four lanes deep and the key window's shadow past it
+    /// (`WindowShadow.maxReach`).
     static let band: Double = 96
 
-    /// How far a neighbour's hole reaches past its frame. macOS draws a window's dark rim just outside
-    /// the frame, and the hole is what leaves it live.
+    /// macOS draws a window's dark rim just outside its frame, and the hole leaves it live.
     static let rim: Double = 1.25
 
-    /// How far the patch fades in from an edge inside the display — enough that a shadow's tail still
-    /// reaching that far meets the desktop without a step.
+    /// Enough that a shadow's tail reaching past the patch meets the desktop without a step.
     static let feather: Double = 10
 
-    /// What a showing tarp holds. See the file header.
+    /// Under 1, or the nubs beneath read as occluded and their apps may stop drawing them. Never faded,
+    /// so it needn't sit as low as a cover's.
     static let showingAlpha: CGFloat = 0.999
 
     private let geometry: ScreenGeometry
     private let strip: Rect
     private let window: NSWindow
     private let root: CALayer
-    /// The photograph and the neighbours' shadows, masked by their holes.
     private let body: CALayer
     private let photo: CALayer
     private let holes: CAShapeLayer
-    /// The patch's extent and its feathered edges — the mask over everything.
     private let extent: CAGradientLayer
     private let fadeDown: CAGradientLayer
     private let scale: CGFloat
@@ -151,8 +121,7 @@ public final class TarpWindow: NSObject, TarpSurface {
     private var desktop: CGImage?
     private var casters: [CALayer] = []
 
-    /// `strip` is the region this window covers, in core coordinates and whole points: the photograph
-    /// it is handed is of exactly that.
+    /// `strip` is in whole points, and the photograph it's handed is of exactly that.
     public init(strip: Rect, scale: CGFloat, geometry: ScreenGeometry) {
         self.geometry = geometry
         self.strip = strip
@@ -230,7 +199,7 @@ public final class TarpWindow: NSObject, TarpSurface {
         window.orderOut(nil)
     }
 
-    /// The window's alpha is a gate, flipped at once: a patch moves with the nubs, which never fade.
+    /// A gate, flipped at once: a patch moves with the nubs, which never fade.
     private func present() {
         window.alphaValue = cut != nil && desktop != nil ? Self.showingAlpha : 0
     }
@@ -271,9 +240,8 @@ public final class TarpWindow: NSObject, TarpSurface {
         holes.path = mask
     }
 
-    /// Fade `layer` in over its first `start` points and out over its last `end`. An edge with no fade
-    /// gets no clear stop at all, so it is solid to its last pixel — that edge is the display's, and the
-    /// nubs stand against it.
+    /// An edge with no fade gets no clear stop at all, so it's solid to its last pixel: that edge is the
+    /// display's, and the nubs stand against it.
     private static func fade(_ layer: CAGradientLayer, in start: Double, out end: Double,
                              across length: CGFloat) {
         let n = max(Double(length), 1)

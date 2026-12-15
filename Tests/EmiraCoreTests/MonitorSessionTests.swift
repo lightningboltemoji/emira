@@ -2,26 +2,15 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-// A cover is one screen's. Everything here is silent with one display attached — a session that covers
-// every screen and a session per screen are indistinguishable while there is one — which is why this
-// suite exists at all, the same argument `MonitorTests` makes about assignments.
-//
-// The desktop these are written against: two displays side by side, the second showing the address the
-// first does not. A window reaches the second by being *sent* to that address — `Monitors.assign`
-// leaves an address on whichever display holds it, so `move-to-workspace` crosses displays already,
-// without any of phase 4's verbs.
-
 @Suite struct MonitorSessionTests {
 
     static let left = MonitorId(1), right = MonitorId(2)
     static let leftFrame = Rect(x: 0, y: 0, width: 1000, height: 800)
     static let rightFrame = Rect(x: 1000, y: 0, width: 1200, height: 900)
 
-    /// One column fills a viewport exactly, so every focus change across columns genuinely scrolls —
-    /// which is what opens a session rather than snapping.
+    /// So every focus change across columns scrolls, which is what opens a session.
     static let fullWidth = Config(widthPresets: PresetCycle([.proportion(1.0)]))
 
-    /// Two displays, `count` windows on the first one's strip, at rest.
     static func desktop(_ count: UInt64, config: Config = fullWidth) -> State {
         var s = State(config: config)
         (s, _) = Engine.reduce(s, .screensChanged([MonitorInfo(id: left, frame: leftFrame),
@@ -33,13 +22,10 @@ import Testing
         return s
     }
 
-    /// The address the second display is showing — the one `Monitors` handed it, which is whatever the
-    /// acting monitor does not hold.
     static func shownOnRight(_ s: State) -> WorkspaceName {
         s.monitors.shown(on: right) ?? .first
     }
 
-    /// Send the focused window to the address `right` is showing, and drive everything to rest.
     static func sendToRight(_ s: State) -> State {
         let (next, fx) = Engine.reduce(s, .command(.moveToWorkspace(.name(shownOnRight(s)))))
         return EngineFix.settle(next, fx)
@@ -47,9 +33,6 @@ import Testing
 
     // What a second display's strip is laid out against
 
-    /// **Each display tiles its own shown address, against its own working area.** One supply per
-    /// display is what `State.placements()` is for; laid out against the acting monitor's metrics
-    /// instead, a window on the second screen would be placed inside the first one's bounds.
     @Test func aWindowOnTheSecondDisplaysAddressTilesOnThatDisplay() {
         let s = Self.sendToRight(Self.desktop(2))
         let moved = try! #require(s.workspaces[Self.shownOnRight(s)].allWindowIds.first)
@@ -60,8 +43,6 @@ import Testing
         #expect(s.world.isOnScreen(moved), "…and it tiles there rather than parking")
     }
 
-    /// The two viewports are independent numbers. A scroll on one screen must not move the other's
-    /// strip by a point — with one offset for the desktop, it moved both.
     @Test func eachDisplayScrollsItsOwnViewport() {
         // Two windows on each strip, so either display's `focus left` genuinely scrolls.
         var s = Self.sendToRight(Self.desktop(4))
@@ -74,10 +55,8 @@ import Testing
         #expect(settled.motion.offset(of: Self.right).current == before)
     }
 
-    // One session per display (D7)
+    // One session per display
 
-    /// A transition on one screen opens a session there and **nowhere else** — the other display's
-    /// cover is not raised, its desktop is not photographed, and the video playing on it keeps playing.
     @Test func aScrollOpensASessionOnItsOwnDisplayAlone() {
         let s = Self.sendToRight(Self.desktop(3))
         let (after, fx) = Engine.reduce(s, .command(.focus(.left)))
@@ -85,24 +64,19 @@ import Testing
         #expect(after.motion.isTransitioning(on: Self.left))
         #expect(!after.motion.isTransitioning(on: Self.right))
         #expect(after.motion.transitioningMonitors == [Self.left])
-        // Every capture this asked for is for the left display's cover: the right one owes no base,
-        // which is the `SCShareableContent` fetch a second screen used to cost every transition.
+        // Every capture is for the left display's cover: the right one owes no base.
         let covers = fx.compactMap { if case .capture(let m, _, _) = $0 { return m }; return nil }
         #expect(!covers.isEmpty)
         #expect(Set(covers) == [Self.left])
     }
 
-    /// Two sessions live at once, each with its own cover, and **each closes on its own schedule**. One
-    /// session spanning both screens is what this replaces: there, a hung app under one cover held the
-    /// other screen's cover up for the whole hold timeout.
     @Test func oneDisplaysCoverComesDownWhileTheOthersIsStillUp() {
         var s = Self.sendToRight(Self.desktop(4))
         s = Self.sendToRight(s)
 
         // A scroll on the left…
         var (state, fx) = Engine.reduce(s, .command(.focus(.left)))
-        // …and one on the right, by focusing the monitor the reducer acts on. (Phase 4 spells this as a
-        // verb; here the acting monitor is moved directly, which is all `focus-monitor` will do.)
+        // …and one on the right.
         state.monitors.focus(Self.right)
         let (both, rightFx) = Engine.reduce(state, .command(.focus(.left)))
         state = both
@@ -126,8 +100,6 @@ import Testing
         #expect(!effects.contains(.endTransition(Self.left)))
     }
 
-    /// A hold timeout is one display's. The other screen's cover keeps running, which is the whole
-    /// point of a deadline per cover.
     @Test func aHoldTimeoutClosesOneCoverAndLeavesTheOther() {
         var s = Self.sendToRight(Self.desktop(4))
         s = Self.sendToRight(s)
@@ -141,11 +113,8 @@ import Testing
         #expect(after.motion.isTransitioning(on: Self.right))
     }
 
-    // The quantified gate (D8)
+    // A window moves only once every display it's visible on is covered
 
-    /// **A real window may move only when the cover is up on every display it is visible on.** With the
-    /// left display mid-capture, a window on it stays where it is however far out of place it has
-    /// drifted: there is nothing on that glass to hide the write.
     @Test func aWindowOnACapturingDisplayIsNotWritten() {
         let s = Self.sendToRight(Self.desktop(3))
         let onLeft = try! #require(s.layout.allWindowIds.first)
@@ -161,9 +130,6 @@ import Testing
         #expect(EngineFix.placement(of: onLeft, in: fx) == nil)
     }
 
-    /// …and the same pass writes a window on the **other** display, which has no cover pending and
-    /// nothing to hide. Held everywhere, this is the regression a session per display exists to remove:
-    /// one screen's capture head froze the whole desktop's truth plane.
     @Test func aWindowOnAnIdleDisplayIsWrittenWhileAnotherIsCapturing() {
         let s = Self.sendToRight(Self.desktop(3))
         let onRight = try! #require(s.workspaces[Self.shownOnRight(s)].allWindowIds.first)
@@ -177,8 +143,6 @@ import Testing
         #expect(EngineFix.placement(of: onRight, in: fx) != nil)
     }
 
-    /// The gate lifts per display too: once *its* cover is on the glass, that display's windows are
-    /// written — at the scroll's end, which is where its layers are travelling to.
     @Test func aCoveredDisplayWritesItsWindowsAtTheScrollsEnd() {
         let s = Self.sendToRight(Self.desktop(3))
         var (state, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -197,11 +161,8 @@ import Testing
                                  try! #require(atEnd)))
     }
 
-    // The two untagged reports (D10)
+    // The two untagged reports
 
-    /// `captureReady` names a window, not a screen, because a still is display-independent: one is
-    /// filmed once and marked in **every** session waiting on it. Two covers showing one window is
-    /// what phase 4's cross-display move is made of, and the gate has to close for both.
     @Test func oneStillSettlesEverySessionWaitingOnIt() {
         var m = Motion()
         m.openTransition(scope: [WindowId(1)], on: Self.left)
@@ -214,7 +175,6 @@ import Testing
         #expect(m.isReadyToRaise(on: Self.right))
     }
 
-    /// The same for `axLanded`: the window landed, which is true wherever it is being waited on.
     @Test func oneLandingSettlesEverySessionWaitingOnIt() {
         var m = Motion()
         let contents = MonitorContents(windows: [WindowId(1)])
@@ -234,14 +194,10 @@ import Testing
 
     // A window handed across the desktop
     //
-    // The one term of a structural difference no single display can compute. A travelling window is
-    // missing from the *after* side on the display it left and from the *before* side on the one it
-    // reached, so each screen's own geometry sees one frame and no travel at all — which came out as a
-    // hard cut on the arrival and a layer frozen at its capture frame on the departure.
+    // Neither display's geometry sees the travel alone: the window is missing from the after side of
+    // the one it left and the before side of the one it reached.
 
-    /// **Both screens cover it.** The destination has nothing of its own to animate — its strip was
-    /// still, its viewport did not move — so the arriving window is the whole of what it has to show,
-    /// and without counting the crossing it judged the edit invisible and snapped.
+    /// The destination has nothing else to animate, so only counting the crossing gives it a cover.
     @Test func aWindowSentToAnotherDisplayCoversBothScreens() {
         let s = Self.desktop(3)
         let (after, _) = Engine.reduce(s, .command(.moveToWorkspace(.name(Self.shownOnRight(s)))))
@@ -249,13 +205,8 @@ import Testing
         #expect(after.motion.transitioningMonitors == [Self.left, Self.right])
     }
 
-    /// **One journey, read twice.** Natural frames on every display share one global space and the
-    /// displacement animators are the desktop's, so the two covers draw the travelling window at the
-    /// *same* rect on every frame — it reads as one window crossing rather than two cutting.
-    ///
-    /// That rect starting at the window's pre-move frame is also the guard against seeding the
-    /// crossing on both displays: a second seed accumulates, and the layer would open one whole
-    /// journey past where the window actually was.
+    /// Seeding the crossing on both displays would accumulate, opening the layer a whole journey past
+    /// the window.
     @Test func bothCoversDrawTheTravellingWindowOnOneJourney() {
         let s = Self.desktop(3)
         let moved = try! #require(s.world.focusedWindow)
@@ -289,8 +240,6 @@ import Testing
                 "…starting where the window actually was, so the crossing was seeded once")
     }
 
-    /// The arrival lands where the *destination* lays it out, which is the other end of the same
-    /// journey — proof the travel is between two displays' geometries rather than within one.
     @Test func theTravellingWindowComesToRestOnTheDisplayItReached() {
         let s = Self.desktop(3)
         let moved = try! #require(s.world.focusedWindow)
@@ -304,10 +253,8 @@ import Testing
 
     // What a cover draws when the desktop moves under it (`Effect.hideLayer`)
     //
-    // A session's bindings are fixed when it opens; ownership of a workspace is not. Handing one to
-    // another display leaves the cover on the display it left holding stand-ins that display can no
-    // longer place — so the per-frame pass is **total over its bindings**, the alternative to an answer
-    // being a layer left standing at the frame its capture was filmed at.
+    // A session's bindings are fixed when it opens and a workspace's display isn't, so every pass places
+    // or hides each binding.
 
     /// The left holding a second occupied address, so a hand-over leaves it something of its own to show.
     static func twoAddressesOnTheLeft(config: Config = fullWidth) -> State {
@@ -325,7 +272,6 @@ import Testing
         return EngineFix.settle(next, fx)
     }
 
-    /// Which layers a batch spoke for, and how — the whole of what a binding is owed each pass.
     static func addressed(_ effects: [Effect]) -> [LayerId: Bool] {
         var placed: [LayerId: Bool] = [:]
         for effect in effects {
@@ -338,14 +284,8 @@ import Testing
         return placed
     }
 
-    /// A cover up on the left, and then the address it is showing is handed to the right. Its stand-ins
-    /// are still bound — a scope grows and never shrinks — but the geometry behind them is the other
-    /// display's now, so the left says so rather than leaving them where their captures were filmed.
-    ///
-    /// **In the edit's own batch**, not on the next tick: an edit can change what a raised cover draws
-    /// while giving that screen nothing to animate, and ticks skip a settled display. Here the left's
-    /// viewport does not move and every window it was showing has left, so the tick that would have
-    /// corrected this never comes.
+    /// In the edit's own batch: the left is left with nothing to animate, and ticks skip a settled
+    /// display.
     @Test func aCoverHidesTheStandInsItCanNoLongerPlace() {
         var s = Self.desktop(3)
         (s, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -368,14 +308,9 @@ import Testing
         #expect(after.monitors.monitor(of: Self.shownOnRight(s)) == Self.right)
     }
 
-    /// The same claim as a rule rather than a case: **no binding on a raised cover goes unspoken for** —
-    /// asked of both screens, across the raise and the frame after it. Which of the two answers a layer
-    /// gets is geometry's business; that it gets one is the invariant, since the alternative is a
-    /// stand-in nobody positioned.
     @Test func everyBindingOnARaisedCoverIsPlacedOrHidden() {
         var s = Self.twoAddressesOnTheLeft()
-        // A cover already up on the left, so the hand-over meets a scope that was decided before it —
-        // the case scoping cannot filter, since a session grows and never shrinks.
+        // A cover already up on the left, so the hand-over meets a scope decided before it.
         (s, _) = Engine.reduce(s, .command(.focus(.left)))
         for w in s.motion.transition(of: Self.left)?.windows ?? [] {
             (s, _) = Engine.reduce(s, .captureReady(w))
@@ -405,9 +340,8 @@ import Testing
         #expect(seen > 0, "both covers are up and bound")
     }
 
-    /// **A cover scopes only what its display can draw.** The windows leaving with the address are the
-    /// destination's to picture; scoping them here would film them for a cover that can only hide them,
-    /// and would hold this session's landing wait on sets the other screen is writing.
+    /// Scoping the leaving windows would film them for a cover that can only hide them, and hold its
+    /// landing wait on the other screen's writes.
     @Test func aCoverDoesNotScopeWhatItsDisplayCannotDraw() {
         var s = Self.twoAddressesOnTheLeft()
         let leaving = Set(s.workspaces[s.monitors.shown].allWindowIds)
@@ -420,10 +354,8 @@ import Testing
                 "…and not the one it handed away, which it has no geometry for")
     }
 
-    /// The arrival is a vertical slide, so its seed is vertical. The destination's *before* geometry
-    /// draws the arriving address as one it does not yet show — placed at that strip's remembered
-    /// scroll — so the memory has to be the live number before it is read, or the difference against
-    /// where the strip actually lands carries a horizontal term and the workspace comes in diagonally.
+    /// The destination draws the arriving strip at its remembered scroll, so that has to be the live
+    /// number before it's read, or the slide gains a horizontal term.
     @Test func anArrivingWorkspaceSlidesStraightIn() {
         var s = Self.desktop(3)
         s = Self.run(s, .focus(.right))                     // scroll away from the strip's origin
@@ -440,9 +372,7 @@ import Testing
 
     // What a display leaving takes with it
 
-    /// A session on a display that has gone has no overlay to drive and no glass to reach, so it is
-    /// dropped — and the overlay is told, because a dismissal is the one call that is safe for a screen
-    /// that is no longer there.
+    /// A dismissal is the one call that's safe for a screen that's gone.
     @Test func aDepartingDisplayTakesItsSessionAndIsToldToDropItsCover() {
         let s = Self.sendToRight(Self.desktop(3))
         var (state, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -456,10 +386,6 @@ import Testing
         #expect(state.monitors.focused == Self.right, "the acting monitor is always one that exists")
     }
 
-    /// A reconfiguration takes down **every** cover, not only the ones whose display left: the ground
-    /// the strip stands on moved, so nothing on any screen is travelling to where it now belongs — and
-    /// the shell rebuilds the overlay of every display a change touched, which would otherwise strand a
-    /// cover nobody dismissed.
     @Test func aReconfigurationTakesDownTheSurvivingDisplaysCoverToo() {
         let s = Self.sendToRight(Self.desktop(3))
         var (state, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -475,9 +401,8 @@ import Testing
         #expect(!state.motion.isTransitioning)
     }
 
-    /// …and a report that changes *nothing* changes nothing. `screensChanged` also arrives
-    /// redundantly, and closing a cover mid-raise there would write the truth plane with nothing on
-    /// the glass to hide it — the one thing the phase machine exists to prevent.
+    /// `screensChanged` arrives redundantly, and closing a cover mid-raise would write windows with
+    /// nothing on the glass to hide them.
     @Test func aRedundantReportLeavesALiveCoverAlone() {
         let s = Self.sendToRight(Self.desktop(3))
         var (state, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -490,8 +415,8 @@ import Testing
         #expect(state.motion.isTransitioning(on: Self.left))
     }
 
-    /// The far end of `right`'s strip — a scroll offset that display can legally come to rest at, so a
-    /// reconfiguration's own clamp cannot be what a scroll-memory test is measuring.
+    /// A legal resting offset, so a reconfiguration's own clamp can't be what a scroll-memory test
+    /// measures.
     static func scrolledToTheEnd(_ s: inout State) -> Double {
         let metrics = s.metrics(of: right)!
         let offset = s.workspaces[shownOnRight(s)].clampScrollOffset(.greatestFiniteMagnitude,
@@ -500,10 +425,6 @@ import Testing
         return offset
     }
 
-    /// **A workspace keeps its scroll across an unplug.** A `Viewport` is where one screen's scroll
-    /// happens to be and does not survive its display, so the number has to be banked against the
-    /// *address* — which is what makes a display that comes back resume where it left off rather than
-    /// at the strip's origin.
     @Test func aWorkspaceKeepsItsScrollAcrossAnUnplug() {
         var s = Self.sendToRight(Self.desktop(4))
         s = Self.sendToRight(s)
@@ -520,10 +441,8 @@ import Testing
                 "…and the address it shows remembers where it was scrolled to")
     }
 
-    /// A lid close takes every display, and what comes back has to be the **focused** display's
-    /// workspace at the **focused** display's scroll. The two are separate records — one names the
-    /// address, one names the number — so a survivor's viewport standing in for the focused one's is a
-    /// desktop that returns showing the right strip in the wrong place.
+    /// The address and the scroll are separate records, so another display's viewport could stand in
+    /// for the focused one's.
     @Test func aLidCloseReturnsTheFocusedDisplaysScrollAndNotAnothers() {
         var s = Self.sendToRight(Self.desktop(4))
         s = Self.sendToRight(s)
@@ -547,9 +466,7 @@ import Testing
         #expect(EngineFix.approxScalar(s.motion.offset(of: Self.right).current, offset))
     }
 
-    /// …and a report that changes nothing must not disturb a scroll in flight, for the reason it must
-    /// not take a cover down: `screensChanged` also arrives redundantly, and re-seating every viewport
-    /// there would freeze a spring mid-travel.
+    /// Re-seating every viewport on a redundant report would freeze a spring mid-travel.
     @Test func aRedundantReportLeavesAScrollInFlightAlone() {
         let s = Self.sendToRight(Self.desktop(3))
         var (state, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -563,12 +480,7 @@ import Testing
     }
 
     // The hand, with two covers on the desktop
-    //
-    // The trackpad machinery is per display throughout, so this "should be free" — which is exactly
-    // what this suite exists to stop being taken on trust.
 
-    /// One trackpad, one hand, one place: the latch names the display the user is **acting** on, not
-    /// whichever screen happens to have a cover up.
     @Test func aDragLatchesTheActingDisplayWhileAnotherCoverIsUp() {
         var s = Self.sendToRight(Self.desktop(3, config: Config(
             widthPresets: PresetCycle([.proportion(1.0)]), trackpadScroll: .magnet)))
@@ -587,8 +499,6 @@ import Testing
         #expect(began.motion.isTransitioning(on: Self.left))     // …and the other cover is untouched
     }
 
-    /// A latch on one screen holds that screen's cover and no other's — `isReadyToClose` is asked per
-    /// display, and the hand is one display's fact.
     @Test func aHandOnOneScreenDoesNotHoldTheOtherScreensCover() {
         let contents = MonitorContents(windows: [WindowId(1)])
         var m = Motion()
@@ -604,9 +514,6 @@ import Testing
         #expect(m.isReadyToClose(on: Self.right, holding: contents, hand: .dragging(Self.left)))
     }
 
-    /// A viewport is where one screen's scroll happens to be, so it goes with the display — but the
-    /// **last** display leaving hands its scroll to the detached slot, and the display that returns
-    /// takes it back. That is what makes a lid close and its reopening one continuous scroll.
     @Test func theLastDisplayLeavingHandsItsScrollToTheOneThatComesBack() {
         var m = Motion()
         m.reconcile([Self.left])

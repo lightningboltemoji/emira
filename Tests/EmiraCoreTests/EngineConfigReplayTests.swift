@@ -3,15 +3,10 @@ import Testing
 import EmiraMotion
 @testable import EmiraCore
 
-// The config file reaching a running daemon, and the state dump replaying faithfully.
-
 @Suite struct EngineConfigReplayTests {
 
-    /// The observable effect of editing the file: the strip is re-resolved against the new metrics
-    /// and every window re-placed, with no window having moved and no command having been given.
     @Test func aConfigReloadRelaysOutInPlace() {
-        // Fixed-width columns, so both stay on screen and the gap really is the only thing that moves —
-        // a *proportional* width is a share of the gap too, and re-resolves with it (below).
+        // Fixed widths, since a proportional width moves with the gap too.
         let narrow = Config(widthPresets: PresetCycle([.fixed(250)]))
         let (s, _) = EngineFix.run(EngineFix.booted(config: narrow), [
             .windowCreated(EngineFix.snapshot(1)),
@@ -23,28 +18,23 @@ import EmiraMotion
         #expect(next.config.columnGap == 40)
         #expect(EngineFix.approx(EngineFix.placement(of: WindowId(2), in: fx) ?? .zero,
                                  Rect(x: 290, y: 0, width: 250, height: 800)))
-        // The first column's target didn't change, so it isn't re-sent: a reload re-places only what
-        // the new geometry actually moved, and touching an app over AX is never free.
         #expect(EngineFix.placement(of: WindowId(1), in: fx) == nil)
         #expect(EngineFix.approx(next.world.windows[WindowId(1)]?.frame ?? .zero,
                                  Rect(x: 0, y: 0, width: 250, height: 800)))
     }
 
-    /// `column-gap` is not only spacing: a proportion is a share of the extent *and* the gap, so raising
-    /// it narrows every proportional column to keep the ladder's arithmetic exact. Both columns are
-    /// therefore re-placed, which is the one way this reload differs from the fixed-width one above.
     @Test func raisingTheColumnGapReResolvesProportionalWidths() {
         let quarters = Config(widthPresets: PresetCycle([.proportion(0.25)]))
         let (s, _) = EngineFix.run(EngineFix.booted(config: quarters), [
             .windowCreated(EngineFix.snapshot(1)),
             .windowCreated(EngineFix.snapshot(2)),
         ])
-        #expect(EngineFix.approxScalar(EngineFix.width(s, 0), 250))     // ¼ of 1000, no gap to fold
+        #expect(EngineFix.approxScalar(EngineFix.width(s, 0), 250))
 
         var gapped = quarters
         gapped.columnGap = 40
         let (next, fx) = Engine.reduce(s, .configChanged(gapped))
-        // ¼ of (1000 + 40) less the gap it carries = 220, so four of them and three gaps still make 1000.
+        // (1000 + 40)·¼ − 40
         #expect(EngineFix.approxScalar(EngineFix.width(next, 0), 220))
         #expect(EngineFix.approx(EngineFix.placement(of: WindowId(1), in: fx) ?? .zero,
                                  Rect(x: 0, y: 0, width: 220, height: 800)))
@@ -52,9 +42,7 @@ import EmiraMotion
                                  Rect(x: 260, y: 0, width: 220, height: 800)))
     }
 
-    /// The spring is *seeded* into the animator at construction, so storing the new config isn't
-    /// enough — a file that only changed the feel would otherwise take effect at the next daemon
-    /// start rather than the next scroll.
+    /// The spring is copied into the animator when it's made, so storing the new config isn't enough.
     @Test func aConfigReloadRetunesTheLiveScrollSpring() {
         let s = EngineFix.booted()
         var slower = Config()
@@ -63,8 +51,6 @@ import EmiraMotion
         #expect(next.viewport.offset.params.stiffness == 100)
     }
 
-    /// A reload mid-scroll must not snap the viewport out from under a raised cover — the same rule
-    /// `reveal` already keeps for every other snap-path event.
     @Test func aConfigReloadMidTransitionRedirectsRatherThanSnapping() {
         var (s, _) = EngineFix.run(EngineFix.booted(config: EngineFix.fullWidth), [
             .windowCreated(EngineFix.snapshot(1)),
@@ -73,7 +59,7 @@ import EmiraMotion
         ])
         (s, _) = Engine.reduce(s, .command(.focus(.left)))
         for w in s.transition?.windows ?? [] { (s, _) = Engine.reduce(s, .captureReady(w)) }
-        (s, _) = Engine.reduce(s, .coverOnScreen(MonitorId(1)))               // …and the display shows it
+        (s, _) = Engine.reduce(s, .coverOnScreen(MonitorId(1)))
         (s, _) = Engine.reduce(s, .tick(dt: 1.0 / 120))
         #expect(s.motion.isTransitioning)
         let mid = s.viewport.offset.current
@@ -81,12 +67,10 @@ import EmiraMotion
         var gapped = EngineFix.fullWidth
         gapped.columnGap = 12
         let (after, _) = Engine.reduce(s, .configChanged(gapped))
-        // Still one session, still travelling from where it was — not teleported to the new target.
         #expect(after.motion.isTransitioning)
         #expect(after.viewport.offset.current == mid)
     }
 
-    /// `cycleWidth` animates the *resize* spring, which exists so it can differ from the scroll's.
     @Test func aResizeUsesTheResizeSpring() {
         var config = EngineFix.laddered(Config(widthPresets: PresetCycle([.proportion(0.5),
                                                                           .proportion(1.0)])))
@@ -109,7 +93,6 @@ import EmiraMotion
     }
 
     @Test func replayingAnEventLogReproducesStateExactly() {
-        // The deterministic-replay payoff: the same event log through a fresh Engine → same state.
         let events: [Event] = [
             .screensChanged([MonitorInfo(id: MonitorId(1), frame: EngineFix.displayFrame)]),
             .windowCreated(EngineFix.snapshot(1)),
