@@ -34,7 +34,7 @@ import EmiraCore
     }
 
     @Test func itIsDemonstrableNow() {
-        #expect(!Catalog.notDemonstrable.contains("layout.interactive-resize"))
+        #expect(Catalog.notDemonstrable["layout.interactive-resize"] == nil)
         #expect(Catalog.take(for: "layout.interactive-resize", config: Config()) != nil)
     }
 

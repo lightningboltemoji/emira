@@ -1856,7 +1856,8 @@ public enum Engine {
             effects += driveTransition(&s, on: monitor, to: end, scope: scope)
             if pinching {
                 s.motion.beginPinch(from: old.shown, to: shown, movers: movers,
-                                    width: metrics.workingArea.width, on: monitor)
+                                    width: metrics.workingArea.width, settings: s.config.pinch,
+                                    on: monitor)
             }
             // After `driveTransition`: `elevate` no-ops without a session, and that is where one is
             // born. Named on every cover that draws it — a window crossing displays is on two.
@@ -1909,11 +1910,20 @@ public enum Engine {
             ? start : strip.clampScrollOffset(start, metrics: metrics))
     }
 
-    /// `Effect.elevateLayer` for the window `monitor`'s transition draws on top, or nothing — no
-    /// session, nothing elevated, or no cover up. Total, so call sites append it unconditionally.
+    /// `Effect.elevateLayer`s for the z-order the bindings cannot express, bottom to top: a pinching cover's
+    /// arriving workspace over every one leaving, then the elevated window over all. Total, so it is
+    /// appended wherever the order can change — the raise, each `extendCover`, each `beginPinch`.
     private static func elevationEffects(_ s: State, on monitor: MonitorId) -> [Effect] {
-        guard let layer = s.motion.elevatedLayer(on: monitor) else { return [] }
-        return [.elevateLayer(layer)]
+        guard let session = s.motion.transition(of: monitor) else { return [] }
+        let top = session.elevatedLayer
+        var layers: [LayerId] = []
+        if let pinch = session.pinch {
+            layers = session.bindings.filter {
+                s.workspaces.workspace(of: $0.window) == pinch.arriving && $0.layer != top
+            }.map(\.layer)
+        }
+        if let top { layers.append(top) }
+        return layers.map(Effect.elevateLayer)
     }
 
     // Workspaces (the second axis)

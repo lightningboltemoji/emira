@@ -415,7 +415,7 @@ extension Setting.Kind {
 public enum ConfigSchema {
 
     public static let settings: [Setting] =
-        layout + focus + mouse + animation + motionBlur + springs + guide
+        layout + focus + mouse + animation + motionBlur + springs + pinch + guide
 
     /// The setting spelled `key`, or `nil` when the schema has no such key — which the sections it
     /// doesn't describe are also on the wrong side of: `[keys]`, `[[window-rules]]` and `[[display]]`
@@ -832,6 +832,30 @@ public enum ConfigSchema {
         + spring("resize", \.resizeSpring, "Resize", "a column's width")
         + spring("movement", \.moveSpring, "Movement", "a window the strip rearranged")
         + spring("glide", \.glideSpring, "Glide", "a trackpad scroll after the lift")
+
+    /// `[animation.pinch]`: the shape of `workspace = "pinch"`, and inert under `slide`. Advanced, as the
+    /// springs are, and for their reason — a table of dials for one motion.
+    private static let pinch: [Setting] = [
+        Setting("animation.pinch.depth", \.pinch.depth, .number(atLeast: 0, unit: .points),
+                label: "Pinch depth",
+                help: "Points each side edge travels in at the bottom of a pinch; 0 dissolves in place.",
+                section: .animation, advanced: true),
+
+        Setting("animation.pinch.duration", \.pinch.duration, .number(greaterThan: 0, unit: .seconds),
+                label: "Pinch duration",
+                help: "Seconds the whole pinch is stretched to; hold-timeout still bounds it, so raise both together.",
+                section: .animation, advanced: true),
+
+        Setting("animation.pinch.overlap", \.pinch.overlap, .number(atLeast: 0, unit: .bare),
+                label: "Pinch overlap",
+                help: "0 fades the old workspace out before the new one in; 1 fades it after, under the new one.",
+                section: .animation, advanced: true),
+
+        Setting("animation.pinch.damping-ratio", \.pinch.dampingRatio, .number(atLeast: 0, unit: .bare),
+                label: "Pinch damping ratio",
+                help: "ζ for the pop back to full size — 1 settles without overshoot, less overshoots.",
+                section: .animation, advanced: true),
+    ]
 
     /// The two keys an `[animation.<motion>]` table carries.
     ///

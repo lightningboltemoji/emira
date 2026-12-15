@@ -35,7 +35,7 @@ public enum Catalog {
     public static func take(for key: String, config: Config) -> Take? {
         if let take = binding(key, config) { return take }
         if let take = scripted(key, config) { return take }
-        guard !notDemonstrable.contains(key) else { return nil }
+        guard notDemonstrable[key] == nil else { return nil }
         let section = ConfigSchema.setting(for: key)?.section
             ?? ConfigSchema.bespoke.first { $0.key == key }?.section
         guard let section else { return nil }
@@ -231,18 +231,24 @@ public enum Catalog {
     with one screen in it cannot show a window arriving on another.
     """
 
-    /// The settings with no honest picture, and why. A take that mimed one would teach the user
-    /// something false, which is worse than a control with only its sentence under it.
-    ///
-    /// - `animation.hold-timeout` bounds **the cover**, and a preview has no cover: no truth plane,
-    ///   nothing to place, nothing that can refuse. A take miming one would have to invent both a hung
-    ///   app and a cover to drop, and would be teaching a mechanism the mock does not have.
-    /// - `animation.workspace` is how one workspace gives way to another, and the mock is a single
-    ///   workspace — the reason the workspace verbs give (`oneWorkspace`).
-    public static let notDemonstrable: Set<String> = [
-        "animation.hold-timeout",
-        "animation.workspace",
+    /// The settings with no honest picture, each with why: a take miming one would teach something false.
+    /// **What is kept short is the reasons, not the keys** — one motion the mock cannot show may have a
+    /// table of dials.
+    public static let notDemonstrable: [String: String] = [
+        "animation.hold-timeout": noCover,
+        "animation.workspace": oneWorkspace,
+        "animation.pinch.depth": oneWorkspace,
+        "animation.pinch.duration": oneWorkspace,
+        "animation.pinch.overlap": oneWorkspace,
+        "animation.pinch.damping-ratio": oneWorkspace,
     ]
+
+    /// `hold-timeout` bounds the cover, and a preview has none.
+    private static let noCover = """
+    The preview has no cover: no truth plane, nothing to place, nothing that can refuse. A take miming \
+    one would have to invent both a hung app and a cover to drop, and would be teaching a mechanism the \
+    mock does not have.
+    """
 
     /// The settings whose demonstration is more than their section's set at rest. Everything answering
     /// `nil` here is demonstrated by geometry alone — `PreviewModel` re-derives on every draft change,

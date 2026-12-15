@@ -12,7 +12,7 @@ import EmiraCore
     @Test func everySettingIsDemonstratedOrSaysWhyNot() {
         var orphans: [String] = []
         for setting in ConfigSchema.settings {
-            if Catalog.notDemonstrable.contains(setting.key) { continue }
+            if Catalog.notDemonstrable[setting.key] != nil { continue }
             if Catalog.take(for: setting.key, config: Config()) == nil { orphans.append(setting.key) }
         }
 
@@ -25,14 +25,14 @@ import EmiraCore
 
     @Test func theNotDemonstrableListIsShortAndReal() {
         // Every entry has to be a setting the schema actually knows, or the list is protecting a typo.
-        for key in Catalog.notDemonstrable {
+        for key in Catalog.notDemonstrable.keys {
             #expect(ConfigSchema.setting(for: key) != nil,
                     "`\(key)` is on notDemonstrable but is not a setting")
         }
-        // A list that grows is a plan going quiet about what it can't show. It is down to two — the
-        // cover's own timeout, which a preview with no cover has nothing to mime, and the workspace
-        // switch, which a mock holding one workspace has no second one to switch to.
-        #expect(Catalog.notDemonstrable.count <= 2)
+        // A list of reasons that grows is a plan going quiet about what it can't show. It is down to
+        // two — a preview with no cover has nothing to time out, and a mock holding one workspace has
+        // no second one to switch to, however many dials shape the switch.
+        #expect(Set(Catalog.notDemonstrable.values).count <= 2)
     }
 
     @Test func aSettingWithNoTakeOfItsOwnFallsBackToItsSectionsSet() throws {
@@ -94,7 +94,7 @@ import EmiraCore
     }
 
     @Test func aNotDemonstrableSettingHasNoTakeAtAll() {
-        for key in Catalog.notDemonstrable {
+        for key in Catalog.notDemonstrable.keys {
             #expect(Catalog.take(for: key, config: Config()) == nil, "`\(key)` is on the list but answers a take")
         }
     }

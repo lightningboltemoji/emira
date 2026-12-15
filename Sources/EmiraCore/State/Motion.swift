@@ -683,12 +683,13 @@ public struct Motion: Sendable, Equatable, Codable {
     /// Draw `id`'s open transition as a pinch from `leaving` to `arriving`, carrying on from any pinch
     /// already in flight there. A re-aim, so it bumps `retargetGeneration` and the hold deadline re-arms.
     public mutating func beginPinch(from leaving: WorkspaceName, to arriving: WorkspaceName,
-                                    movers: Set<WindowId>, width: Double, on id: MonitorId?) {
+                                    movers: Set<WindowId>, width: Double, settings: PinchSettings,
+                                    on id: MonitorId?) {
         withViewport(id) {
             guard var session = $0.transition else { return }
             $0.retargetGeneration &+= 1
             session.pinch = Pinch(from: leaving, to: arriving, movers: movers, width: width,
-                                  interrupting: session.pinch)
+                                  settings: settings, interrupting: session.pinch)
             $0.transition = session
         }
     }

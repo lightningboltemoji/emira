@@ -106,6 +106,32 @@ import Testing
         return layers
     }
 
+    /// The cover's z-order on `monitor`, bottom to top, as the shell holds it after `fx`: the raise's
+    /// bindings, each extension on top of them, and each elevation lifting one layer to the top.
+    private func zOrder(in fx: [Effect], on monitor: MonitorId) -> [LayerId] {
+        var order: [LayerId] = []
+        for effect in fx {
+            switch effect {
+            case .beginTransition(let m, let bindings) where m == monitor:
+                order = bindings.map(\.layer)
+            case .extendCover(let m, let bindings) where m == monitor:
+                order += bindings.map(\.layer)
+            case .elevateLayer(let layer) where order.contains(layer):
+                order.removeAll { $0 == layer }
+                order.append(layer)
+            default:
+                continue
+            }
+        }
+        return order
+    }
+
+    /// Whether every one of `upper` is drawn above every one of `lower` in `order`.
+    private func isAbove(_ upper: [LayerId], _ lower: [LayerId], in order: [LayerId]) -> Bool {
+        let top = lower.compactMap { order.firstIndex(of: $0) }.max() ?? -1
+        return upper.allSatisfy { (order.firstIndex(of: $0) ?? -1) > top }
+    }
+
     private func pinches(_ fx: [Effect]) -> Bool {
         fx.contains { if case .setCoverScale = $0 { return true }; return false }
     }
@@ -158,7 +184,7 @@ import Testing
         #expect(!after.motion.isTransitioning)
 
         let drawn = frames(in: fx, on: display)
-        let floor = 1 - 2 * Pinch.inset / EngineFix.displayFrame.width
+        let floor = 1 - 2 * PinchSettings().depth / EngineFix.displayFrame.width
         #expect(drawn.map(\.scale).min()! < 1 - (1 - floor) / 2, "it never shrank")
 
         let last = try #require(drawn.last)
@@ -189,6 +215,62 @@ import Testing
         let drawn = frames(in: fx, on: display)
         #expect(!drawn.isEmpty)
         for frame in drawn { #expect(frame.opacity[layer] == 1) }
+        // Whole, and over both workspaces, the one it joins included.
+        #expect(zOrder(in: commandFx + fx, on: display).last == layer)
+    }
+
+    /// **The workspace arriving is drawn over the one leaving**, whatever order the raise stacked them
+    /// in: while the fades overlap, that is what makes them a cross-fade rather than both thinning to
+    /// the wallpaper.
+    @Test func theArrivingWorkspaceIsDrawnOverTheOneLeaving() {
+        let s = twoWorkspaces()
+        let (next, commandFx) = Engine.reduce(s, .command(.focusWorkspace(.name(other))))
+        let (_, fx) = EngineFix.settleRecording(next, commandFx)
+        let layers = layers(in: fx, on: display)
+        let leaving = s.workspaces[home].allWindowIds.compactMap { layers[$0] }
+        let arriving = s.workspaces[other].allWindowIds.compactMap { layers[$0] }
+        #expect(leaving.count == 2 && arriving.count == 2)
+        #expect(isAbove(arriving, leaving, in: zOrder(in: commandFx + fx, on: display)))
+    }
+
+    /// …and a switch straight back turns the stack over: the workspace coming back is the one arriving.
+    @Test func aSwitchBackDrawsTheWorkspaceComingBackOnTop() {
+        let s = twoWorkspaces()
+        let (next, commandFx) = Engine.reduce(s, .command(.focusWorkspace(.name(other))))
+        let (mid, firstFx) = drive(next, commandFx, ticks: 12)
+        let (back, backFx) = Engine.reduce(mid, .command(.focusWorkspace(.name(home))))
+        let (_, restFx) = EngineFix.settleRecording(back, backFx)
+        let fx = commandFx + firstFx + backFx + restFx
+        let layers = layers(in: fx, on: display)
+        let returning = s.workspaces[home].allWindowIds.compactMap { layers[$0] }
+        let leaving = s.workspaces[other].allWindowIds.compactMap { layers[$0] }
+        #expect(isAbove(returning, leaving, in: zOrder(in: fx, on: display)))
+    }
+
+    // `[animation.pinch]`
+
+    /// The table reaches the pinch, measured against the width the strip is laid out in.
+    @Test func theSettingsReachThePinch() throws {
+        var config = Self.pinch
+        config.pinch = PinchSettings(depth: 40, duration: 0.8, overlap: 0.5, dampingRatio: 0.9)
+        let s = twoWorkspaces(config)
+        let (next, _) = Engine.reduce(s, .command(.focusWorkspace(.name(other))))
+        let pinch = try #require(next.motion.transition(of: display)?.pinch)
+        let width = try #require(next.metrics(of: display)).workingArea.width
+        #expect(pinch.timeline == Pinch.Timeline(config.pinch, width: width))
+    }
+
+    /// **A reload reshapes the next pinch, never the one on screen** — one that changed course halfway
+    /// would be a jump.
+    @Test func aReloadMidPinchLeavesTheRunningPinchAlone() throws {
+        let s = twoWorkspaces()
+        let (next, commandFx) = Engine.reduce(s, .command(.focusWorkspace(.name(other))))
+        let (mid, _) = drive(next, commandFx, ticks: 10)
+        let running = try #require(mid.motion.transition(of: display)?.pinch)
+        var reloaded = Self.pinch
+        reloaded.pinch = PinchSettings(depth: 0, duration: 2, overlap: 1, dampingRatio: 1)
+        let (after, _) = Engine.reduce(mid, .configChanged(reloaded))
+        #expect(after.motion.transition(of: display)?.pinch?.timeline == running.timeline)
     }
 
     /// **A switch landing mid-pinch never jumps**: there and straight back, no layer's opacity steps

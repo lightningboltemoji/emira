@@ -32,8 +32,8 @@ public enum TransitionMode: String, Sendable, Equatable, Codable, CaseIterable {
 public enum WorkspaceSwitch: String, Sendable, Equatable, Codable, CaseIterable {
     /// Every workspace a screen above or below the one shown, and the switch slides between them.
     case slide
-    /// The strip shrinks toward the display's centre, the workspace being left fades out to the
-    /// wallpaper, the one arriving fades in, and the strip pops back to full size (`Pinch`).
+    /// The strip shrinks toward the display's centre, the workspace being left fades out as the one
+    /// arriving fades in, and the strip pops back to full size (`Pinch`, `[animation.pinch]`).
     case pinch
 }
 
@@ -420,6 +420,9 @@ public struct Config: Sendable, Equatable, Codable {
     /// How a switch between workspaces moves. Read by the reducer, under `transition = smooth` alone —
     /// `snap` has nothing to animate, and `off` no cover to draw it on.
     public var workspaceSwitch: WorkspaceSwitch
+    /// How a pinch is shaped (`[animation.pinch]`). Read by the reducer under `workspaceSwitch = .pinch`
+    /// alone, and inert otherwise, as `glideSpring` is with trackpad scroll off.
+    public var pinch: PinchSettings
     /// When a cover may be raised. Read by the capture plane, never the reducer: what changes is when a
     /// window is deemed to *have* pixels, not what the core does once every scoped one does.
     public var coverMode: CoverMode
@@ -492,6 +495,7 @@ public struct Config: Sendable, Equatable, Codable {
         unfocusedBlur: Double = 0,
         windowAnimation: WindowAnimation = .stretch,
         workspaceSwitch: WorkspaceSwitch = .slide,
+        pinch: PinchSettings = PinchSettings(),
         coverMode: CoverMode = .exact,
         motionBlur: MotionBlur = MotionBlur(),
         transitionMode: TransitionMode = .smooth,
@@ -525,6 +529,7 @@ public struct Config: Sendable, Equatable, Codable {
         self.unfocusedBlur = unfocusedBlur
         self.windowAnimation = windowAnimation
         self.workspaceSwitch = workspaceSwitch
+        self.pinch = pinch
         self.coverMode = coverMode
         self.motionBlur = motionBlur
         self.transitionMode = transitionMode

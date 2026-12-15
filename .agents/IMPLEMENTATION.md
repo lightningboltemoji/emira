@@ -706,11 +706,20 @@ Never two authorities on one number.
    outlives the cover by design). Hence `needsFrames = isTransitioning || !isFocusRingSettled`, while
    `syncHold` reads the first term alone. Gated on `guide.preview.enabled` and not on "any guide is on": the
    names guide has no travelling ring, so the animator must not exist for its sake.
-5. **The pinch** — a workspace switch drawn as `[animation] workspace = "pinch"` asks for (`Pinch`): the
-   strip's **scale** about the display's centre, a spring down to a floor 80 pt in from each side edge and a
-   livelier one back past `1`, and a **presence** per workspace — the one being left fades out to the
-   wallpaper and only then does the one arriving fade in, so two workspaces are never on screen at once. The
-   rule for when is one line: under `smooth`, **a display whose shown workspace an edit changes pinches**
+5. **The pinch** — a workspace switch drawn as `[animation] workspace = "pinch"` asks for (`Pinch`), shaped by
+   `[animation.pinch]`: the strip's **scale** about the display's centre, a spring down to a floor `depth`
+   points in from each side edge and a livelier one back past `1` (`damping-ratio`), and a **presence** per
+   workspace, the one being left fading out as the one arriving fades in. `overlap` moves the fade out alone:
+   at `0` the one leaving is gone before the other appears, so two workspaces are never on screen at once; at
+   `1` it goes only once the one arriving is in. The fade in never moves: the one arriving enters at the
+   bottom of the pinch whatever the overlap, and the knob shapes only how long the one leaving stays. **The workspace arriving is drawn over every
+   one leaving** (`elevationEffects`, emitted at the raise, after each extension and after each
+   `beginPinch`), and that is what makes an overlap a cross-fade: stacked the other way, the one leaving
+   would thin to the wallpaper over the one arriving, and at `1` the wallpaper never shows where both have a
+   window. `duration` stretches every phase by one factor against `Pinch.referenceDuration`, the default's
+   start to settle; a deeper pinch or a looser pop moves the settle on its own. A pinch copies the settings
+   as it begins, so a reload shapes the next one and never the one on screen; `hold-timeout` still bounds the
+   cover it runs on, counted from the switch rather than the raise. The rule for when is one line: under `smooth`, **a display whose shown workspace an edit changes pinches**
    (`StructuralSnapshot.shown`), whichever verb or focus report changed it; one whose workspace stays put
    keeps its motion. It lives on the `TransitionSession`, so it ends with the cover and no teardown knows it
    exists; it is in `isSettled`, so the cover holds until the pop is over; and `beginPinch` bumps
@@ -2556,7 +2565,9 @@ and a save leaves the window up.
   The script is empty for most of them: a setting that *is* geometry re-derives with nothing playing, and a
   script is for behaviour — `focus right` has to happen for `focus.system-events` to mean anything. Several
   takes share one scene, so crossing between two settings in a section costs nothing at all. `Catalog` maps
-  setting → take, and every schema entry must have one or be named on `notDemonstrable` with a reason.
+  setting → take, and every schema entry must have one or be named on `notDemonstrable` with a reason —
+  and what is kept short there is the reasons, not the keys, since one motion the mock cannot show may
+  have a table of dials.
   **The draft is an input to the catalog**, because a script's shape can be the value: a ladder take walks
   one beat per rung, so three widths typed is three beats and five is five, and a spring dial's loop is
   paced by the spring being edited (`Take.paced(by:)` over §8's own settle arithmetic). And a take

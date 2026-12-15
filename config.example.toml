@@ -156,6 +156,24 @@ stiffness = 100
 # Must be at least 0.
 damping-ratio = 1
 
+[animation.pinch]
+
+# Points each side edge travels in at the bottom of a pinch; 0 dissolves in place.
+# In points, must be at least 0.
+depth = 80
+
+# Seconds the whole pinch is stretched to; hold-timeout still bounds it, so raise both together.
+# In seconds, must be greater than 0.
+duration = 0.55
+
+# 0 fades the old workspace out before the new one in; 1 fades it after, under the new one.
+# Must be at least 0.
+overlap = 0
+
+# ζ for the pop back to full size — 1 settles without overshoot, less overshoots.
+# Must be at least 0.
+damping-ratio = 0.62
+
 [guide.preview]
 
 # Show a minimap of the strip when the desktop changes.

@@ -100,10 +100,10 @@ import EmiraConfig
         // The sub-tab carries the word, so no heading repeats it.
         #expect(guide.groups.isEmpty)
 
-        // The four spring tables label themselves, behind the Advanced disclosure — and `animation`'s
-        // main surface is one table, so it gets no sub-tabs.
+        // The four spring tables and the pinch's label themselves, behind the Advanced disclosure — and
+        // `animation`'s main surface is one table, so it gets no sub-tabs.
         #expect(try slab(of: .animation).subtabTitles.isEmpty)
-        #expect(try slab(of: .animation).groups == ["Scroll", "Resize", "Movement", "Glide"])
+        #expect(try slab(of: .animation).groups == ["Scroll", "Resize", "Movement", "Glide", "Pinch"])
     }
 
     /// **One guide at a time, whole.** The rows on screen are one table's, which is the thing the
