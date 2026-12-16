@@ -26,7 +26,7 @@ A second way to edit the config file, not a second authority: it reads the file,
 - **Two motion vocabularies never mix**: the camera has its own fixed curve and the desktop has the draft's springs, so a sluggish spring can't hide behind a sluggish lens. A hand isn't a spring: input is tracked one to one, a warp jumps, and an animated hand follows a minimum-jerk reach.
 - **Legibility comes from the camera, never from a lie.** Nothing on the mock is drawn larger than it is, and no camera draws a real point as more than one mock point (`Camera.maximumScale`), so a 40 pt gap is shown 40 points wide. Only the minimap's panel may be framed closer, since nothing there is read as a length.
 - A pane is one image, drawn at true-point sizes and rasterized at the mock's scale, taken on arrival and never in flight, as the compositor treats a screenshot.
-- `PreviewMotion` is `Motion` without the sessions. The cursor isn't in it: a hand traces its own path and a warp arrives in one frame.
+- `PreviewMotion` is `Motion` without the sessions. Its scroll pinch is the daemon's `Pinch`, scaling a strip layer that holds the tiled panes and clips them to the display, as the cover's does. The cursor isn't in it: a hand traces its own path and a warp arrives in one frame.
 - A setting that fires on an event is asked on the event, never held: `mouse.follows-focus` warps when focus moves, not every frame.
 
 ## The panel

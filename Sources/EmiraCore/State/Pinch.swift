@@ -1,40 +1,38 @@
 import Foundation
 import EmiraMotion
 
-// One display's, carried by its `TransitionSession`, so it ends with the cover.
+// One display's, carried by its `TransitionSession`, so it ends with the cover. A workspace switch is a
+// pinch and a dissolve together; a scroll is a pinch alone.
 
 /// Copied into a pinch as it begins, so a reload shapes the next one, never the one on screen.
 public struct PinchSettings: Sendable, Equatable, Codable {
-    /// How far each side edge travels in at the bottom of the pinch, in points. `0` dissolves in place.
+    /// How far each side edge travels in at the bottom of a workspace switch, in points. `0` dissolves
+    /// in place.
     public var depth: Double
-    /// Every phase scales by `duration / referenceDuration`. It's start to settle only at the default
-    /// depth and damping: a deeper pinch or a looser pop takes longer.
+    /// Every phase of a workspace switch scales by `duration / referenceDuration`. It's start to settle
+    /// only at the default depth and damping: a deeper pinch or a looser pop takes longer.
     public var duration: Double
     /// `0…1`: at `0` the leaving workspace is gone before the other appears, at `1` it goes only once
     /// the other is in. Clamped in the reducer.
     public var overlap: Double
-    /// The pop's ζ: `1` settles without overshoot, less overshoots.
+    /// The pop's ζ, a scroll's as well as a switch's: `1` settles without overshoot, less overshoots.
     public var dampingRatio: Double
+    /// How far each side edge travels in on a scroll of a working area's width, in points. `0` keeps
+    /// scrolls flat.
+    public var scrollDepth: Double
 
     public init(depth: Double = 80, duration: Double = Pinch.referenceDuration, overlap: Double = 1,
-                dampingRatio: Double = 0.62) {
+                dampingRatio: Double = 0.62, scrollDepth: Double = 0) {
         self.depth = depth
         self.duration = duration
         self.overlap = overlap
         self.dampingRatio = dampingRatio
+        self.scrollDepth = scrollDepth
     }
 }
 
-/// One display's pinch in flight. Every workspace the cover draws has a **presence**, `0…1`, which is what
-/// its windows are drawn at; a window moving between the two workspaces is drawn whole.
+/// The cover's scale about the display's centre: in toward a floor, then the pop back past full size.
 public struct Pinch: Sendable, Equatable, Codable {
-    public let arriving: WorkspaceName
-    /// `0`, unless a switch back caught it on its way out.
-    private let arrivingFrom: Double
-    private let outgoing: [WorkspaceName: Double]
-    /// Windows the edit moved from the workspace being left onto the one arriving. They travel under
-    /// their own displacement rather than dissolving with either.
-    public let movers: Set<WindowId>
     private let halfWidth: Double
     let timeline: Timeline
     private var elapsed: Double = 0
@@ -44,37 +42,95 @@ public struct Pinch: Sendable, Equatable, Codable {
     /// Declared rather than derived, and `PinchTests` holds the default timeline to it, so an edit
     /// that moves the settle has to move this too.
     public static let referenceDuration = 0.55
+    /// A scroll's timeline at the default scroll spring: the workspace switch's shape, compressed until
+    /// a pinch up to 96 pt deep settles no later than the scroll it rides, since a cover shows stills
+    /// until both have. `PinchTests` holds it to that.
+    public static let scrollDuration = 0.28
 
     static let shrinkResponse = 0.24
     static let popAt = 0.16
     static let popResponse = 0.38
-    static let fadeStart = 0.04
-    static let fadeOutLength = 0.10
-    static let fadeInLength = 0.12
 
     struct Timeline: Sendable, Equatable, Codable {
         let floor: Double
         let shrink: SpringParams
         let popAt: Double
         let pop: SpringParams
-        let fadeOut: Span
-        let fadeIn: Span
 
-        /// **`overlap` moves the fade out and never the fade in**: from ending where the fade in starts to
-        /// starting where it ends, so the arriving workspace enters the same way at every overlap.
-        init(_ settings: PinchSettings, width: Double) {
-            let k = settings.duration / Pinch.referenceDuration
-            let overlap = min(max(settings.overlap, 0), 1)
-            floor = max(0.5, 1 - 2 * settings.depth / max(width, 1))
+        init(depth: Double, duration: Double, dampingRatio: Double, width: Double) {
+            let k = duration / Pinch.referenceDuration
+            floor = max(0.5, 1 - 2 * depth / max(width, 1))
             shrink = SpringParams(response: Pinch.shrinkResponse * k, dampingRatio: 1)
             popAt = Pinch.popAt * k
-            pop = SpringParams(response: Pinch.popResponse * k, dampingRatio: settings.dampingRatio)
-            fadeIn = Span(start: (Pinch.fadeStart + Pinch.fadeOutLength) * k,
-                          length: Pinch.fadeInLength * k)
-            fadeOut = Span(start: (Pinch.fadeStart + (Pinch.fadeOutLength + Pinch.fadeInLength) * overlap) * k,
-                           length: Pinch.fadeOutLength * k)
+            pop = SpringParams(response: Pinch.popResponse * k, dampingRatio: dampingRatio)
         }
     }
+
+    /// One landing on a pinch in flight carries the scale on, position and speed, so a second press
+    /// never jumps.
+    init(_ timeline: Timeline, width: Double, interrupting previous: Pinch?) {
+        self.halfWidth = width / 2
+        self.timeline = timeline
+        var scale = previous?.scale ?? Animator(value: 1)
+        scale.params = timeline.shrink
+        scale.retarget(to: timeline.floor)
+        self.scale = scale
+    }
+
+    /// A workspace switch's.
+    public init(switching settings: PinchSettings, width: Double, interrupting previous: Pinch?) {
+        self.init(Timeline(depth: settings.depth, duration: settings.duration,
+                           dampingRatio: settings.dampingRatio, width: width),
+                  width: width, interrupting: previous)
+    }
+
+    /// A scroll's. Full depth needs a working area's width of `travel`, so a reveal that nudges the
+    /// strip a few points barely pulls back. The timeline follows the scroll spring's period, so
+    /// retuning the scroll carries the pop along with it.
+    public init(scrolling travel: Double, settings: PinchSettings, under scroll: SpringParams,
+                width: Double, interrupting previous: Pinch?) {
+        let depth = settings.scrollDepth * min(abs(travel) / max(width, 1), 1)
+        let period = SpringParams.smooth.naturalFrequency / max(scroll.naturalFrequency, 1e-6)
+        self.init(Timeline(depth: depth, duration: Pinch.scrollDuration * period,
+                           dampingRatio: settings.dampingRatio, width: width),
+                  width: width, interrupting: previous)
+    }
+
+    public mutating func advance(by dt: Double) {
+        elapsed += dt
+        if !popped, elapsed >= timeline.popAt {
+            popped = true
+            scale.params = timeline.pop
+            scale.retarget(to: 1)
+        }
+        scale.advance(by: dt)
+    }
+
+    public var isSettled: Bool {
+        popped
+            && abs(scale.current - 1) * halfWidth <= Motion.settleEpsilon
+            && abs(scale.velocity) * halfWidth <= Motion.settleVelocityEpsilon
+    }
+}
+
+/// A workspace switch's cross-fade, run beside its pinch. Every workspace the cover draws has a
+/// **presence**, `0…1`, which is what its windows are drawn at; a window moving between the two
+/// workspaces is drawn whole.
+public struct Dissolve: Sendable, Equatable, Codable {
+    public let arriving: WorkspaceName
+    /// `0`, unless a switch back caught it on its way out.
+    private let arrivingFrom: Double
+    private let outgoing: [WorkspaceName: Double]
+    /// Windows the edit moved from the workspace being left onto the one arriving. They travel under
+    /// their own displacement rather than dissolving with either.
+    public let movers: Set<WindowId>
+    let fadeOut: Span
+    let fadeIn: Span
+    private var elapsed: Double = 0
+
+    static let fadeStart = 0.04
+    static let fadeOutLength = 0.10
+    static let fadeInLength = 0.12
 
     struct Span: Sendable, Equatable, Codable {
         let start: Double
@@ -87,10 +143,9 @@ public struct Pinch: Sendable, Equatable, Codable {
         }
     }
 
-    /// One landing on a pinch in flight carries every presence and the scale on, so 1→2→3 or 1→2→1
-    /// never jumps.
+    /// One landing on a dissolve in flight carries every presence on, so 1→2→3 or 1→2→1 never jumps.
     init(from leaving: WorkspaceName, to arriving: WorkspaceName, movers: Set<WindowId>,
-         width: Double, settings: PinchSettings, interrupting previous: Pinch?) {
+         settings: PinchSettings, interrupting previous: Dissolve?) {
         let presence = { (name: WorkspaceName) -> Double in
             previous?.presence(of: name) ?? (name == leaving ? 1 : 0)
         }
@@ -104,35 +159,24 @@ public struct Pinch: Sendable, Equatable, Codable {
         self.arrivingFrom = presence(arriving)
         self.outgoing = outgoing
         self.movers = movers
-        self.halfWidth = width / 2
-        self.timeline = Timeline(settings, width: width)
-        var scale = previous?.scale ?? Animator(value: 1)
-        scale.params = timeline.shrink
-        scale.retarget(to: timeline.floor)
-        self.scale = scale
+        // **`overlap` moves the fade out and never the fade in**: from ending where the fade in starts
+        // to starting where it ends, so the arriving workspace enters the same way at every overlap.
+        let k = settings.duration / Pinch.referenceDuration
+        let overlap = min(max(settings.overlap, 0), 1)
+        fadeIn = Span(start: (Self.fadeStart + Self.fadeOutLength) * k, length: Self.fadeInLength * k)
+        fadeOut = Span(start: (Self.fadeStart + (Self.fadeOutLength + Self.fadeInLength) * overlap) * k,
+                       length: Self.fadeOutLength * k)
     }
 
-    mutating func advance(by dt: Double) {
-        elapsed += dt
-        if !popped, elapsed >= timeline.popAt {
-            popped = true
-            scale.params = timeline.pop
-            scale.retarget(to: 1)
-        }
-        scale.advance(by: dt)
-    }
+    mutating func advance(by dt: Double) { elapsed += dt }
 
     public func presence(of name: WorkspaceName) -> Double {
         if name == arriving {
-            return arrivingFrom + (1 - arrivingFrom) * timeline.fadeIn.ramp(at: elapsed)
+            return arrivingFrom + (1 - arrivingFrom) * fadeIn.ramp(at: elapsed)
         }
         guard let from = outgoing[name] else { return 0 }
-        return from * (1 - timeline.fadeOut.ramp(at: elapsed))
+        return from * (1 - fadeOut.ramp(at: elapsed))
     }
 
-    var isSettled: Bool {
-        popped && elapsed >= max(timeline.fadeIn.end, timeline.fadeOut.end)
-            && abs(scale.current - 1) * halfWidth <= Motion.settleEpsilon
-            && abs(scale.velocity) * halfWidth <= Motion.settleVelocityEpsilon
-    }
+    var isSettled: Bool { elapsed >= max(fadeIn.end, fadeOut.end) }
 }

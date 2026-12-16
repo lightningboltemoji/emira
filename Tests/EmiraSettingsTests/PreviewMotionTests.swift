@@ -269,4 +269,57 @@ import EmiraMotion
         let target = try #require(after.frames[WindowId(22)])
         #expect(abs(landed.x - target.center.x) < 0.5)
     }
+
+    // A scroll's pinch
+
+    static func scrolling(_ config: Config) throws -> (before: PreviewState, after: PreviewState) {
+        let take = try #require(Catalog.take(for: "animation.pinch.scroll-depth", config: config))
+        func state(_ t: Double) -> PreviewState {
+            PreviewModel.state(of: take, at: t, config: config, workingArea: workingArea)
+        }
+        let beat = try #require(take.beats.map(\.0).first { state($0 - 0.1).scrollOffset
+                                                             != state($0 + 0.01).scrollOffset },
+                                "no beat in the take scrolls")
+        return (state(beat - 0.1), state(beat + 0.01))
+    }
+
+    @Test func aScrollPullsTheStripBackAndPopsItHome() throws {
+        var config = Config()
+        config.pinch.scrollDepth = 40
+        let (before, after) = try Self.scrolling(config)
+        var motion = PreviewMotion()
+        motion.snap(to: before)
+        motion.retarget(to: after, springs: PreviewSprings(config))
+        #expect(motion.pinch != nil)
+        var lowest = 1.0
+        for _ in 0..<120 {
+            motion.advance(by: 1.0 / 120)
+            lowest = min(lowest, motion.scale)
+        }
+        #expect(lowest < 1 - 0.5 * 2 * 40 * 0.5 / Self.workingArea.width, "it barely pulled back: \(lowest)")
+        #expect(motion.isSettled())
+        motion.prune()
+        #expect(motion.scale == 1)
+    }
+
+    @Test func withNoScrollDepthTheMockStaysFlat() throws {
+        let (before, after) = try Self.scrolling(Config())
+        var motion = PreviewMotion()
+        motion.snap(to: before)
+        motion.retarget(to: after, springs: PreviewSprings(Config()))
+        #expect(motion.pinch == nil)
+    }
+
+    /// As on the desktop, a glide aims by another path.
+    @Test func aGlideDoesNotPinch() throws {
+        var config = HandTravelTests.config()
+        config.pinch.scrollDepth = 40
+        let hand = try HandTravelTests.swipe(config, at: 1.6)
+        let glide = try HandTravelTests.swipe(config, at: 2.0)
+        #expect(glide.travel == .glide)
+        var motion = PreviewMotion()
+        motion.snap(to: hand)
+        motion.retarget(to: glide, springs: PreviewSprings(config))
+        #expect(motion.pinch == nil)
+    }
 }

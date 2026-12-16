@@ -6,18 +6,20 @@ public struct PreviewSprings: Sendable, Equatable {
     public var resize: SpringParams
     public var movement: SpringParams
     public var glide: SpringParams
+    public var pinch: PinchSettings
 
     public init(scroll: SpringParams, resize: SpringParams, movement: SpringParams,
-                glide: SpringParams) {
+                glide: SpringParams, pinch: PinchSettings = PinchSettings()) {
         self.scroll = scroll
         self.resize = resize
         self.movement = movement
         self.glide = glide
+        self.pinch = pinch
     }
 
     public init(_ config: Config) {
         self.init(scroll: config.scrollSpring, resize: config.resizeSpring,
-                  movement: config.moveSpring, glide: config.glideSpring)
+                  movement: config.moveSpring, glide: config.glideSpring, pinch: config.pinch)
     }
 }
 
@@ -45,12 +47,19 @@ public struct PreviewMotion: Sendable, Equatable {
     public private(set) var panels: [GuideStyle: RectAnimator] = [:]
     private var placedPanels: [GuideStyle: Rect] = [:]
 
+    /// A scroll's, the daemon's own. Its travel is the beat's, since a take's beats land at rest.
+    public private(set) var pinch: Pinch?
+
+    /// The strip's, about the display's centre.
+    public var scale: Double { pinch?.scale.current ?? 1 }
+
     public init() {}
 
     public mutating func snap(to state: PreviewState) {
         windows = [:]
         pending = [:]
         panels = [:]
+        pinch = nil
         placed = state.frames
         placedPanels = state.panels
         placedOffset = state.scrollOffset
@@ -70,6 +79,14 @@ public struct PreviewMotion: Sendable, Equatable {
         }
 
         let scrolled = placedOffset.map { $0 != state.scrollOffset } ?? false
+        // A glide doesn't pinch, as on the desktop.
+        if scrolled, state.travel == .springs, let was = placedOffset {
+            let travel = abs(state.scrollOffset - was)
+            if springs.pinch.scrollDepth > 0 || pinch != nil {
+                pinch = Pinch(scrolling: travel, settings: springs.pinch, under: springs.scroll,
+                              width: state.workingArea.width, interrupting: pinch)
+            }
+        }
         for (id, after) in state.frames {
             guard let before = placed[id] else { continue }
             let delta = before.delta(from: after)
@@ -130,6 +147,7 @@ public struct PreviewMotion: Sendable, Equatable {
             if pending[id]!.wait <= 0 { pending.removeValue(forKey: id) }
         }
         for style in panels.keys { panels[style]?.advance(by: dt) }
+        pinch?.advance(by: dt)
     }
 
     public func guides(of state: PreviewState) -> [GuideFrame] {
@@ -153,12 +171,14 @@ public struct PreviewMotion: Sendable, Equatable {
                                                         velocityEpsilon: velocityEpsilon) }
             && panels.values.allSatisfy { $0.isSettled(epsilon: epsilon,
                                                       velocityEpsilon: velocityEpsilon) }
+            && pinch?.isSettled ?? true
     }
 
     public mutating func prune(epsilon: Double = 0.5, velocityEpsilon: Double = 0.5) {
         windows = windows.filter {
             !$0.value.isSettled(epsilon: epsilon, velocityEpsilon: velocityEpsilon)
         }
+        if pinch?.isSettled == true { pinch = nil }
     }
 }
 

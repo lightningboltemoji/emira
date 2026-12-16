@@ -1466,15 +1466,15 @@ public enum Engine {
             ? start : strip.clampScrollOffset(start, metrics: metrics))
     }
 
-    /// Bottom to top: a pinch's arriving workspace over the leaving one, then the elevated window.
+    /// Bottom to top: a dissolve's arriving workspace over the leaving one, then the elevated window.
     /// Appended wherever the order can change.
     private static func elevationEffects(_ s: State, on monitor: MonitorId) -> [Effect] {
         guard let session = s.motion.transition(of: monitor) else { return [] }
         let top = session.elevatedLayer
         var layers: [LayerId] = []
-        if let pinch = session.pinch {
+        if let dissolve = session.dissolve {
             layers = session.bindings.filter {
-                s.workspaces.workspace(of: $0.window) == pinch.arriving && $0.layer != top
+                s.workspaces.workspace(of: $0.window) == dissolve.arriving && $0.layer != top
             }.map(\.layer)
         }
         if let top { layers.append(top) }
@@ -1950,13 +1950,18 @@ public enum Engine {
     }
 
     /// Both paths bump the display's `retargetGeneration`, so a redirect re-arms its hold timer either
-    /// way.
+    /// way. The one place a scroll pinches: a lift's glide and a drained sample aim by other paths, and
+    /// a strip scaling under the fingers would no longer follow them.
     private static func aimViewport(_ s: inout State, at end: Double, on monitor: MonitorId) {
-        if s.config.transitionMode.animates {
-            s.motion.retargetViewport(to: end, on: monitor)
-        } else {
-            s.motion.snapViewport(to: end, on: monitor)
+        guard s.config.transitionMode.animates else { return s.motion.snapViewport(to: end, on: monitor) }
+        let offset = s.motion.offset(of: monitor)
+        // Travel is measured from where the strip is, so a press mid-flight pulls back for what's left.
+        // An aim at the destination already held is no new scroll, and restarting would delay the pop.
+        if !approximatelyEqualScalar(end, offset.target), let metrics = s.metrics(of: monitor) {
+            s.motion.beginScrollPinch(travel: abs(end - offset.current), width: metrics.workingArea.width,
+                                      settings: s.config.pinch, under: s.config.scrollSpring, on: monitor)
         }
+        s.motion.retargetViewport(to: end, on: monitor)
     }
 
     /// The recorded size decides whether a kept still may stand in.
@@ -2387,20 +2392,22 @@ public enum Engine {
                                            widths: s.motion.currentColumnWidths) else { continue }
             frames[id] = frame
         }
-        // A cover still capturing has no layers to scale.
-        guard let pinch = session.pinch, !session.bindings.isEmpty else {
-            return session.bindings.map { binding in
+        // A cover still capturing has no layers to scale. The shell scales the whole strip.
+        guard !session.bindings.isEmpty else { return [] }
+        var effects: [Effect] = session.pinch.map { [.setCoverScale(monitor, $0.scale.current)] } ?? []
+        guard let dissolve = session.dissolve else {
+            return effects + session.bindings.map { binding in
                 guard let frame = frames[binding.window] else { return .hideLayer(binding.layer) }
                 return .setLayerFrame(binding.layer,
                                       frame.displaced(by: s.motion.displacement(of: binding.window)))
             }
         }
-        // A pinch draws every workspace still present where it stands on screen — at its remembered
-        // scroll, against this display, whichever display holds it now — and each at its presence. The
-        // shell scales the whole strip; a mover keeps its displacement and is drawn whole.
+        // A dissolve draws every workspace still present where it stands on screen — at its remembered
+        // scroll, against this display, whichever display holds it now — and each at its presence. A
+        // mover keeps its displacement and is drawn whole.
         var standing: [WorkspaceName: [WindowId: Rect]] = [:]
         func frame(of id: WindowId, on home: WorkspaceName?) -> Rect? {
-            guard let home, home != shown, pinch.presence(of: home) > 0 else { return frames[id] }
+            guard let home, home != shown, dissolve.presence(of: home) > 0 else { return frames[id] }
             if standing[home] == nil {
                 standing[home] = s.workspaces[home].naturalFrames(
                     scrollOffset: s.workspaces[scrollOffsetOf: home], metrics: metrics,
@@ -2408,14 +2415,14 @@ public enum Engine {
             }
             return standing[home]?[id]
         }
-        var effects: [Effect] = [.setCoverScale(monitor, pinch.scale.current)]
         for binding in session.bindings {
             let home = s.workspaces.workspace(of: binding.window)
             guard let rect = frame(of: binding.window, on: home) else {
                 effects.append(.hideLayer(binding.layer))
                 continue
             }
-            let presence = pinch.movers.contains(binding.window) ? 1 : home.map(pinch.presence(of:)) ?? 1
+            let presence = dissolve.movers.contains(binding.window) ? 1
+                : home.map(dissolve.presence(of:)) ?? 1
             effects += [.setLayerFrame(binding.layer,
                                        rect.displaced(by: s.motion.displacement(of: binding.window))),
                         .setLayerOpacity(binding.layer, presence)]

@@ -237,9 +237,13 @@ import Testing
         config.pinch = PinchSettings(depth: 40, duration: 0.8, overlap: 0.5, dampingRatio: 0.9)
         let s = twoWorkspaces(config)
         let (next, _) = Engine.reduce(s, .command(.focusWorkspace(.name(other))))
-        let pinch = try #require(next.motion.transition(of: display)?.pinch)
+        let session = try #require(next.motion.transition(of: display))
         let width = try #require(next.metrics(of: display)).workingArea.width
-        #expect(pinch.timeline == Pinch.Timeline(config.pinch, width: width))
+        #expect(session.pinch?.timeline
+                == Pinch(switching: config.pinch, width: width, interrupting: nil).timeline)
+        let dissolve = try #require(session.dissolve)
+        #expect(dissolve.fadeIn == Dissolve(from: home, to: other, movers: [], settings: config.pinch,
+                                             interrupting: nil).fadeIn)
     }
 
     /// A pinch that changed course halfway would jump.

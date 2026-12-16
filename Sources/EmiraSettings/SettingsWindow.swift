@@ -306,7 +306,7 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
 
     private func draw(_ state: PreviewState, smeared: Bool = true) {
         stage?.desktop.render(scene: state.scene, frames: motion.frames(of: state),
-                              targets: state.frames, camera: camera.current,
+                              targets: state.frames, camera: camera.current, scale: motion.scale,
                               pointer: state.pointer, cursor: state.scene.pointer,
                               showsPointer: state.isPointerShown,
                               animation: draft.config.windowAnimation,

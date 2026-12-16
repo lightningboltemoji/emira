@@ -691,12 +691,12 @@ public enum ConfigSchema {
     private static let pinch: [Setting] = [
         Setting("animation.pinch.depth", \.pinch.depth, .number(atLeast: 0, unit: .points),
                 label: "Pinch depth",
-                help: "Points each side edge travels in at the bottom of a pinch; 0 dissolves in place.",
+                help: "Points each side edge travels in at the bottom of a workspace switch; 0 dissolves in place.",
                 section: .animation, advanced: true),
 
         Setting("animation.pinch.duration", \.pinch.duration, .number(greaterThan: 0, unit: .seconds),
                 label: "Pinch duration",
-                help: "Seconds the whole pinch is stretched to; hold-timeout still bounds it, so raise both together.",
+                help: "Seconds a switch's pinch is stretched to; hold-timeout bounds it, so raise both together.",
                 section: .animation, advanced: true),
 
         Setting("animation.pinch.overlap", \.pinch.overlap, .number(atLeast: 0, unit: .bare),
@@ -707,6 +707,12 @@ public enum ConfigSchema {
         Setting("animation.pinch.damping-ratio", \.pinch.dampingRatio, .number(atLeast: 0, unit: .bare),
                 label: "Pinch damping ratio",
                 help: "ζ for the pop back to full size — 1 settles without overshoot, less overshoots.",
+                section: .animation, advanced: true),
+
+        Setting("animation.pinch.scroll-depth", \.pinch.scrollDepth, .number(atLeast: 0, unit: .points),
+                label: "Scroll pinch depth",
+                help: "Points each side edge travels in on a scroll of a screen's width, less on a shorter one; "
+                    + "0 keeps scrolls flat. Paced by the scroll spring, under either workspace switch.",
                 section: .animation, advanced: true),
     ]
 

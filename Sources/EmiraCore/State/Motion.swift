@@ -56,6 +56,8 @@ public struct TransitionSession: Sendable, Equatable, Codable {
     public private(set) var focusedWindow: WindowId?
 
     public internal(set) var pinch: Pinch?
+    /// A workspace switch's alone.
+    public internal(set) var dissolve: Dissolve?
 
     init(windows: [WindowId], elevated: WindowId? = nil) {
         self.phase = .capturing
@@ -165,6 +167,13 @@ public struct TransitionSession: Sendable, Equatable, Codable {
     public func layerId(for id: WindowId) -> LayerId? { layerIds[id] }
 
     public var elevatedLayer: LayerId? { elevated.flatMap { layerIds[$0] } }
+
+    mutating func advancePinch(by dt: Double) {
+        pinch?.advance(by: dt)
+        dissolve?.advance(by: dt)
+    }
+
+    var isPinchSettled: Bool { (pinch?.isSettled ?? true) && (dissolve?.isSettled ?? true) }
 }
 
 public struct Viewport: Sendable, Equatable, Codable {
@@ -280,7 +289,7 @@ public struct Motion: Sendable, Equatable, Codable {
         for id in monitors {
             withViewport(id) {
                 $0.offset.advance(by: dt)
-                $0.transition?.pinch?.advance(by: dt)
+                $0.transition?.advancePinch(by: dt)
             }
         }
         for id in contents.windows { windowAnimators[id]?.advance(by: dt) }
@@ -301,7 +310,7 @@ public struct Motion: Sendable, Equatable, Codable {
 
     public func isSettled(on id: MonitorId, holding contents: MonitorContents) -> Bool {
         Self.arrived(offset(of: id))
-            && (transition(of: id)?.pinch?.isSettled ?? true)
+            && (transition(of: id)?.isPinchSettled ?? true)
             && contents.windows.allSatisfy { windowAnimators[$0].map(Self.arrived) ?? true }
             && contents.columns.allSatisfy { columnWidths[$0].map(Self.arrived) ?? true }
     }
@@ -309,7 +318,7 @@ public struct Motion: Sendable, Equatable, Codable {
     /// The frame clock's question, asked across every display since there's one clock.
     public var isSettled: Bool {
         viewports.values.allSatisfy {
-            Self.arrived($0.offset) && ($0.transition?.pinch?.isSettled ?? true)
+            Self.arrived($0.offset) && ($0.transition?.isPinchSettled ?? true)
         }
             && windowAnimators.values.allSatisfy(Self.arrived)
             && columnWidths.values.allSatisfy(Self.arrived)
@@ -483,8 +492,22 @@ public struct Motion: Sendable, Equatable, Codable {
         withViewport(id) {
             guard var session = $0.transition else { return }
             $0.retargetGeneration &+= 1
-            session.pinch = Pinch(from: leaving, to: arriving, movers: movers, width: width,
-                                  settings: settings, interrupting: session.pinch)
+            session.pinch = Pinch(switching: settings, width: width, interrupting: session.pinch)
+            session.dissolve = Dissolve(from: leaving, to: arriving, movers: movers, settings: settings,
+                                        interrupting: session.dissolve)
+            $0.transition = session
+        }
+    }
+
+    /// Leaves a switch's pinch alone: a scroll inside it is already pulled back, and a shallower pinch
+    /// would cut the switch short.
+    public mutating func beginScrollPinch(travel: Double, width: Double, settings: PinchSettings,
+                                          under scroll: SpringParams, on id: MonitorId?) {
+        withViewport(id) {
+            guard var session = $0.transition, session.dissolve == nil,
+                  (settings.scrollDepth > 0 && travel > 0) || session.pinch != nil else { return }
+            session.pinch = Pinch(scrolling: travel, settings: settings, under: scroll, width: width,
+                                  interrupting: session.pinch)
             $0.transition = session
         }
     }

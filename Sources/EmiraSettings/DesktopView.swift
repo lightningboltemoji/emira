@@ -11,6 +11,9 @@ final class DesktopView: NSView {
     /// The display's rounded edge, and the clip the camera moves inside.
     private let ground = CALayer()
     private let paper = CALayer()
+    /// The cover's strip: the tiled panes, clipped to the display and scaled about its centre, as a
+    /// pinch scales the cover. A float is no part of the strip, so it stays outside, unscaled.
+    private let strip = CALayer()
     private let menuBar: MockMenuBar
     private let pointer = CAShapeLayer()
     private var guides: [GuideStyle: any GuideRenderer]
@@ -90,6 +93,9 @@ final class DesktopView: NSView {
 
         ground.addSublayer(menuBar.layer)
 
+        strip.masksToBounds = true
+        ground.addSublayer(strip)
+
         // By rank, not insertion order: panes are added as their windows appear, so anything added now
         // would end up under them.
         mark.zPosition = 5
@@ -150,7 +156,7 @@ final class DesktopView: NSView {
         for renderer in guides.values { renderer.layer.removeFromSuperlayer() }
         guides = Self.renderers(contentsScale: backingScale)
         adoptGuides()
-        for layer in [monitor, ground, paper, mark, pointer as CALayer] {
+        for layer in [monitor, ground, paper, strip, mark, pointer as CALayer] {
             layer.contentsScale = backingScale
         }
         placedBand = .zero
@@ -161,6 +167,9 @@ final class DesktopView: NSView {
     /// The bar's contents are re-measured only when the band changes shape, not on every frame of a pan.
     private func layoutChrome() {
         paper.frame = framing.mock(projection.displayFrame)
+        // Bounds and position rather than a frame, which a scaled layer can't take.
+        strip.bounds = CGRect(origin: .zero, size: paper.frame.size)
+        strip.position = CGPoint(x: paper.frame.midX, y: paper.frame.midY)
 
         let band = CGFloat(framing.menuBandHeight)
         let width = paper.frame.width
@@ -192,9 +201,9 @@ final class DesktopView: NSView {
     /// `targets` are where the layout puts each window, with nothing in flight: what says a pane has
     /// arrived and its still can be retaken.
     func render(scene: Scene, frames: [WindowId: Rect], targets: [WindowId: Rect],
-                camera: Rect, pointer location: Point? = nil, cursor: MockPointer? = nil,
-                showsPointer: Bool = true, animation: WindowAnimation = .stretch,
-                motionBlur: MotionBlur = .off,
+                camera: Rect, scale: Double = 1, pointer location: Point? = nil,
+                cursor: MockPointer? = nil, showsPointer: Bool = true,
+                animation: WindowAnimation = .stretch, motionBlur: MotionBlur = .off,
                 raised: WindowId? = nil, showsFocus: Bool = true,
                 guides: [GuideFrame] = [], mark drawn: Mark.Drawn? = nil) {
         CATransaction.begin()
@@ -203,12 +212,16 @@ final class DesktopView: NSView {
 
         framing = projection.looking(at: camera)
         layoutChrome()
+        strip.transform = CATransform3DMakeScale(scale, scale, 1)
 
         reconcile(scene)
         for window in scene.windows {
             guard let frame = frames[window.id], let pane = panes[window.id] else { continue }
             capture(pane, drawn: frame.size, target: targets[window.id]?.size)
-            pane.place(framing.mock(frame),
+            let mock = framing.mock(frame)
+            let local = scene.isFloat(window.id)
+                ? mock : mock.offsetBy(dx: -paper.frame.minX, dy: -paper.frame.minY)
+            pane.place(local,
                        focused: showsFocus && window.id == scene.focus, projection: framing,
                        animation: animation, blur: motionBlur)
             // A dragged edge grows across a neighbour that hasn't moved, so its window is raised.
@@ -427,10 +440,11 @@ final class DesktopView: NSView {
         for id in Set(panes.keys).subtracting(live) {
             panes.removeValue(forKey: id)?.layer.removeFromSuperlayer()
         }
-        for window in scene.windows where panes[window.id] == nil {
-            let pane = PaneLayer(role: window.role, scale: backingScale)
+        for window in scene.windows {
+            let pane = panes[window.id] ?? PaneLayer(role: window.role, scale: backingScale)
             panes[window.id] = pane
-            ground.addSublayer(pane.layer)
+            let parent = scene.isFloat(window.id) ? ground : strip
+            if pane.layer.superlayer !== parent { parent.addSublayer(pane.layer) }
         }
     }
 }
