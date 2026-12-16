@@ -22,10 +22,9 @@ CI runs `make build` and `make test` on every pull request and before every rele
 
 The suite can't see the window server: whether a cover composed before a teleport, what an app does with a size it dislikes, whether a cover is pixel-identical at both ends of a transition, how motion feels. Those need the daemon running.
 
-Run it in the Tart VM with the `macos-vm-testing` skill (`vmt`), never on the host: the daemon takes over every window on the machine, and synthetic input lands in the user's session.
+Run it in the Tart VM with the `tart-vm` skill, never on the host: the daemon takes over every window on the machine, and synthetic input lands in the user's session.
 
-- `tart list` and use the running VM. If none is running, ask; don't start one. Run `vmt setup <vm>` after each guest boot.
-- Time things on a release build: `swift build -c release`, then `vmt push <vm> .build/release/emira-daemon .build/release/emira`, and `vmt start <vm> emira /tmp/vmt/emira-daemon`. Started that way it inherits the guest agent's grants, and its stderr (every command, key press, capture batch, and each transition's frames, fps and capture head) goes to the log `vmt log` reads. Launched as a bundled app, its stderr goes nowhere.
+- Time things on a release build: `swift build -c release`, then `rsync` `.build/release/emira-daemon` and `.build/release/emira` to the guest's `/tmp/`, and start it over ssh: `nohup /tmp/emira-daemon >/tmp/emira.log 2>&1 </dev/null &`. Started that way it has ssh's grants, and its stderr (every command, key press, capture batch, and each transition's frames, fps and capture head) goes to that log. Launched as a bundled app, its stderr goes nowhere.
 - Stop it with SIGTERM or SIGINT, which hand every window back. A killed daemon leaves its parked windows as nubs in a corner.
 - Nothing about workspaces survives a restart. Stage a desktop with `emira debug move <window-id|bundle-id> <workspace>`, which doesn't animate, and confirm it with `emira debug`.
 - Read state rather than pixels where you can: `emira debug` for the core's state, `emira watch` for what a bar sees, `emira watch presentation` for where each cover draws each window, frame by frame.
