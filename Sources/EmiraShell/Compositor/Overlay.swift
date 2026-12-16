@@ -68,7 +68,8 @@ public final class Overlay: NSObject {
 
         strip = CALayer()
         strip.frame = CGRect(origin: .zero, size: frame.size)
-        strip.masksToBounds = true
+        // Unclipped: its bounds scale with a pinch, and what the pinch pulls in past the display's
+        // edges is strip too. `host` clips to the display.
         strip.contentsScale = screen.backingScaleFactor
         host.addSublayer(strip)
 
