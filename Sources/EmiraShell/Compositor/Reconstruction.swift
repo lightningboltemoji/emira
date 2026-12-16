@@ -278,8 +278,14 @@ public final class Reconstruction: CoverSurface {
         cover.root.shadowPath = Self.shadowPath(for: frame.size, radius: clip.cornerRadius)
     }
 
+    /// Its own transaction, since the dismissal calls it outside the frame's: a sublayer removed with
+    /// actions on fades the strip out for a quarter second, and a cover raised inside that shows the
+    /// last one's stand-ins frozen over its own.
     private func discardLayers() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for layer in layers.values { layer.pad.layer.removeFromSuperlayer() }
+        CATransaction.commit()
         layers.removeAll()
         bindings.removeAll()
         placed.removeAll()
