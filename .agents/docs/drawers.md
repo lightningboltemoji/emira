@@ -16,7 +16,7 @@ A drawer is a name and at most one window, held off every workspace until it's s
 - **The rectangle** is the working area less the drawer's padding; pins and outer gaps play no part, and the drawer stands over both. Padding past the axis gives way in proportion, keeping 100 points.
 - **An app that refuses the size** is centred on the rectangle at the size it insists on, read through `World.corrections` like any refusal, so it isn't asked again until the rectangle changes.
 - **A drawer's window is placed by emira**: a hand resize or an app moving its own window is put back once it goes still, and a drag dropped on another display moves the open drawer there.
-- **Closed, it's parked** after every strip, in the one park run, keeping the size it has, since a nub mustn't ask an app to resize. So the next opening's picture already fits, except the first.
+- **Closed, it's parked** after every strip, in the one park run, at its drawer's size on the acting display, where it will next open, so the opening's picture already fits. An app that refuses that size at its nub is asked again at the opening.
 
 ## Motion
 

@@ -3136,7 +3136,8 @@ public enum Engine {
             }
         }
         // A drawer's window is on no strip either: in its drawer while open, and parked after every
-        // strip while closed, keeping the size it has so a nub never asks an app to resize.
+        // strip while closed, at its drawer's size on the acting display, where it will next open, so
+        // the opening's picture already fits.
         let lot = ParkingLot(among: s.world.monitors)
         for (name, id) in s.world.drawers.sorted(by: { $0.key < $1.key }) {
             guard let window = s.world.windows[id], !window.isMinimized, !s.world.isAppHidden(of: id),
@@ -3150,7 +3151,8 @@ public enum Engine {
             } else if let lot {
                 let ordinal = lot.ordinal(atLeast: cursor, clearing: s.world.parkFloors[id] ?? 0)
                 cursor = ordinal + 1
-                target = lot.slot(ordinal: ordinal, size: window.frame.size).rounded()
+                let size = s.monitors.focused.flatMap { s.drawerTarget(name, id, on: $0)?.size }
+                target = lot.slot(ordinal: ordinal, size: size ?? window.frame.size).rounded()
                 question = nil
             } else {
                 continue

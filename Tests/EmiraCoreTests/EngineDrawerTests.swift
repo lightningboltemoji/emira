@@ -57,6 +57,27 @@ import Testing
         #expect(!s.world.isOnScreen(WindowId(3)))
     }
 
+    @Test func aWindowGoingIntoADrawerIsParkedAtTheSizeItOpensAt() {
+        // Met at launch at 200 × 200, and moved in from a half-width column.
+        #expect(Self.world().world.windows[WindowId(3)]?.frame.size == Self.rect.size)
+        let s = EngineFix.world(2, config: EngineFix.halfWidth)
+        let (after, fx) = Self.command(s, .moveIntoDrawer("notes"))
+        let (settled, all) = EngineFix.settleRecording(after, fx)
+        #expect(EngineFix.placement(of: WindowId(2), in: all)?.size == Self.rect.size)
+        #expect(settled.world.windows[WindowId(2)]?.frame.size == Self.rect.size)
+    }
+
+    @Test func aSizeTheAppRefusedInItsDrawerIsTheSizeItIsParkedAt() {
+        let s = Self.opened()
+        let actual = Rect(x: 100, y: 80, width: 900, height: 700)
+        var (after, fx) = Self.reduce(s, .placementCorrected(WindowId(3), requested: Self.rect,
+                                                             actual: actual))
+        after = Self.reduce(EngineFix.settle(after, fx), .axLanded(WindowId(3))).0
+        (after, fx) = Self.command(after, .toggleDrawer(Self.music))
+        let settled = EngineFix.settle(after, fx)
+        #expect(settled.world.parkedSlots[WindowId(3)]?.size == actual.size)
+    }
+
     @Test func anOccupiedDrawerLeavesASecondWindowToTheStrip() {
         let s = Self.world()
         let second = EngineFix.snapshot(4, bundle: Self.spotify)
@@ -730,6 +751,17 @@ import Testing
         let (after, _) = Engine.reduce(s, .pointerEntered(WindowId(2)))
         #expect(after.openDrawer == nil)
         #expect(after.world.focusedWindow == WindowId(2))
+    }
+
+    @Test func aClosedDrawersWindowIsSizedForTheActingDisplay() {
+        let wide = MonitorInfo(id: Self.right, frame: Rect(x: 1000, y: 0, width: 1600, height: 1000))
+        var s = Self.desktop()
+        (s, _) = Engine.reduce(s, .screensChanged([Self.infos[0], wide]))
+        s = EngineFix.settle(s)
+        #expect(s.world.parkedSlots[WindowId(3)]?.size == Size(width: 800, height: 640))
+        s = MonitorCommandTests.run(s, .focusMonitor(.direction(.right)))
+        s = EngineFix.settle(s)
+        #expect(s.world.parkedSlots[WindowId(3)]?.size == Size(width: 1280, height: 800))
     }
 
     @Test func itsDisplayLeavingClosesItWithoutAFocusReturn() {
