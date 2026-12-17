@@ -23,6 +23,10 @@ public enum RequestRouter {
             return presentation.snapshot()
 
         default:
+            // Asked of the state the command would reduce against: none runs in between.
+            if let reason = Engine.refusal(of: request.command, in: runtime.state) {
+                return .failed(.refused(reason))
+            }
             runtime.sink(.command(request.command))
             return .ok
         }

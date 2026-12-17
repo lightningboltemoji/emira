@@ -242,6 +242,29 @@ lowercase = true
 # Must be at least 0.
 max-columns = 0
 
+[drawers]
+
+# How far an open drawer stands from the top of the working area.
+# 1 or less is a fraction of that side's axis, anything larger is points, must be at least 0.
+padding-top = 0.1
+
+# How far an open drawer stands from the left of the working area.
+# 1 or less is a fraction of that side's axis, anything larger is points, must be at least 0.
+padding-left = 0.1
+
+# How far an open drawer stands from the bottom of the working area.
+# 1 or less is a fraction of that side's axis, anything larger is points, must be at least 0.
+padding-bottom = 0.1
+
+# How far an open drawer stands from the right of the working area.
+# 1 or less is a fraction of that side's axis, anything larger is points, must be at least 0.
+padding-right = 0.1
+
+# How opaque the windows under an open drawer look; 1 adds nothing to their unfocused veil, and
+# below it the stronger of the two applies.
+# Must be at least 0.
+backdrop-opacity = 1
+
 # The one open table: its names are chords you invent, and its values are commands spelled exactly
 # as the CLI spells them. Nothing is bound by default — registering a hotkey takes that chord from
 # every other app on the machine, which is also why `exec` is in the vocabulary: emira has to be
@@ -294,6 +317,14 @@ smaller-than-focused = 0.2
 from-focused-app = true
 float = true
 
+# Or put a window in a drawer: off every workspace, until a key opens it over the strip. Only an empty
+# drawer takes it, so a second window of the app arrives as it would without this line; drawer and
+# float may both be set, and float then decides what that second window is.
+[[window-rules]]
+
+app-id = "com.spotify.client"
+drawer = "music"
+
 # Or on what macOS says a window is: standard, dialog, sheet, panel, popover or other. Floating a kind
 # the taxonomy already floats is choosing it, and a float you chose is drawn back over your work when
 # something buries it — a background app's dialog included.
@@ -318,3 +349,17 @@ outer-gap = 8
 # …or a regular expression over that name, in a 'literal string' as a window rule's is.
 name-regex = '^DELL '
 outer-gap-top = 0
+
+# A drawer shaped differently from the rest. A drawer is a name and at most one window, held off
+# every workspace until it's opened over the strip; any name works, and a window rule or
+# `move-to-drawer` fills it. One block per drawer that disagrees with [drawers], setting only what it
+# disagrees about, spelled as [drawers] spells it. Where two blocks name the same drawer, the later
+# one wins key by key.
+[[drawer]]
+
+name = "music"
+# A panel down the right-hand side, 45% of the working area wide.
+padding-left = 0.55
+padding-top = 0.05
+padding-bottom = 0.05
+padding-right = 0.02

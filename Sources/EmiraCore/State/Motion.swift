@@ -101,14 +101,21 @@ public struct TransitionSession: Sendable, Equatable, Codable {
     }
 
     /// A pin already asked about is asked again if `over` grew: its answer covers only what it was
-    /// asked about.
-    mutating func requirePin(_ pin: WindowId, over windows: [WindowId]) {
-        clearance.formUnion(windows)
+    /// asked about. `holdingFocus` keeps the owed focus owed until `windows` land, which only windows
+    /// on their way into the band will.
+    mutating func requirePin(_ pin: WindowId, over windows: [WindowId], holdingFocus: Bool = true) {
+        if holdingFocus { clearance.formUnion(windows) }
         let known = atRisk[pin, default: []]
         atRisk[pin] = known.union(windows)
         guard !pendingPins.contains(pin) else { return }
         if askingPin == pin, known.isSuperset(of: windows) { return }
         pendingPins.append(pin)
+    }
+
+    /// Focus owed on this display waits for `window` to land: a drawer handing focus back mustn't bring
+    /// the strip forward over its window before it's parked.
+    mutating func holdFocus(until window: WindowId) {
+        clearance.insert(window)
     }
 
     mutating func nextPinToConfirm() -> (pin: WindowId, over: Set<WindowId>)? {
@@ -619,9 +626,15 @@ public struct Motion: Sendable, Equatable, Codable {
         transition(of: id)?.clearance ?? []
     }
 
-    public mutating func requirePin(_ pin: WindowId, over windows: [WindowId], on id: MonitorId?) {
+    public mutating func requirePin(_ pin: WindowId, over windows: [WindowId], holdingFocus: Bool = true,
+                                    on id: MonitorId?) {
         guard let id, viewports[id]?.transition != nil else { return }
-        viewports[id]?.transition?.requirePin(pin, over: windows)
+        viewports[id]?.transition?.requirePin(pin, over: windows, holdingFocus: holdingFocus)
+    }
+
+    public mutating func holdFocus(until window: WindowId, on id: MonitorId?) {
+        guard let id, viewports[id]?.transition != nil else { return }
+        viewports[id]?.transition?.holdFocus(until: window)
     }
 
     public mutating func nextPinToConfirm(on id: MonitorId?) -> (pin: WindowId, over: Set<WindowId>)? {

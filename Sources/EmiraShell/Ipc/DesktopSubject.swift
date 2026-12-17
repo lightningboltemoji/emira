@@ -55,19 +55,26 @@ extension DesktopStatus {
                       windows: state.workspaces[address].allWindowIds.count)
         }
 
+        let open = state.openDrawer
+        let drawers = state.world.drawers.sorted { $0.key < $1.key }.compactMap { drawer, id in
+            window(id).map { held in
+                Drawer(name: drawer, window: held,
+                       display: open.flatMap { $0.name == drawer ? Self.key($0.monitor) : nil })
+            }
+        }
+
         self.init(moving: state.motion.needsFrames,
                   focus: state.world.focusedWindowState.map { focus in
                       Self.focus(of: focus, in: state, name: name)
                   },
-                  displays: displays, workspaces: workspaces)
+                  displays: displays, workspaces: workspaces, drawers: drawers)
     }
 
     private static func focus(of window: WindowState, in state: State,
                               name: (String) -> String) -> Focus {
         let workspace = state.workspaces.workspace(of: window.id)
         let monitor = workspace.flatMap { state.monitors.monitor(of: $0) }
-            ?? state.world.pins[window.id]?.monitor
-            ?? state.world.monitor(drawing: window.frame)
+            ?? state.display(showing: window.id)
         return Focus(display: monitor.map(key), workspace: workspace, window: window.id,
                      app: name(window.bundleId), bundle: window.bundleId)
     }

@@ -132,6 +132,15 @@ public enum Command: Sendable, Codable, Equatable {
     case moveWorkspaceToMonitorAndFocus(MonitorRef)
     case closeWindow
     case centerColumn
+    /// Opens over the acting display's strip, closes it if it's open there, and moves it if it's open
+    /// on another display.
+    case toggleDrawer(String)
+    /// `toggleDrawer` without the close.
+    case openDrawer(String)
+    /// Whichever is open on the acting display.
+    case closeDrawer
+    /// Evicts the occupant: the user named this window, as `pin` names a side.
+    case moveToDrawer(String)
     /// Through `/bin/sh`, without waiting. A window it opens arrives later as an ordinary creation.
     case exec(String)
     /// What it changes arrives as `configChanged`.
@@ -149,7 +158,13 @@ public enum DebugCommand: Sendable, Codable, Equatable {
     case state
     /// As launch places a window a rule sends elsewhere: no cover, no switch, and focus kept unless
     /// the window holding it leaves the strip in view.
-    case move(WindowSelector, to: WorkspaceName)
+    case move(WindowSelector, to: DebugDestination)
+}
+
+public enum DebugDestination: Sendable, Codable, Equatable {
+    case workspace(WorkspaceName)
+    /// Filled closed, as a rule fills it at launch.
+    case drawer(String)
 }
 
 public enum WindowSelector: Sendable, Codable, Equatable {

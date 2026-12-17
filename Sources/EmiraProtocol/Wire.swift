@@ -5,7 +5,7 @@ import Foundation
 public enum Wire {
 
     /// Bump whenever `Request`/`Reply` change shape in a way an older peer can't read.
-    public static let version = 3
+    public static let version = 4
 
     public static let socketEnvironmentKey = "EMIRA_SOCKET"
 

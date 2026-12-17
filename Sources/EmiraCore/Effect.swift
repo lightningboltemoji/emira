@@ -39,8 +39,8 @@ public enum Effect: Sendable, Equatable, Codable {
     /// `setScrims`, so the scrim plane films no desktop that's out of sight.
     case setDesktopShown(MonitorId, Bool)
 
-    /// The pins a cover mustn't draw over, so they stay live under it: their boxes, not their bands,
-    /// with the rounding left to the shell.
+    /// The pins a cover mustn't draw over, and an open drawer, so they stay live under it: their boxes,
+    /// not their bands, with the rounding left to the shell.
     case setCoverClearing(MonitorId, [PinnedFrame])
 
     /// Until a `setLayerFrame` puts it back. Emitting nothing instead would leave the layer at its

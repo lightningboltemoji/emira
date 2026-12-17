@@ -24,6 +24,8 @@ public enum Catalog {
             return Take(scene: Scenes.threeColumns)
         case .guide:
             return Take(scene: Scenes.guided)
+        case .drawers:
+            return Take(scene: Scenes.drawer(DrawerSettings()), showsFocus: false)
         case .focus:
             return Take(scene: Scenes.fourColumns)
         case .mouse:
@@ -140,6 +142,11 @@ public enum Catalog {
         have to invent the pin before it could focus it.
         """,
 
+        "toggle-drawer": Self.noDrawer,
+        "open-drawer": Self.noDrawer,
+        "close-drawer": Self.noDrawer,
+        "move-to-drawer": Self.noDrawer,
+
         "focus-workspace": Self.oneWorkspace,
         "move-to-workspace": Self.oneWorkspace,
         "move-to-workspace-and-focus": Self.oneWorkspace,
@@ -169,6 +176,13 @@ public enum Catalog {
     The mock is a single workspace, so there is nowhere for a window to go and nothing to switch to. \
     A take would have to cut to a second desktop, which is the preview restarting rather than a command \
     running.
+    """
+
+    /// The drawer settings show one standing open, which is geometry; the verbs are its coming and going.
+    private static let noDrawer = """
+    Brings a window from off every workspace over the strip, or puts one there, and the mock's windows \
+    are a fixed set: a float stands where it stands for the life of its take. A take would have to cut \
+    between a set with the drawer and one without, which reads as the preview restarting.
     """
 
     private static let oneDisplay = """
@@ -283,6 +297,11 @@ public enum Catalog {
             return Take(scene: Scenes.guided, camera: .guidePanel(.preview))
         case "guide.preview.gap":
             return Take(scene: Scenes.guided, camera: .guideCorner(.preview))
+
+        // The draft's own drawer, standing open over the strip.
+        case "drawers.padding-top", "drawers.padding-left", "drawers.padding-bottom",
+             "drawers.padding-right", "drawers.backdrop-opacity":
+            return Take(scene: Scenes.drawer(config.drawers), showsFocus: false)
 
         case "guide.names.enabled", "guide.names.duration":
             return Scenes.guideLife(config, .names)
@@ -467,6 +486,12 @@ public enum Scenes {
         focus: WindowId(61),
         floats: [MockFloat(window: window(64, .chat),
                            at: Rect(x: 0.30, y: 0.22, width: 0.30, height: 0.44))])
+
+    /// The strip with a drawer open over it, where its padding puts it.
+    static func drawer(_ settings: DrawerSettings) -> Scene {
+        Scene(columns: threeColumns.columns, focus: WindowId(65),
+              floats: [MockFloat(window: window(65, .music), inDrawer: settings.padding)])
+    }
 
     /// Each rung answers a different pattern of taken and declined across the three targets.
     static let systemEvents = Take(

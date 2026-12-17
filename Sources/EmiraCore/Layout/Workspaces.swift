@@ -259,6 +259,12 @@ public struct Workspaces: Sendable, Equatable, Codable {
     /// window with a park floor skips slots, so only the run knows how far a strip advanced it.
     public func targetFrames(_ placements: [StripPlacement]) -> [WindowId: Rect] {
         var cursor = 0
+        return targetFrames(placements, parkingFrom: &cursor)
+    }
+
+    /// Leaves `cursor` past the strips' last slot, where a window on no strip continues the run.
+    public func targetFrames(_ placements: [StripPlacement],
+                             parkingFrom cursor: inout Int) -> [WindowId: Rect] {
         var frames: [WindowId: Rect] = [:]
         for placement in placements {
             let strip = self[placement.name]

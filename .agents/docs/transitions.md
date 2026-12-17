@@ -53,7 +53,7 @@ A window can't be moved at 120 Hz, so emira moves pictures of it. Anything that 
 ## Pins under a cover
 
 - A pin is the one live window on a covered display: the cover is cut to its silhouette, rounded by its measured radius, and held clear through the dissolve. The cut costs an offscreen composite of the whole cover, so it's made only while a pin is on that display.
-- A window whose current frame overlaps the pin would draw over it once the reals move, and only focus reorders windows across apps. So when a scoped window overlaps a pin or is about to, the pin's app is activated first (`confirmFocus`, answered by `PinFence` from the window server and bounded by half the hold timeout), the teleport waits for it, and the focus the command asked for is paid afterwards (`State.owedFocus`, which every exit owes).
+- A window whose current frame overlaps the pin would draw over it once the reals move, and only focus reorders windows across apps. An opening drawer is fenced the same way, banded on its rectangle. So when a scoped window overlaps a pin or is about to, the pin's app is activated first (`confirmFocus`, answered by `PinFence` from the window server and bounded by half the hold timeout), the teleport waits for it, and the focus the command asked for is paid afterwards (`State.owedFocus`, which every exit owes).
 
 ## The surfaces
 

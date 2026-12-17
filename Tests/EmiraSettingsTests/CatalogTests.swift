@@ -137,13 +137,13 @@ import EmiraCore
             case .words(let words, _):     return "\(verb.name) \(words[0])"
             case .address(let words, _, _): return "\(verb.name) \(words[0])"
             case .magnitude(let units):    return "\(verb.name) 100\(units[0])"
-            case .line(_, let example, _): return "\(verb.name) \(example)"
+            case .line(_, let example, _), .name(_, let example, _): return "\(verb.name) \(example)"
             }
         }
-        // One letter per verb — twenty-six of them against twenty-five verbs, so the next verb but one
-        // needs a second row of chords.
+        // One chord per verb: a letter, then the same letter with shift once the alphabet runs out.
         let letters = "abcdefghijklmnopqrstuvwxyz".map(String.init)
-        let lines = zip(letters, spellings).map { "ctrl-alt-\($0.0) = \"\($0.1)\"" }
+        let chords = letters.map { "ctrl-alt-\($0)" } + letters.map { "ctrl-alt-shift-\($0)" }
+        let lines = zip(chords, spellings).map { "\($0.0) = \"\($0.1)\"" }
         #expect(lines.count == Vocabulary.verbs.count, "not every verb got a chord")
         return try Config.parse("[keys]\n" + lines.joined(separator: "\n") + "\n")
     }

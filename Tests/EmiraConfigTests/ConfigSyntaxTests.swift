@@ -675,7 +675,7 @@ import EmiraCore
                  + "set app-id, app-id-regex, title, title-regex, role, smaller-than-focused "
                  + "or from-focused-app")
         #expect(Self.diagnostic("[[window-rules]]\napp-id = \"com.apple.Safari\"\n")?.description
-                == "line 1: 'window-rules' must do something — set workspace, float or width")
+                == "line 1: 'window-rules' must do something — set workspace, float, width or drawer")
     }
 
     @Test func theOtherTwoActionsParse() throws {

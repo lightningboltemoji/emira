@@ -104,7 +104,7 @@ public struct DesktopStatus: Sendable, Equatable, Codable {
         }
     }
 
-    /// The focused window, wherever it is — a column, a pin, or floating.
+    /// The focused window, wherever it is — a column, a pin, a drawer, or floating.
     public struct Focus: Sendable, Equatable, Codable {
         /// The display it is on, or `nil` when none can be named.
         public var display: String?
@@ -133,6 +133,27 @@ public struct DesktopStatus: Sendable, Equatable, Codable {
         }
     }
 
+    /// A named window held off every workspace, and the display it's open on, if it is.
+    public struct Drawer: Sendable, Equatable, Codable {
+        public var name: String
+        public var window: Window
+        /// `nil` while closed.
+        public var display: String?
+
+        public init(name: String, window: Window, display: String?) {
+            self.name = name
+            self.window = window
+            self.display = display
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(name, forKey: .name)
+            try container.encode(window, forKey: .window)
+            try container.encode(display, forKey: .display)
+        }
+    }
+
     public var version: Int
     /// Whether anything is still in flight — a transition, the focus ring, a hand on the trackpad. A
     /// consumer that shows the desktop for a while after it changes counts from this going false.
@@ -142,14 +163,17 @@ public struct DesktopStatus: Sendable, Equatable, Codable {
     public var displays: [Display]
     /// Occupied or shown, in address order: `1`–`9`, `0`, then `a`–`z`.
     public var workspaces: [Workspace]
+    /// Every drawer holding a window, by name; an empty drawer isn't one.
+    public var drawers: [Drawer]
 
     public init(moving: Bool, focus: Focus?, displays: [Display], workspaces: [Workspace],
-                version: Int = DesktopStatus.currentVersion) {
+                drawers: [Drawer] = [], version: Int = DesktopStatus.currentVersion) {
         self.version = version
         self.moving = moving
         self.focus = focus
         self.displays = displays
         self.workspaces = workspaces
+        self.drawers = drawers
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -159,6 +183,7 @@ public struct DesktopStatus: Sendable, Equatable, Codable {
         try container.encode(focus, forKey: .focus)
         try container.encode(displays, forKey: .displays)
         try container.encode(workspaces, forKey: .workspaces)
+        try container.encode(drawers, forKey: .drawers)
     }
 
     public func json() throws -> String {

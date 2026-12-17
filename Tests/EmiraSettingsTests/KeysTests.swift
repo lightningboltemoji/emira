@@ -41,7 +41,7 @@ import EmiraCore
             case .magnitude(let units):
                 #expect(controls.fields.count == 1, "\(verb.name) has no number field")
                 #expect(controls.segments.first?.segmentCount == units.count)
-            case .line:
+            case .line, .name:
                 #expect(controls.fields.count == 1, "\(verb.name) has no line field")
                 #expect(controls.fields.first?.placeholderString?.isEmpty == false,
                         "\(verb.name)'s open argument carries no hint")
@@ -83,6 +83,8 @@ import EmiraCore
                 return "\(verb.name) 100\(units[0])"
             case .line:
                 return "\(verb.name) ghostty"
+            case .name(_, let placeholder, _):
+                return "\(verb.name) \(placeholder)"
             }
         }
     }

@@ -716,7 +716,8 @@ final class CommandBubble: NSView {
             return AddressControl(words: words, name: name, onChange: onChange)
         case .magnitude(let units):
             return MagnitudeControl(units: units, onChange: onChange)
-        case .line(_, let placeholder, let hint):
+        // A name is a field too: the verb's parser refuses a second word in the draft's own words.
+        case .line(_, let placeholder, let hint), .name(_, let placeholder, let hint):
             return LineControl(placeholder: placeholder, hint: hint, onChange: onChange)
         }
     }

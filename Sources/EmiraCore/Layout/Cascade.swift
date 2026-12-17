@@ -59,6 +59,7 @@ extension State {
     private func cascadeOrder() -> [WindowId] {
         let ids = workspaces.windowIds(inPlacementOrder: monitors.shownWorkspaces)
             + world.pins.keys.sorted()
+            + world.drawers.keys.sorted().compactMap { world.drawers[$0] }
         guard let focused = world.focusedWindow, ids.contains(focused) else { return ids }
         return ids.filter { $0 != focused } + [focused]
     }

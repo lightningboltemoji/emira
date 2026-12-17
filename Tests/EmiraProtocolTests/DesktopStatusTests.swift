@@ -47,7 +47,7 @@ import EmiraCore
 
     @Test func theKeysAreTheSchemas() throws {
         let top = try Self.object(try Self.desktop.json())
-        #expect(Set(top.keys) == ["version", "moving", "focus", "displays", "workspaces"])
+        #expect(Set(top.keys) == ["version", "moving", "focus", "displays", "workspaces", "drawers"])
         #expect(top["version"] as? Int == DesktopStatus.currentVersion)
 
         let focus = try #require(top["focus"] as? [String: Any])

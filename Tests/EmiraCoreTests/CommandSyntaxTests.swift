@@ -31,6 +31,7 @@ import Testing
         .moveWorkspaceToMonitor(.previous), .moveWorkspaceToMonitor(.index(3)),
         .moveWorkspaceToMonitorAndFocus(.next), .moveWorkspaceToMonitorAndFocus(.direction(.left)),
         .closeWindow, .centerColumn, .watch(.desktop), .watch(.presentation),
+        .toggleDrawer("music"), .openDrawer("notes"), .closeDrawer, .moveToDrawer("music"),
         .exec("ghostty"), .exec("osascript -e 'tell application \"Ghostty\" to new window'"),
         .override(.set(key: "layout.width-presets", value: "[0.5, 1]")),
         .override(.toggle(key: "focus.unfocused-opacity", value: "1")),
@@ -109,6 +110,13 @@ import Testing
                 #expect(throws: Never.self, "\(verb.name)'s placeholder '\(placeholder)' is refused") {
                     try Command.parse(line: "\(verb.name) \(placeholder)")
                 }
+            case .name(_, let placeholder, _):
+                #expect(throws: Never.self, "\(verb.name)'s placeholder '\(placeholder)' is refused") {
+                    try Command.parse([verb.name, placeholder])
+                }
+                #expect(throws: CommandSyntaxError.self, "\(verb.name) took a second word") {
+                    try Command.parse(line: "\(verb.name) \(placeholder) again")
+                }
             }
         }
     }
@@ -143,6 +151,10 @@ import Testing
             "pin": "pin <left|toggle-left|right|toggle-right|off>",
             "focus-pinned": "focus-pinned",
             "close-window": "close-window",
+            "toggle-drawer": "toggle-drawer <name>",
+            "open-drawer": "open-drawer <name>",
+            "close-drawer": "close-drawer",
+            "move-to-drawer": "move-to-drawer <name>",
             "focus-workspace": "focus-workspace <0-9|a-z|(next|prev)[-non-empty]>",
             "move-to-workspace": "move-to-workspace <0-9|a-z|(next|prev)[-non-empty]>",
             "move-to-workspace-and-focus":
@@ -200,7 +212,7 @@ import Testing
         #expect(Command.cycleWidth.words == ["cycle-width"])
         #expect(Command.closeWindow.words == ["close-window"])
         #expect(Command.debug(.state).words == ["debug"])
-        #expect(Command.debug(.move(.app("com.apple.Terminal"), to: WorkspaceName("3")!)).words
+        #expect(Command.debug(.move(.app("com.apple.Terminal"), to: .workspace(WorkspaceName("3")!))).words
                 == ["debug", "move", "com.apple.Terminal", "3"])
         #expect(Command.watch(.desktop).words == ["watch"])
         #expect(Command.watch(.presentation).words == ["watch", "presentation"])
@@ -394,9 +406,9 @@ import Testing
 
     static let debugs: [DebugCommand] = [
         .state,
-        .move(.id(WindowId(12)), to: WorkspaceName("3")!),
-        .move(.app("com.apple.Terminal"), to: WorkspaceName("z")!),
-        .move(.app("/opt/tools/bin/rex"), to: .first),
+        .move(.id(WindowId(12)), to: .workspace(WorkspaceName("3")!)),
+        .move(.app("com.apple.Terminal"), to: .workspace(WorkspaceName("z")!)),
+        .move(.app("/opt/tools/bin/rex"), to: .workspace(.first)),
     ]
 
     @Test func everyDebugCommandRoundTripsThroughItsWords() throws {
@@ -425,18 +437,35 @@ import Testing
     }
 
     @Test func aDebugMoveReadsANumberAsAWindowAndAnythingElseAsAnApp() throws {
-        #expect(try DebugCommand.parse(["move", "7", "2"]) == .move(.id(WindowId(7)), to: WorkspaceName("2")!))
+        #expect(try DebugCommand.parse(["move", "7", "2"]) == .move(.id(WindowId(7)), to: .workspace(WorkspaceName("2")!)))
         #expect(try DebugCommand.parse(["move", "com.apple.Safari", "a"])
-                == .move(.app("com.apple.Safari"), to: WorkspaceName("a")!))
+                == .move(.app("com.apple.Safari"), to: .workspace(WorkspaceName("a")!)))
+    }
+
+    @Test func aDrawerIsNamedInOneWord() throws {
+        #expect(try Command.parse(["toggle-drawer", "music"]) == .toggleDrawer("music"))
+        #expect(throws: CommandSyntaxError.badArgument(verb: "toggle-drawer", value: "two words",
+                                                       expected: "<name>")) {
+            try Command.parse(["toggle-drawer", "two words"])
+        }
+        #expect(throws: CommandSyntaxError.self) { try Command.parse(["move-to-drawer"]) }
+    }
+
+    @Test func aDebugMoveNamesADrawerOnlyWithItsPrefix() throws {
+        #expect(try DebugCommand.parse(["move", "com.spotify.client", "drawer:music"])
+                == .move(.app("com.spotify.client"), to: .drawer("music")))
+        #expect(Command.debug(.move(.id(WindowId(4)), to: .drawer("music"))).words
+                == ["debug", "move", "4", "drawer:music"])
+        #expect(throws: CommandSyntaxError.self) { try DebugCommand.parse(["move", "4", "drawer:"]) }
     }
 
     @Test func aDebugMoveSaysWhichWayItWasWrong() throws {
-        let grammar = "<window-id|bundle-id> <0-9|a-z>"
+        let grammar = "<window-id|bundle-id> <0-9|a-z|drawer:NAME>"
         #expect(throws: CommandSyntaxError.missingArgument(verb: "debug move", expected: grammar)) {
             try DebugCommand.parse(["move", "7"])
         }
         #expect(throws: CommandSyntaxError.badArgument(verb: "debug move", value: "next",
-                                                       expected: "<0-9|a-z>")) {
+                                                       expected: "<0-9|a-z|drawer:NAME>")) {
             try DebugCommand.parse(["move", "7", "next"])
         }
         #expect(throws: CommandSyntaxError.tooManyArguments(verb: "debug move", extra: ["now"])) {

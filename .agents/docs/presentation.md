@@ -5,6 +5,7 @@ With no transition running there's no cover, but four things still draw over the
 ## Hoists: a float that stays on top
 
 - macOS stacks windows by last activation and `AXRaise` orders only within an app, so a click on a tiled window buries a float. A buried float is drawn back over the desktop from its own pictures, one non-activating panel per float, and a click on the picture focuses the real window.
+- Never over an open drawer, nor for anything an open drawer covers: the panel would stand over the drawer.
 - Only while something covers it, only for floats the user chose (a float toggle, or a rule, `role = "dialog"` included; never the dialogs macOS floats on its own), and only when emira placed the window covering it.
 - A standby picture is filmed while the float is in the open, so the hoist is up the instant the float is buried; it then cross-fades to a picture filmed after the burial. Neither is live, which is hoisting's standing cost: an `SCStream` would keep the screen-recording indicator lit for as long as a float is buried.
 - **Decided on focus reports, checked against the window server.** The order is reconstructed from focus reports and can be wrong (a JVM lifts a dialog over its frame; a click can raise a window and report nothing), so `StackProbe` reads the real order after each burial, click and activation, when a cover comes down, and periodically while a float is on screen, and a disagreement corrects the core. A released hoist fades only once nothing foreign is over the float, within a bound.

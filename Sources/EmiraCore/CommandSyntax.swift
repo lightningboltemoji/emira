@@ -93,6 +93,9 @@ public struct Verb: Sendable {
         /// `placeholder` is an example the field shows, and parses.
         case line(grammar: String, placeholder: String, hint: String)
 
+        /// One word the user invents, as a `[keys]` chord is: no list to offer.
+        case name(grammar: String, placeholder: String, hint: String)
+
         public enum Name: Sendable, Equatable {
             case alphabet([String])
             case number(atLeast: Int)
@@ -109,7 +112,7 @@ public struct Verb: Sendable {
                 return "<\(grammar)>"
             case .magnitude(let units):
                 return "<" + units.map { "N\($0)" }.joined(separator: "|") + ">"
-            case .line(let grammar, _, _):
+            case .line(let grammar, _, _), .name(let grammar, _, _):
                 return grammar
             }
         }
@@ -145,6 +148,10 @@ extension Command {
             return ["move-workspace-to-monitor-and-focus", r.word]
         case .closeWindow:                    return ["close-window"]
         case .centerColumn:                   return ["center-column"]
+        case .toggleDrawer(let name):         return ["toggle-drawer", name]
+        case .openDrawer(let name):           return ["open-drawer", name]
+        case .closeDrawer:                    return ["close-drawer"]
+        case .moveToDrawer(let name):         return ["move-to-drawer", name]
         case .exec(let line):                 return ["exec", line]
         case .override(let intent):           return ["config", OverrideIntent.word] + intent.words
         case .debug(let command):             return [DebugCommand.name] + command.words
@@ -228,6 +235,21 @@ extension Vocabulary {
 
         Verb("close-window", summary: "Close the focused window.", build: bare(.closeWindow)),
 
+        Verb("toggle-drawer", argument: .drawer,
+             summary: "Open a drawer over the strip, or close it.",
+             build: { verb, args in .toggleDrawer(try drawerName(args, verb: verb)) }),
+
+        Verb("open-drawer", argument: .drawer,
+             summary: "Open a drawer over the strip, or bring it to this display.",
+             build: { verb, args in .openDrawer(try drawerName(args, verb: verb)) }),
+
+        Verb("close-drawer", summary: "Close the drawer open on this display.",
+             build: bare(.closeDrawer)),
+
+        Verb("move-to-drawer", argument: .drawer,
+             summary: "Put the focused window in a drawer, evicting what was there.",
+             build: { verb, args in .moveToDrawer(try drawerName(args, verb: verb)) }),
+
         Verb("focus-workspace", argument: .workspace,
              summary: "Switch to a workspace, wherever it lives.",
              build: { verb, args in .focusWorkspace(try workspaceRef(args, verb: verb)) }),
@@ -303,6 +325,13 @@ extension Vocabulary {
         let word = try only(args, verb: verb)
         guard let direction = Direction(rawValue: word) else { throw badArgument(word, verb: verb) }
         return direction
+    }
+
+    /// One word, as the file spells it: a quoted argument reaches here whole, spaces and all.
+    private static func drawerName(_ args: [String], verb: Verb) throws -> String {
+        let word = try only(args, verb: verb)
+        guard !word.contains(where: \.isWhitespace) else { throw badArgument(word, verb: verb) }
+        return word
     }
 
     private static func toggle(_ args: [String], verb: Verb) throws -> Toggle {
@@ -435,6 +464,9 @@ extension Verb.Argument {
     /// `<strip|stack>`. No default, for `pin`'s reason.
     static let layoutKind = Verb.Argument.words(Layout.Kind.allCases.map(\.rawValue), default: nil)
 
+    static let drawer = Verb.Argument.name(grammar: "<name>", placeholder: "music",
+                                           hint: "Any name: a drawer is made by putting a window in it.")
+
     static let shellLine = Verb.Argument.line(grammar: "<shell command>", placeholder: "shell command",
                                               hint: "Run through /bin/sh, without waiting for it.")
 
@@ -524,15 +556,15 @@ extension DebugCommand {
     public var words: [String] {
         switch self {
         case .state: return []
-        case .move(let selector, let destination): return ["move", selector.word, destination.description]
+        case .move(let selector, let destination): return ["move", selector.word, destination.word]
         }
     }
 
     public static var usage: String {
         let lines = [
             (name, "Print the daemon's live state as JSON."),
-            ("\(name) move <window-id|bundle-id> <0-9|a-z>",
-             "Put a window, or every window of an app, on a workspace at once."),
+            ("\(name) move <window-id|bundle-id> <0-9|a-z|drawer:NAME>",
+             "Put a window, or every window of an app, on a workspace or in a drawer at once."),
         ]
         let width = lines.map(\.0.count).max() ?? 0
         return lines.map { signature, summary in
@@ -543,7 +575,7 @@ extension DebugCommand {
     public static func parse(_ words: [String]) throws -> DebugCommand {
         guard let sub = words.first else { return .state }
         let verb = "\(name) move"
-        let grammar = "<window-id|bundle-id> <0-9|a-z>"
+        let grammar = "<window-id|bundle-id> <0-9|a-z|drawer:NAME>"
         guard sub == "move" else {
             throw CommandSyntaxError.badArgument(verb: name, value: sub, expected: "nothing, or 'move'")
         }
@@ -554,10 +586,33 @@ extension DebugCommand {
         guard args.count == 2 else {
             throw CommandSyntaxError.tooManyArguments(verb: verb, extra: Array(args.dropFirst(2)))
         }
-        guard let destination = WorkspaceName(address) else {
-            throw CommandSyntaxError.badArgument(verb: verb, value: address, expected: "<0-9|a-z>")
+        guard let destination = DebugDestination(address) else {
+            throw CommandSyntaxError.badArgument(verb: verb, value: address,
+                                                 expected: "<0-9|a-z|drawer:NAME>")
         }
         return .move(UInt64(window).map { .id(WindowId($0)) } ?? .app(window), to: destination)
+    }
+}
+
+extension DebugDestination {
+    /// Prefixed, since any word names a drawer and a mistyped address mustn't quietly become one.
+    static let drawerPrefix = "drawer:"
+
+    init?(_ word: String) {
+        if let name = WorkspaceName(word) {
+            self = .workspace(name)
+        } else if word.hasPrefix(Self.drawerPrefix), word.count > Self.drawerPrefix.count {
+            self = .drawer(String(word.dropFirst(Self.drawerPrefix.count)))
+        } else {
+            return nil
+        }
+    }
+
+    var word: String {
+        switch self {
+        case .workspace(let name): return name.description
+        case .drawer(let name): return Self.drawerPrefix + name
+        }
     }
 }
 

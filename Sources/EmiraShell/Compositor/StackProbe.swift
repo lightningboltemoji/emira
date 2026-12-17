@@ -29,11 +29,14 @@ public final class CGStackProbe: StackProbe {
 
     public func isCovered(_ window: WindowId, within frame: Rect, orBy others: Set<WindowId>,
                           then: @escaping @MainActor (Bool) -> Void) {
-        guard let number = registry.record(window)?.number else { return then(false) }
+        guard let record = registry.record(window) else { return then(false) }
+        let number = record.number
+        let owner = record.pid
         let named = Set(others.compactMap { registry.record($0)?.number })
         let mine = ProcessInfo.processInfo.processIdentifier
         inspector.async {
-            let covered = Self.isCovered(number, within: frame, orBy: named, ignoring: mine)
+            let covered = Self.isCovered(number, within: frame, orBy: named, ignoring: mine,
+                                         owner: owner)
             Task { @MainActor in then(covered) }
         }
     }
@@ -93,8 +96,11 @@ public final class CGStackProbe: StackProbe {
 
     /// Layer 0 only, which drops the Dock and the menu bar, and never ours: the hoist's own panel, the
     /// cover and the guides are above it by construction.
+    /// An unnamed window of `owner`'s own is its app's stacking, which bringing the app forward doesn't
+    /// change: a drawer's dialog stands over it by design.
     nonisolated static func isCovered(_ number: CGWindowID, within frame: Rect,
-                                      orBy named: Set<CGWindowID>, ignoring mine: pid_t) -> Bool {
+                                      orBy named: Set<CGWindowID>, ignoring mine: pid_t,
+                                      owner: pid_t? = nil) -> Bool {
         let options: CGWindowListOption = [.optionOnScreenAboveWindow, .excludeDesktopElements]
         guard let raw = CGWindowListCopyWindowInfo(options, number) as? [[String: Any]] else {
             return false
@@ -106,6 +112,7 @@ public final class CGStackProbe: StackProbe {
             if let above = info[kCGWindowNumber as String] as? CGWindowID, named.contains(above) {
                 return true
             }
+            if let owner, info[kCGWindowOwnerPID as String] as? pid_t == owner { return false }
             guard let bounds = info[kCGWindowBounds as String] as? [String: Any],
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
             else { return false }

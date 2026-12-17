@@ -109,12 +109,15 @@ extension Setting {
         case points
         case seconds
         case bare
+        /// The size grammar `width-presets` uses, for a single length along one axis.
+        case size
 
         var clause: String? {
             switch self {
             case .points:  return "in points"
             case .seconds: return "in seconds"
             case .bare:    return nil
+            case .size:    return "1 or less is a fraction of that side's axis, anything larger is points"
             }
         }
     }
@@ -122,7 +125,7 @@ extension Setting {
     /// `keys` and `windowRules` hold no settings, only bespoke surfaces, so a window's sections are one
     /// list. No springs section: one whose every entry is advanced would open on a bare disclosure.
     public enum Section: String, CaseIterable, Sendable {
-        case layout, focus, mouse, animation, guide, keys, windowRules
+        case layout, focus, mouse, animation, guide, drawers, keys, windowRules
 
         public var title: String {
             switch self {
@@ -131,6 +134,7 @@ extension Setting {
             case .mouse:       return "Mouse"
             case .animation:   return "Animation"
             case .guide:       return "Guide"
+            case .drawers:     return "Drawers"
             case .keys:        return "Keys"
             case .windowRules: return "Window rules"
             }
@@ -237,6 +241,23 @@ extension Codec where Value == PresetCycle {
     }
 }
 
+extension Codec where Value == PresetSize {
+    /// One length in the size grammar; zero is a size here, as a margin of nothing is.
+    static var size: Codec {
+        let bound = Setting.Bound.atLeast(0)
+        return Codec(kind: .number(bound, unit: .size),
+                     read: { value, key in
+                         let number = try TOMLTable.number(value, key: key)
+                         guard bound.admits(number) else {
+                             throw ConfigSyntaxError.badValue(line: value.line, key: key,
+                                                              message: bound.requirement)
+                         }
+                         return TOMLTable.presetSize(number)
+                     },
+                     write: { .number($0.written) })
+    }
+}
+
 extension PresetSize {
     /// A `.fixed` under one point is the one size that can't survive the round trip, since anything
     /// ≤ 1 reads back as a proportion. No file produces one.
@@ -301,7 +322,7 @@ extension Setting.Kind {
 public enum ConfigSchema {
 
     public static let settings: [Setting] =
-        layout + focus + mouse + animation + motionBlur + springs + pinch + guide
+        layout + focus + mouse + animation + motionBlur + springs + pinch + guide + drawers
 
     /// `nil` for the bespoke surfaces too, which are edited as blocks rather than one value at a time.
     public static func setting(for key: String) -> Setting? {
@@ -363,6 +384,20 @@ public enum ConfigSchema {
                 [[display]]
                 name = "Built-in Retina Display"
                 column-gap = 4
+                """),
+
+        Bespoke(key: "drawer",
+                label: "Drawers by name",
+                help: "Padding and backdrop for one drawer that differ from the rest.",
+                section: .drawers,
+                after: nil,
+                reason: "Repeating, like the display blocks, and each a partial `[drawers]` rather "
+                      + "than a value: it names a drawer and overrides only the keys it writes.",
+                documentation: drawerBlock,
+                sample: """
+                [[drawer]]
+                name = "music"
+                padding-left = 0.55
                 """),
     ]
 
@@ -435,6 +470,14 @@ public enum ConfigSchema {
     from-focused-app = true
     float = true
 
+    # Or put a window in a drawer: off every workspace, until a key opens it over the strip. Only an empty
+    # drawer takes it, so a second window of the app arrives as it would without this line; drawer and
+    # float may both be set, and float then decides what that second window is.
+    [[window-rules]]
+
+    app-id = "com.spotify.client"
+    drawer = "music"
+
     # Or on what macOS says a window is: standard, dialog, sheet, panel, popover or other. Floating a kind
     # the taxonomy already floats is choosing it, and a float you chose is drawn back over your work when
     # something buries it — a background app's dialog included.
@@ -442,6 +485,22 @@ public enum ConfigSchema {
 
     role = "dialog"
     float = true
+    """
+
+    private static let drawerBlock = """
+    # A drawer shaped differently from the rest. A drawer is a name and at most one window, held off
+    # every workspace until it's opened over the strip; any name works, and a window rule or
+    # `move-to-drawer` fills it. One block per drawer that disagrees with [drawers], setting only what it
+    # disagrees about, spelled as [drawers] spells it. Where two blocks name the same drawer, the later
+    # one wins key by key.
+    [[drawer]]
+
+    name = "music"
+    # A panel down the right-hand side, 45% of the working area wide.
+    padding-left = 0.55
+    padding-top = 0.05
+    padding-bottom = 0.05
+    padding-right = 0.02
     """
 
     private static let displayBlock = """
@@ -530,6 +589,34 @@ public enum ConfigSchema {
                 help: "How blurred the desktop behind an unfocused window is; 0 is off, opacity 1 "
                     + "shows none of it.",
                 section: .focus),
+    ]
+
+    private static let drawers: [Setting] = [
+        Setting("drawers.padding-top", \.drawers.padding.top, .size,
+                label: "Top padding",
+                help: "How far an open drawer stands from the top of the working area.",
+                section: .drawers),
+
+        Setting("drawers.padding-left", \.drawers.padding.left, .size,
+                label: "Left padding",
+                help: "How far an open drawer stands from the left of the working area.",
+                section: .drawers),
+
+        Setting("drawers.padding-bottom", \.drawers.padding.bottom, .size,
+                label: "Bottom padding",
+                help: "How far an open drawer stands from the bottom of the working area.",
+                section: .drawers),
+
+        Setting("drawers.padding-right", \.drawers.padding.right, .size,
+                label: "Right padding",
+                help: "How far an open drawer stands from the right of the working area.",
+                section: .drawers),
+
+        Setting("drawers.backdrop-opacity", \.drawers.backdropOpacity, .number(atLeast: 0, unit: .bare),
+                label: "Backdrop opacity",
+                help: "How opaque the windows under an open drawer look; 1 adds nothing to their "
+                    + "unfocused veil, and below it the stronger of the two applies.",
+                section: .drawers),
     ]
 
     private static let mouse: [Setting] = [

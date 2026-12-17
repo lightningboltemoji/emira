@@ -241,6 +241,9 @@ public struct Config: Sendable, Equatable, Codable {
     public var windowRules: [WindowRule]
     /// Read only through `on(display:)`, so the fields above stay `[layout]`'s.
     public var displays: [DisplayRule]
+    /// Read only through `drawer(named:)`, for `displays`' reason.
+    public var drawers: DrawerSettings
+    public var drawerRules: [DrawerRule]
 
     public init(
         defaultLayout: Layout.Kind = .strip,
@@ -277,7 +280,9 @@ public struct Config: Sendable, Equatable, Codable {
         guide: GuideSettings = GuideSettings(),
         keys: [KeyBinding] = [],
         windowRules: [WindowRule] = [],
-        displays: [DisplayRule] = []
+        displays: [DisplayRule] = [],
+        drawers: DrawerSettings = DrawerSettings(),
+        drawerRules: [DrawerRule] = []
     ) {
         self.defaultLayout = defaultLayout
         self.widthPresets = widthPresets
@@ -312,6 +317,8 @@ public struct Config: Sendable, Equatable, Codable {
         self.keys = keys
         self.windowRules = windowRules
         self.displays = displays
+        self.drawers = drawers
+        self.drawerRules = drawerRules
     }
 }
 

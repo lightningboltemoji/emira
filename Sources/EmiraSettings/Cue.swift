@@ -37,14 +37,24 @@ public struct MockFloat: Sendable, Equatable {
     public let window: MockWindow
     /// Fractions of the working area, so it lands in the same place on any display.
     public let at: Rect
+    /// Stands in a drawer instead, held clear of the working area's edges as the draft says.
+    public let padding: DrawerPadding?
 
     public init(window: MockWindow, at: Rect) {
         self.window = window
         self.at = at
+        self.padding = nil
+    }
+
+    public init(window: MockWindow, inDrawer padding: DrawerPadding) {
+        self.window = window
+        self.at = .zero
+        self.padding = padding
     }
 
     public func frame(in workingArea: Rect) -> Rect {
-        Rect(x: workingArea.minX + workingArea.width * at.minX,
+        if let padding { return workingArea.inset(by: padding.insets(within: workingArea)) }
+        return Rect(x: workingArea.minX + workingArea.width * at.minX,
              y: workingArea.minY + workingArea.height * at.minY,
              width: workingArea.width * at.width,
              height: workingArea.height * at.height)

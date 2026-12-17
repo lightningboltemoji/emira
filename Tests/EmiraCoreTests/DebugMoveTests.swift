@@ -17,7 +17,7 @@ import Testing
     }
 
     private func move(_ selector: WindowSelector, to name: WorkspaceName) -> Event {
-        .command(.debug(.move(selector, to: name)))
+        .command(.debug(.move(selector, to: .workspace(name))))
     }
 
     @Test func aWindowByIdLandsOnTheWorkspaceWithoutACoverOrASwitch() {

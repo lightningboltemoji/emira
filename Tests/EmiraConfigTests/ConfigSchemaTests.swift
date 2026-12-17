@@ -33,19 +33,21 @@ import EmiraCore
         _ = try Config.parse(ConfigSchema.document)
     }
 
-    /// The three sections with no default are copied across: no chord is bound, no rule exists and no
-    /// display is named until asked.
+    /// The four sections with no default are copied across: no chord is bound, no rule exists and no
+    /// display or drawer is named until asked.
     @Test func theDocumentSaysNothingButTheDefaults() throws {
         let parsed = try Config.parse(ConfigSchema.document)
         var expected = Config()
         expected.keys = parsed.keys
         expected.windowRules = parsed.windowRules
         expected.displays = parsed.displays
+        expected.drawerRules = parsed.drawerRules
         #expect(parsed == expected)
 
         #expect(parsed.keys.count == 6)
-        #expect(parsed.windowRules.count == 4)
+        #expect(parsed.windowRules.count == 5)
         #expect(parsed.displays.count == 2)
+        #expect(parsed.drawerRules.count == 1)
     }
 
     /// A setting's help is read back across the comment lines the document wraps it onto.
@@ -113,8 +115,9 @@ import EmiraCore
             #expect(surface.help.hasSuffix("."), "\(surface.key)'s help is not a sentence")
             #expect(surface.reason.count > 40, "\(surface.key)'s reason does not say anything")
         }
-        // A list that grows is the table quietly giving up on being one.
-        #expect(ConfigSchema.bespoke.count <= 4)
+        // A list that grows is the table quietly giving up on being one. Five: two of them are the
+        // same shape, a partial table per name, over [layout] and over [drawers].
+        #expect(ConfigSchema.bespoke.count <= 5)
     }
 
     /// A row placed after a dial would be inside the advanced group in the panel and outside it in the

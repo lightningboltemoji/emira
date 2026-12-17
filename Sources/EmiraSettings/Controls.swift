@@ -222,7 +222,7 @@ final class NumberControl: SettingControl {
         switch unit {
         case .points:  ceiling = max(floor + 40, current * 5)
         case .seconds: ceiling = max(floor + 0.5, current * 5)
-        case .bare:    ceiling = max(floor + 1, current * 4)
+        case .bare, .size: ceiling = max(floor + 1, current * 4)
         }
         return (floor, ceiling)
     }

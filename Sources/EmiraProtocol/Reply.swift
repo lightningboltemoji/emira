@@ -6,6 +6,8 @@ public struct ReplyError: Sendable, Equatable, Codable, Error, CustomStringConve
         case versionMismatch
         case malformedRequest
         case internalError
+        /// Understood and declined, with nothing changed, so a script can fall back.
+        case refused
     }
 
     public let code: Code
@@ -29,6 +31,10 @@ public struct ReplyError: Sendable, Equatable, Codable, Error, CustomStringConve
 
     public static func malformedRequest(_ detail: String) -> ReplyError {
         ReplyError(code: .malformedRequest, message: "malformed request: \(detail)")
+    }
+
+    public static func refused(_ reason: String) -> ReplyError {
+        ReplyError(code: .refused, message: reason)
     }
 
     public static func internalError(_ detail: String) -> ReplyError {

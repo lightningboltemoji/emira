@@ -134,6 +134,12 @@ public struct World: Sendable, Equatable, Codable {
     public private(set) var floating: [WindowId: Bool]
     /// At most one window per display and side; `setPin` is the only writer.
     public private(set) var pins: [WindowId: PinPlacement]
+    /// The only record of which window a drawer holds, so a window's drawer is derived, never stored on
+    /// it. A name holds one window and a window one name, which `setDrawer` keeps.
+    public private(set) var drawers: [String: WindowId] = [:]
+    /// The window each float opened out of, which is what makes a dialog part of a drawer. Dropped with
+    /// either window.
+    public private(set) var openers: [WindowId: WindowId] = [:]
     /// Where the user was working, which outlives the `nil` `focusedWindow` passes through when an app
     /// focuses a new window before emira adopts it. A new column opens beside it.
     public private(set) var lastTiledFocus: WindowId?
@@ -193,6 +199,9 @@ public struct World: Sendable, Equatable, Codable {
         peeks[id] = nil
         floating[id] = nil
         pins[id] = nil
+        drawers = drawers.filter { $0.value != id }
+        openers[id] = nil
+        openers = openers.filter { $0.value != id }
         focusedAt[id] = nil
         unshown.remove(id)
         fullScreen.remove(id)
@@ -363,7 +372,8 @@ public struct World: Sendable, Equatable, Codable {
     // Derived views
 
     public func participatesInTiling(_ id: WindowId) -> Bool {
-        guard let window = windows[id], !window.isMinimized, !isFloating(id), !isPinned(id) else {
+        guard let window = windows[id], !window.isMinimized, !isFloating(id), !isPinned(id),
+              drawer(holding: id) == nil else {
             return false
         }
         return !isAppHidden(of: id)
@@ -374,8 +384,9 @@ public struct World: Sendable, Equatable, Codable {
         return apps[window.bundleId]?.isHidden ?? false
     }
 
+    /// A drawer's window isn't, whatever its role: emira places it.
     public func isFloating(_ id: WindowId) -> Bool {
-        guard let window = windows[id] else { return false }
+        guard let window = windows[id], drawer(holding: id) == nil else { return false }
         return floating[id] ?? !window.role.tiles
     }
 
@@ -392,7 +403,7 @@ public struct World: Sendable, Equatable, Codable {
         guard !window.isMinimized, !isAppHidden(of: id), !fullScreen.contains(id) else { return false }
         // A window emira does not place is wherever its app put it, which is in view — unless the app
         // has stopped drawing it without closing it, which only the window server can say.
-        guard participatesInTiling(id) else { return !unshown.contains(id) }
+        guard participatesInTiling(id) || drawer(holding: id) != nil else { return !unshown.contains(id) }
         return placedOnScreen.contains(id) || peeks[id] != nil
     }
 
@@ -423,7 +434,8 @@ public struct World: Sendable, Equatable, Codable {
             // A peek's window is parked: what the pointer can be over is the part its picture shows.
             guard (peeks[id] == nil ? window.frame : shownFrame(of: id))?.contains(point) == true
             else { continue }
-            if isFloating(id) {
+            // An open drawer stands over the strip, and its dialogs over it, as floats do.
+            if isFloating(id) || drawer(holding: id) != nil {
                 if isInFront(id, of: float) { float = id }
             } else if isInFront(id, of: tiled) {
                 tiled = id
@@ -437,8 +449,10 @@ public struct World: Sendable, Equatable, Codable {
     public mutating func setFloating(_ id: WindowId, _ isFloating: Bool) {
         guard windows[id] != nil else { return }
         floating[id] = isFloating
-        // Floating and pinned are exclusive: both mean untiled.
+        // Floating and pinned are exclusive: both mean untiled. Either answer takes a window out of its
+        // drawer: the user has said what it is.
         if isFloating { pins[id] = nil }
+        clearDrawer(of: id)
         pruneTiledFocus()
     }
 
@@ -466,6 +480,7 @@ public struct World: Sendable, Equatable, Codable {
         guard windows[id] != nil else { return }
         if let held = pinned(on: monitor, side), held != id { pins[held] = nil }
         floating[id] = nil
+        clearDrawer(of: id)
         pins[id] = PinPlacement(monitor: monitor, side: side, widthPreset: widthPreset,
                                 widthOverride: widthOverride)
         pruneTiledFocus()
@@ -488,6 +503,49 @@ public struct World: Sendable, Equatable, Codable {
             setPin(id, on: monitor, side: pin.side, widthPreset: pin.widthPreset,
                    widthOverride: pin.widthOverride)
         }
+    }
+
+    // Drawers (a window held off every workspace, shown on demand)
+
+    public func drawer(holding id: WindowId) -> String? {
+        drawers.first { $0.value == id }?.key
+    }
+
+    /// Evicts the occupant, clears any float or pin, and takes the window out of any other drawer: the
+    /// one writer, so every exclusion holds. Returns the evicted window.
+    @discardableResult
+    public mutating func setDrawer(_ name: String, _ id: WindowId) -> WindowId? {
+        guard windows[id] != nil else { return nil }
+        let evicted = drawers[name].flatMap { $0 == id ? nil : $0 }
+        clearDrawer(of: id)
+        floating[id] = nil
+        pins[id] = nil
+        drawers[name] = id
+        pruneTiledFocus()
+        return evicted
+    }
+
+    public mutating func clearDrawer(of id: WindowId) {
+        guard let name = drawer(holding: id) else { return }
+        drawers[name] = nil
+    }
+
+    /// Only for a window that doesn't tile: nothing reads the opener of one that does.
+    public mutating func noteOpener(_ id: WindowId, openedOutOf anchor: WindowId) {
+        guard windows[id] != nil, windows[anchor] != nil, id != anchor else { return }
+        openers[id] = anchor
+    }
+
+    /// Through floats opened out of floats, so a dialog's own dialog belongs where its parent does.
+    /// Bounded, though a window only ever opens out of one older than itself.
+    public func opened(_ id: WindowId, outOf ancestor: WindowId) -> Bool {
+        var current = id
+        for _ in 0..<8 {
+            if current == ancestor { return true }
+            guard let parent = openers[current] else { return false }
+            current = parent
+        }
+        return false
     }
 
     public var tiledWindowIds: [WindowId] {

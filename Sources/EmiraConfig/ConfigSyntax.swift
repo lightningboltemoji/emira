@@ -76,6 +76,8 @@ extension Config {
 
         if let rules = try table.displayRules("display") { config.displays = rules }
 
+        if let rules = try table.drawerRules("drawer") { config.drawerRules = rules }
+
         if let leftover = table.leftovers.first {
             throw ConfigSyntaxError.unknownKey(line: leftover.line, key: leftover.key)
         }
@@ -260,6 +262,7 @@ extension TOMLTable {
                 rule.workspace = try body.workspaceName("workspace")
                 rule.float = try body.bool("float")
                 rule.width = try body.presetSize("width")
+                rule.drawer = try body.drawerName("drawer")
                 if let leftover = body.leftovers.first {
                     throw ConfigSyntaxError.unknownKey(line: leftover.line, key: leftover.key)
                 }
@@ -275,13 +278,20 @@ extension TOMLTable {
             guard rule.hasAction else {
                 throw ConfigSyntaxError.badValue(
                     line: element.line, key: prefix,
-                    message: "must do something — set workspace, float or width")
+                    message: "must do something — set workspace, float, width or drawer")
             }
             guard !rule.contradictsItself else {
                 throw ConfigSyntaxError.badValue(
                     line: element.line, key: prefix,
                     message: "floats a window and then places it on the strip — a floating window has "
                            + "no column, so drop 'float = true' or drop the workspace and width")
+            }
+            guard !rule.drawerContradictsItself else {
+                throw ConfigSyntaxError.badValue(
+                    line: element.line, key: prefix,
+                    message: "puts a window in a drawer and then places it on the strip — a drawer's "
+                           + "window is on no workspace and takes its drawer's size, so drop the "
+                           + "workspace and width")
             }
             return rule
         }
@@ -327,6 +337,67 @@ extension TOMLTable {
             }
             return rule
         }
+    }
+
+    /// Each block a partial `[drawers]`, spelled as `[drawers]` spells it, for one drawer by name.
+    fileprivate mutating func drawerRules(_ prefix: String) throws -> [DrawerRule]? {
+        guard let elements = takeArray(of: prefix) else {
+            try refuseSingleTable(prefix, listing: "drawers")
+            return nil
+        }
+
+        return try elements.map { element in
+            var body = element.table
+            let name: String
+            var rule: DrawerRule
+            do {
+                guard let named = try body.drawerName("name") else {
+                    throw ConfigSyntaxError.badValue(line: element.line, key: prefix,
+                                                     message: "must name a drawer — set name")
+                }
+                name = named
+                rule = DrawerRule(name: name)
+                rule.top = try body.drawers("padding-top", \.drawers.padding.top)
+                rule.left = try body.drawers("padding-left", \.drawers.padding.left)
+                rule.bottom = try body.drawers("padding-bottom", \.drawers.padding.bottom)
+                rule.right = try body.drawers("padding-right", \.drawers.padding.right)
+                rule.backdropOpacity = try body.drawers("backdrop-opacity", \.drawers.backdropOpacity)
+                if let leftover = body.leftovers.first {
+                    throw ConfigSyntaxError.unknownKey(line: leftover.line, key: leftover.key)
+                }
+            } catch let error as ConfigSyntaxError {
+                throw error.qualified(by: prefix)
+            }
+            guard rule.hasOverride else {
+                throw ConfigSyntaxError.badValue(
+                    line: element.line, key: prefix,
+                    message: "must set something — padding-top, padding-left, padding-bottom, "
+                           + "padding-right or backdrop-opacity")
+            }
+            return rule
+        }
+    }
+
+    /// Read by `[drawers]`' own schema entry, as `layout(_:_:)` reads a display's gaps.
+    fileprivate mutating func drawers<Value>(_ name: String, _ field: KeyPath<Config, Value>) throws -> Value? {
+        guard let setting = ConfigSchema.setting(for: "drawers.\(name)"), let value = take(name) else {
+            return nil
+        }
+        var scratch = Config()
+        try setting.apply(value, spelled: name, &scratch)
+        return scratch[keyPath: field]
+    }
+
+    /// One word, as a command names a drawer: a name the CLI couldn't spell would be a drawer nothing
+    /// could open.
+    fileprivate mutating func drawerName(_ key: String) throws -> String? {
+        guard let value = take(key) else { return nil }
+        guard case .string(let text) = value.payload, !text.isEmpty,
+              !text.contains(where: \.isWhitespace) else {
+            throw ConfigSyntaxError.badValue(line: value.line, key: key,
+                                             message: "must be a drawer's name in quotes, one word")
+        }
+        return text
     }
 
     /// `[prefix]` where the file wants `[[prefix]]` parses and then goes nowhere: say so, rather than

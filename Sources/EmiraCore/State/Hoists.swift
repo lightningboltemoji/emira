@@ -68,8 +68,12 @@ extension State {
         // Only floats the user chose, and usually there are none.
         guard world.floating.values.contains(true) else { return [] }
 
+        // A drawer stands over a display's floats by design, so none is drawn back over it, and its own
+        // floats stand over it already.
+        let drawn = displaysUnderDrawers()
         let candidates = world.windows.values
             .filter { world.isFloatedByChoice($0.id) && world.isOnScreen($0.id) }
+            .filter { drawn.isEmpty || world.monitor(drawing: $0.frame).map(drawn.contains) != true }
             .map(\.id)
             .sorted()                                   // deterministic before anything orders it
         guard !candidates.isEmpty else { return [] }
@@ -83,7 +87,9 @@ extension State {
         var hoisted = Set(candidates.filter { float in
             guard let frame = frames[float] else { return false }
             return world.placedOnScreen.contains { placed in
-                guard let over = world.windows[placed]?.frame, over.intersects(frame) else { return false }
+                // Not a drawer: one closing takes its window away, and one open suppresses the hoist.
+                guard world.drawer(holding: placed) == nil,
+                      let over = world.windows[placed]?.frame, over.intersects(frame) else { return false }
                 return order.isInFront(placed, of: float)
             }
         })

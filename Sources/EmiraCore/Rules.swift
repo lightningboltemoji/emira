@@ -56,11 +56,14 @@ public struct WindowRule: Sendable, Equatable, Codable {
     /// Overrides the role either way: `false` tiles a window macOS classed a dialog.
     public var float: Bool?
     public var width: PresetSize?
+    /// Only into an empty drawer; an occupied one leaves the window to the rule's other fields.
+    public var drawer: String?
 
     public init(appId: String? = nil, appIdRegex: String? = nil,
                 title: String? = nil, titleRegex: String? = nil, role: WindowRole? = nil,
                 smallerThanFocused: Double? = nil, fromFocusedApp: Bool? = nil,
-                workspace: WorkspaceName? = nil, float: Bool? = nil, width: PresetSize? = nil) {
+                workspace: WorkspaceName? = nil, float: Bool? = nil, width: PresetSize? = nil,
+                drawer: String? = nil) {
         self.appId = appId
         self.appIdRegex = appIdRegex
         self.title = title
@@ -71,6 +74,7 @@ public struct WindowRule: Sendable, Equatable, Codable {
         self.workspace = workspace
         self.float = float
         self.width = width
+        self.drawer = drawer
     }
 
     public var hasMatcher: Bool {
@@ -78,11 +82,15 @@ public struct WindowRule: Sendable, Equatable, Codable {
             || smallerThanFocused != nil || fromFocusedApp != nil
     }
 
-    public var hasAction: Bool { workspace != nil || float != nil || width != nil }
+    public var hasAction: Bool { workspace != nil || float != nil || width != nil || drawer != nil }
 
     /// A float is on no strip, so this is refused at parse time. Only within one rule: two that combine
     /// into it are a merge, not a mistake.
     public var contradictsItself: Bool { float == true && (workspace != nil || width != nil) }
+
+    /// A drawer is on no strip either, and its size is its drawer's. `float` stays legal beside it: it
+    /// decides what the window is when the drawer is already full.
+    public var drawerContradictsItself: Bool { drawer != nil && (workspace != nil || width != nil) }
 
     public func matches(_ arrival: WindowArrival) -> Bool {
         if let appId, appId != arrival.bundleId { return false }
@@ -117,11 +125,14 @@ public struct RuleOutcome: Sendable, Equatable {
     public var float: Bool?
     /// `nil` is the ladder's first rung.
     public var width: PresetSize?
+    public var drawer: String?
 
-    public init(workspace: WorkspaceName? = nil, float: Bool? = nil, width: PresetSize? = nil) {
+    public init(workspace: WorkspaceName? = nil, float: Bool? = nil, width: PresetSize? = nil,
+                drawer: String? = nil) {
         self.workspace = workspace
         self.float = float
         self.width = width
+        self.drawer = drawer
     }
 }
 
@@ -133,6 +144,7 @@ public enum WindowRules {
             if let workspace = rule.workspace { outcome.workspace = workspace }
             if let float = rule.float { outcome.float = float }
             if let width = rule.width { outcome.width = width }
+            if let drawer = rule.drawer { outcome.drawer = drawer }
         }
         return outcome
     }
