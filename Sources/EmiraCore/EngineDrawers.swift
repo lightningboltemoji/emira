@@ -12,7 +12,7 @@ extension Engine {
     static func handleToggleDrawer(_ s: inout State, _ name: String) -> [Effect] {
         guard let monitor = s.monitors.focused else { return [] }
         if let open = s.openDrawer, open.name == name, open.monitor == monitor {
-            return closeDrawer(&s, returningFocus: true)
+            return closeDrawer(&s, focus: .back)
         }
         return openDrawer(&s, name, on: monitor, announcing: true)
     }
@@ -24,7 +24,7 @@ extension Engine {
 
     static func handleCloseDrawer(_ s: inout State) -> [Effect] {
         guard let open = s.openDrawer, open.monitor == s.monitors.focused else { return [] }
-        return closeDrawer(&s, returningFocus: true)
+        return closeDrawer(&s, focus: .back)
     }
 
     /// The occupant is evicted onto the strip, as `float off` brings a window in, and the window leaves
@@ -103,7 +103,7 @@ extension Engine {
                 guard open.monitor != monitor else { return [] }
                 leaving = open.monitor
             } else {
-                effects += closeDrawer(&s, returningFocus: false)
+                effects += closeDrawer(&s, focus: .stays)
             }
         }
 
@@ -122,9 +122,18 @@ extension Engine {
         return effects
     }
 
-    /// `returningFocus` hands focus back to what the drawer took it from, once the window is parked;
-    /// without it focus stays wherever it went.
-    static func closeDrawer(_ s: inout State, returningFocus: Bool) -> [Effect] {
+    /// Where focus goes as a drawer closes.
+    enum DrawerHandoff {
+        /// Where it went already, which is what closed the drawer.
+        case stays
+        /// Back to what the drawer took it from.
+        case back
+        /// To the strip under it.
+        case strip
+    }
+
+    /// Focus handed on is held until the window is parked.
+    static func closeDrawer(_ s: inout State, focus handoff: DrawerHandoff) -> [Effect] {
         guard let open = s.openDrawer else { return [] }
         let window = s.world.drawers[open.name]
         let attached = s.world.monitor(open.monitor) != nil
@@ -136,23 +145,28 @@ extension Engine {
         // screen is macOS's to animate, and one that left the drawer stays where it is.
         if let window, let before, isStanding(s, window) {
             effects += slideDrawer(&s, window, on: open.monitor, from: before, fencing: false)
-            if returningFocus { s.motion.holdFocus(until: window, on: open.monitor) }
+            if handoff != .stays { s.motion.holdFocus(until: window, on: open.monitor) }
         }
-        if returningFocus {
-            let heir = drawerHeir(s, open)
+        if handoff != .stays {
+            let heir = handoff == .back ? drawerHeir(s, open) : stripHeir(s, on: open.monitor)
             s.world.setFocus(heir)
             if let heir { effects.append(.focus(heir)) }
         }
         return effects + reassertTruthPlane(&s)
     }
 
-    /// What the drawer took focus from, if it's still in view, or else the display's usual successor.
+    /// What the drawer took focus from, if it's still in view, or else the strip under it.
     static func drawerHeir(_ s: State, _ open: OpenDrawer) -> WindowId? {
         if let back = open.returnFocus, s.world.windows[back] != nil, s.world.isOnScreen(back),
            s.world.drawer(holding: back) == nil {
             return back
         }
-        guard let shown = s.monitors.shown(on: open.monitor) else { return nil }
+        return stripHeir(s, on: open.monitor)
+    }
+
+    /// The strip's own focus on `monitor`: where the user last worked on it, or its first window.
+    static func stripHeir(_ s: State, on monitor: MonitorId) -> WindowId? {
+        guard let shown = s.monitors.shown(on: monitor) else { return nil }
         let strip = s.workspaces[shown]
         return [s.world.lastTiledFocus, s.workspaces[lastFocusOf: shown]].compactMap { $0 }
             .first { strip.columnIndex(ofWindow: $0) != nil } ?? strip.allWindowIds.first
@@ -247,7 +261,7 @@ extension Engine {
             return
         }
         if s.openDrawerWindow != nil, s.belongsToOpenDrawer(s.world.focusedWindow) { return }
-        effects += closeDrawer(&s, returningFocus: false)
+        effects += closeDrawer(&s, focus: .stays)
     }
 
     /// Focusing a window raises it within its app, over the dialogs that opened out of it, so they're
@@ -296,7 +310,7 @@ extension Engine {
         let wasOpen = s.openDrawerWindow == id
         leave(&s)
         guard wasOpen else { return reassertTruthPlane(&s) }
-        return closeDrawer(&s, returningFocus: true)
+        return closeDrawer(&s, focus: .back)
     }
 
     /// Back with focus, it opens where the user is; back without, it's put away.

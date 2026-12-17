@@ -22,13 +22,13 @@ A drawer is a name and at most one window, held off every workspace until it's s
 
 - **Opening and closing are transitions on the drawer's display.** The picture travels between the rectangle and the rectangle slid past the display edge nearest it (a tie rises from the bottom), as a window displacement under the move spring, and its layer is elevated over everything. A move between displays is one displacement in global space, drawn by both covers.
 - **Opening fences the drawer's app to the front** before the teleport: the pin fence (`confirmFocus`), banded on the rectangle, in the head batch with the capture. The `.focus` is paid once the fence clears, then each float inside the drawer is raised again, since focusing a window raises it over its own dialogs.
-- **A close that returns focus holds it until the window is parked**: activating the strip's app first would cover the drawer in the open.
+- **A close that hands focus on holds it until the window is parked**: activating the strip's app first would cover the drawer in the open.
 - **The cover matches the glass at its raise.** A window focus left the drawer for stands in front of it, so the drawer leaves under that window; a pin it covers is filmed and drawn under it rather than cut through it; and every window veiled before or after is filmed too, since the base is filmed without emira's own windows, veils included.
 - An open drawer is held clear of any other cover on its display, as a pin is, so the strip can move under it live.
 
 ## While open
 
-- The strip's verbs do nothing on a drawer's window; commands about a workspace act on the display's shown one.
+- The strip's verbs do nothing on a drawer's window; commands about a workspace act on the display's shown one. A drawer is on no workspace, so `focus-workspace` naming the one under it closes the drawer and focuses that strip, not what the drawer took focus from.
 - `[focus] follows-mouse` is suspended on the drawer's display, and works across displays as usual.
 - No float on the drawer's display is hoisted while the drawer is open or still leaving: hoist panels sit above the cover and the drawer both. A drawer's own window never counts as burying a float.
 - `[drawers] backdrop-opacity` veils the windows under an open drawer at the stronger of it and `unfocused-opacity`. The drawer's window and its floats are holes in the mask, since anything in front of a veiled window is cut out of its veil. There's no backdrop blur: the veil photograph is one per display, at one radius.

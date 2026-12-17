@@ -948,7 +948,7 @@ public enum Engine {
         guard s.world.windows[id] != nil, !s.world.fullScreen.contains(id) else { return [] }
         s.world.setFullScreen(id, true)
         // Its drawer closes while it's on its own Space, and it keeps focus there.
-        if s.openDrawerWindow == id { return closeDrawer(&s, returningFocus: false) }
+        if s.openDrawerWindow == id { return closeDrawer(&s, focus: .stays) }
         return reassertTruthPlane(&s)
     }
 
@@ -1582,7 +1582,11 @@ public enum Engine {
 
     private static func handleFocusWorkspace(_ s: inout State, _ ref: WorkspaceRef) -> [Effect] {
         let destination = s.resolve(ref)
-        guard destination != s.monitors.shown else { return [] }
+        guard destination != s.monitors.shown else {
+            // A drawer is on no workspace, so the one under it is still somewhere to go.
+            guard let open = s.openDrawer, open.monitor == s.monitors.focused else { return [] }
+            return closeDrawer(&s, focus: .strip)
+        }
         return switchWorkspace(&s, to: destination, animatingFrom: snapshots(s, of: [host(s, destination)]))
     }
 

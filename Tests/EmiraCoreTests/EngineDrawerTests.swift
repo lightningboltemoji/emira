@@ -567,6 +567,37 @@ import Testing
         #expect(settled.world.parkedSlots[WindowId(3)] != nil)
     }
 
+    /// The drawer is on no workspace, so the one it stands over is somewhere to go: onto its strip,
+    /// held until the window is parked, as a close by command is.
+    @Test func focusingTheWorkspaceUnderItClosesItOntoTheStrip() {
+        let (closed, fx) = Self.command(Self.opened(), .focusWorkspace(.name(.first)))
+        #expect(closed.openDrawer == nil)
+        #expect(closed.monitors.shown == .first)
+        #expect(closed.world.focusedWindow == WindowId(2))
+        let (settled, all) = EngineFix.settleRecording(closed, fx)
+        let parked = Self.index(all) { if case .park(WindowId(3), _) = $0 { true } else { false } }
+        let focused = Self.index(all) { $0 == .focus(WindowId(2)) }
+        #expect(parked != nil && focused != nil && parked! < focused!)
+        #expect(settled.world.focusedWindow == WindowId(2))
+    }
+
+    /// Not back to a float it took focus from, which is on no workspace either.
+    @Test func focusingTheWorkspaceUnderItPassesOverAFloatItTookFocusFrom() {
+        let (floated, fx) = Self.command(Self.world(), .float(.on))
+        let floating = EngineFix.settle(floated, fx)
+        let s = Self.opened(floating)
+        #expect(s.openDrawer?.returnFocus == WindowId(2))
+        let (closed, _) = Self.command(s, .focusWorkspace(.name(.first)))
+        #expect(closed.world.focusedWindow == WindowId(1))
+    }
+
+    @Test func focusingTheWorkspaceInViewWithNoDrawerOpenChangesNothing() {
+        let s = Self.world()
+        let (after, fx) = Self.command(s, .focusWorkspace(.name(.first)))
+        #expect(after == s)
+        #expect(fx.isEmpty)
+    }
+
     // Pointer, hoists, veils
 
     @Test func hoveringTheStripUnderItIsIgnored() {
@@ -727,6 +758,18 @@ import Testing
         let frame = settled.world.windows[WindowId(3)]!.frame
         #expect(EngineFix.approx(frame, Rect(x: 1100, y: 80, width: 800, height: 640)))
         #expect(settled.world.focusedWindow == WindowId(3))
+    }
+
+    /// Onto the strip it stands over, not the display it took focus from.
+    @Test func focusingTheWorkspaceUnderItStaysOnItsDisplay() {
+        let s = EngineDrawerTests.opened(Self.desktop())
+        let (carried, fx) = Engine.reduce(s, .command(.moveToMonitor(.direction(.right))))
+        let moved = EngineFix.settle(carried, fx)
+        let under = moved.monitors.shown(on: Self.right)!
+        let (closed, _) = Engine.reduce(moved, .command(.focusWorkspace(.name(under))))
+        #expect(closed.openDrawer == nil)
+        #expect(closed.monitors.focused == Self.right)
+        #expect(closed.world.focusedWindow == WindowId(2))
     }
 
     @Test func aDropOnTheOtherDisplayMovesTheDrawer() {
