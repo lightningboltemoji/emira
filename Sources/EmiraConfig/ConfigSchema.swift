@@ -490,9 +490,9 @@ public enum ConfigSchema {
     private static let drawerBlock = """
     # A drawer shaped differently from the rest. A drawer is a name and at most one window, held off
     # every workspace until it's opened over the strip; any name works, and a window rule or
-    # `move-to-drawer` fills it. One block per drawer that disagrees with [drawers], setting only what it
-    # disagrees about, spelled as [drawers] spells it. Where two blocks name the same drawer, the later
-    # one wins key by key.
+    # `move-into-drawer` fills it. One block per drawer that disagrees with [drawers], setting only what
+    # it disagrees about, spelled as [drawers] spells it. Where two blocks name the same drawer, the
+    # later one wins key by key.
     [[drawer]]
 
     name = "music"

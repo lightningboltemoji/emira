@@ -140,7 +140,11 @@ public enum Command: Sendable, Codable, Equatable {
     /// Whichever is open on the acting display.
     case closeDrawer
     /// Evicts the occupant: the user named this window, as `pin` names a side.
-    case moveToDrawer(String)
+    case moveIntoDrawer(String)
+    /// Onto the strip in view, keeping focus.
+    case moveOutOfDrawer
+    /// `moveOutOfDrawer` if the focused window is this drawer's, otherwise `moveIntoDrawer`.
+    case toggleInDrawer(String)
     /// Through `/bin/sh`, without waiting. A window it opens arrives later as an ordinary creation.
     case exec(String)
     /// What it changes arrives as `configChanged`.

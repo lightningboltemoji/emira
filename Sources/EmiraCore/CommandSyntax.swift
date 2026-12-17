@@ -151,7 +151,9 @@ extension Command {
         case .toggleDrawer(let name):         return ["toggle-drawer", name]
         case .openDrawer(let name):           return ["open-drawer", name]
         case .closeDrawer:                    return ["close-drawer"]
-        case .moveToDrawer(let name):         return ["move-to-drawer", name]
+        case .moveIntoDrawer(let name):       return ["move-into-drawer", name]
+        case .moveOutOfDrawer:                return ["move-out-of-drawer"]
+        case .toggleInDrawer(let name):       return ["toggle-in-drawer", name]
         case .exec(let line):                 return ["exec", line]
         case .override(let intent):           return ["config", OverrideIntent.word] + intent.words
         case .debug(let command):             return [DebugCommand.name] + command.words
@@ -246,9 +248,16 @@ extension Vocabulary {
         Verb("close-drawer", summary: "Close the drawer open on this display.",
              build: bare(.closeDrawer)),
 
-        Verb("move-to-drawer", argument: .drawer,
+        Verb("move-into-drawer", argument: .drawer,
              summary: "Put the focused window in a drawer, evicting what was there.",
-             build: { verb, args in .moveToDrawer(try drawerName(args, verb: verb)) }),
+             build: { verb, args in .moveIntoDrawer(try drawerName(args, verb: verb)) }),
+
+        Verb("move-out-of-drawer", summary: "Take the focused window out of its drawer.",
+             build: bare(.moveOutOfDrawer)),
+
+        Verb("toggle-in-drawer", argument: .drawer,
+             summary: "Put the focused window in a drawer, or take it out if it's there.",
+             build: { verb, args in .toggleInDrawer(try drawerName(args, verb: verb)) }),
 
         Verb("focus-workspace", argument: .workspace,
              summary: "Switch to a workspace, wherever it lives.",

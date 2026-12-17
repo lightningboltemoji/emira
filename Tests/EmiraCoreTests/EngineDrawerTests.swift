@@ -398,7 +398,7 @@ import Testing
 
     @Test func movingAWindowIntoADrawerEvictsTheOccupantOntoTheStrip() {
         let s = Self.world()
-        let (after, fx) = Self.command(s, .moveToDrawer(Self.music))
+        let (after, fx) = Self.command(s, .moveIntoDrawer(Self.music))
         let settled = EngineFix.settle(after, fx)
         #expect(settled.world.drawers[Self.music] == WindowId(2))
         #expect(settled.world.participatesInTiling(WindowId(3)))
@@ -412,7 +412,7 @@ import Testing
 
     @Test func movingAWindowIntoAnEmptyDrawerSlidesItTowardsItsEdge() {
         let s = EngineFix.world(2, config: EngineFix.halfWidth)
-        let (after, fx) = Self.command(s, .moveToDrawer("notes"))
+        let (after, fx) = Self.command(s, .moveIntoDrawer("notes"))
         #expect(after.world.drawers["notes"] == WindowId(2))
         #expect(after.motion.windowAnimator(WindowId(2)) != nil)
         // On top of its successor, which focus has gone to but which never stood over it.
@@ -423,6 +423,51 @@ import Testing
         let settled = EngineFix.settle(after, fx)
         #expect(settled.world.parkedSlots[WindowId(2)] != nil)
         #expect(settled.world.focusedWindow == WindowId(1))
+    }
+
+    @Test func movingTheOccupantIntoItsOwnDrawerChangesNothing() {
+        let s = Self.opened()
+        let (after, fx) = Self.command(s, .moveIntoDrawer(Self.music))
+        #expect(after == s)
+        #expect(fx.isEmpty)
+    }
+
+    @Test func movingItOutTilesItAndKeepsFocus() {
+        let (after, fx) = Self.command(Self.opened(), .moveOutOfDrawer)
+        let settled = EngineFix.settle(after, fx)
+        #expect(settled.world.drawers.isEmpty)
+        #expect(settled.openDrawer == nil)
+        #expect(settled.world.focusedWindow == WindowId(3))
+        #expect(settled.workspaces.workspace(of: WindowId(3)) == settled.monitors.shown)
+    }
+
+    @Test func movingAWindowOutOfNoDrawerChangesNothing() {
+        let s = Self.world()
+        let (after, fx) = Self.command(s, .moveOutOfDrawer)
+        #expect(after == s)
+        #expect(fx.isEmpty)
+    }
+
+    @Test func toggleInDrawerPutsAWindowInAndTakesItBackOut() {
+        let (into, fx) = Self.command(Self.world(), .toggleInDrawer(Self.music))
+        let filled = EngineFix.settle(into, fx)
+        #expect(filled.world.drawers[Self.music] == WindowId(2))
+        #expect(filled.workspaces.workspace(of: WindowId(3)) == filled.monitors.shown)
+
+        let opened = Self.opened(filled)
+        #expect(opened.world.focusedWindow == WindowId(2))
+        let (out, outFx) = Self.command(opened, .toggleInDrawer(Self.music))
+        let emptied = EngineFix.settle(out, outFx)
+        #expect(emptied.world.drawers.isEmpty)
+        #expect(emptied.openDrawer == nil)
+        #expect(emptied.world.focusedWindow == WindowId(2))
+        #expect(emptied.workspaces.workspace(of: WindowId(2)) == emptied.monitors.shown)
+    }
+
+    @Test func toggleInDrawerMovesAWindowFromAnotherDrawerIn() {
+        let (after, fx) = Self.command(Self.opened(), .toggleInDrawer("notes"))
+        let settled = EngineFix.settle(after, fx)
+        #expect(settled.world.drawers == ["notes": WindowId(3)])
     }
 
     @Test func floatOffTilesItAndKeepsFocus() {

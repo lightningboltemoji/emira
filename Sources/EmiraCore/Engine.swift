@@ -968,8 +968,14 @@ public enum Engine {
         case .closeDrawer:
             return handleCloseDrawer(&s)
 
-        case .moveToDrawer(let name):
-            return handleMoveToDrawer(&s, name)
+        case .moveIntoDrawer(let name):
+            return handleMoveIntoDrawer(&s, name)
+
+        case .moveOutOfDrawer:
+            return handleMoveOutOfDrawer(&s)
+
+        case .toggleInDrawer(let name):
+            return handleToggleInDrawer(&s, name)
 
         case .closeWindow:
             // Changes nothing until the app answers with `windowDestroyed`: an unsaved document may keep

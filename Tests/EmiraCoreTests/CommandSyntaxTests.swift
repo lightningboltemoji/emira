@@ -31,7 +31,8 @@ import Testing
         .moveWorkspaceToMonitor(.previous), .moveWorkspaceToMonitor(.index(3)),
         .moveWorkspaceToMonitorAndFocus(.next), .moveWorkspaceToMonitorAndFocus(.direction(.left)),
         .closeWindow, .centerColumn, .watch(.desktop), .watch(.presentation),
-        .toggleDrawer("music"), .openDrawer("notes"), .closeDrawer, .moveToDrawer("music"),
+        .toggleDrawer("music"), .openDrawer("notes"), .closeDrawer, .moveIntoDrawer("music"),
+        .moveOutOfDrawer, .toggleInDrawer("music"),
         .exec("ghostty"), .exec("osascript -e 'tell application \"Ghostty\" to new window'"),
         .override(.set(key: "layout.width-presets", value: "[0.5, 1]")),
         .override(.toggle(key: "focus.unfocused-opacity", value: "1")),
@@ -154,7 +155,9 @@ import Testing
             "toggle-drawer": "toggle-drawer <name>",
             "open-drawer": "open-drawer <name>",
             "close-drawer": "close-drawer",
-            "move-to-drawer": "move-to-drawer <name>",
+            "move-into-drawer": "move-into-drawer <name>",
+            "move-out-of-drawer": "move-out-of-drawer",
+            "toggle-in-drawer": "toggle-in-drawer <name>",
             "focus-workspace": "focus-workspace <0-9|a-z|(next|prev)[-non-empty]>",
             "move-to-workspace": "move-to-workspace <0-9|a-z|(next|prev)[-non-empty]>",
             "move-to-workspace-and-focus":
@@ -448,7 +451,7 @@ import Testing
                                                        expected: "<name>")) {
             try Command.parse(["toggle-drawer", "two words"])
         }
-        #expect(throws: CommandSyntaxError.self) { try Command.parse(["move-to-drawer"]) }
+        #expect(throws: CommandSyntaxError.self) { try Command.parse(["move-into-drawer"]) }
     }
 
     @Test func aDebugMoveNamesADrawerOnlyWithItsPrefix() throws {

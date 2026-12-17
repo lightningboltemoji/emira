@@ -145,7 +145,9 @@ public enum Catalog {
         "toggle-drawer": Self.noDrawer,
         "open-drawer": Self.noDrawer,
         "close-drawer": Self.noDrawer,
-        "move-to-drawer": Self.noDrawer,
+        "move-into-drawer": Self.noDrawer,
+        "move-out-of-drawer": Self.noDrawer,
+        "toggle-in-drawer": Self.noDrawer,
 
         "focus-workspace": Self.oneWorkspace,
         "move-to-workspace": Self.oneWorkspace,

@@ -29,7 +29,7 @@ extension Engine {
 
     /// The occupant is evicted onto the strip, as `float off` brings a window in, and the window leaves
     /// wherever it was for the drawer, closed.
-    static func handleMoveToDrawer(_ s: inout State, _ name: String) -> [Effect] {
+    static func handleMoveIntoDrawer(_ s: inout State, _ name: String) -> [Effect] {
         guard let monitor = s.monitors.focused, let window = s.world.focusedWindow,
               s.world.windows[window] != nil, s.world.drawers[name] != window else { return [] }
         var effects: [Effect] = []
@@ -54,6 +54,18 @@ extension Engine {
         }
         effects += slideDrawer(&s, window, on: monitor, from: before, fencing: false)
         return effects + reassertTruthPlane(&s)
+    }
+
+    static func handleMoveOutOfDrawer(_ s: inout State) -> [Effect] {
+        guard let window = s.world.focusedWindow, s.world.drawer(holding: window) != nil else { return [] }
+        return tileDrawerWindow(&s, window)
+    }
+
+    static func handleToggleInDrawer(_ s: inout State, _ name: String) -> [Effect] {
+        guard let window = s.world.focusedWindow, s.world.drawers[name] == window else {
+            return handleMoveIntoDrawer(&s, name)
+        }
+        return tileDrawerWindow(&s, window)
     }
 
     // Opening and closing
@@ -341,7 +353,7 @@ extension Engine {
         return heir.map { effects + [.focus($0)] } ?? effects
     }
 
-    /// `float off`: out of the drawer onto the strip in view, from where it stands, keeping focus.
+    /// Out of the drawer onto the strip in view, from where it stands, keeping focus.
     static func tileDrawerWindow(_ s: inout State, _ id: WindowId) -> [Effect] {
         let before = strandedGeometry(&s)
         let beside = tiledAnchor(s)
