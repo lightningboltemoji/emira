@@ -30,6 +30,7 @@ import Testing
         .moveToMonitorAndFocus(.next), .moveToMonitorAndFocus(.direction(.up)),
         .moveWorkspaceToMonitor(.previous), .moveWorkspaceToMonitor(.index(3)),
         .moveWorkspaceToMonitorAndFocus(.next), .moveWorkspaceToMonitorAndFocus(.direction(.left)),
+        .focusMonitor(.nextWrapping), .moveWorkspaceToMonitorAndFocus(.previousWrapping),
         .closeWindow, .centerColumn, .watch(.desktop), .watch(.presentation),
         .toggleDrawer("music"), .openDrawer("notes"), .closeDrawer, .moveIntoDrawer("music"),
         .moveOutOfDrawer, .toggleInDrawer("music"),
@@ -162,12 +163,14 @@ import Testing
             "move-to-workspace": "move-to-workspace <0-9|a-z|(next|prev)[-non-empty]>",
             "move-to-workspace-and-focus":
                 "move-to-workspace-and-focus <0-9|a-z|(next|prev)[-non-empty]>",
-            "focus-monitor": "focus-monitor <N|left|right|up|down|next|prev>",
-            "move-to-monitor": "move-to-monitor <N|left|right|up|down|next|prev>",
-            "move-to-monitor-and-focus": "move-to-monitor-and-focus <N|left|right|up|down|next|prev>",
-            "move-workspace-to-monitor": "move-workspace-to-monitor <N|left|right|up|down|next|prev>",
+            "focus-monitor": "focus-monitor <N|left|right|up|down|(next|prev)[-wrap]>",
+            "move-to-monitor": "move-to-monitor <N|left|right|up|down|(next|prev)[-wrap]>",
+            "move-to-monitor-and-focus":
+                "move-to-monitor-and-focus <N|left|right|up|down|(next|prev)[-wrap]>",
+            "move-workspace-to-monitor":
+                "move-workspace-to-monitor <N|left|right|up|down|(next|prev)[-wrap]>",
             "move-workspace-to-monitor-and-focus":
-                "move-workspace-to-monitor-and-focus <N|left|right|up|down|next|prev>",
+                "move-workspace-to-monitor-and-focus <N|left|right|up|down|(next|prev)[-wrap]>",
             "exec": "exec <shell command>",
             "config": "config override [toggle] <key> <value> | override reset [<key>]",
             "watch": "watch [desktop|presentation]",
@@ -228,6 +231,8 @@ import Testing
                 == .focusWorkspace(.previousOccupied))
         #expect(try Command.parse(["focus-workspace", "previous-non-empty"])
                 == .focusWorkspace(.previousOccupied))
+        #expect(try Command.parse(["focus-monitor", "prev-wrap"]) == .focusMonitor(.previousWrapping))
+        #expect(try Command.parse(["focus-monitor", "previous-wrap"]) == .focusMonitor(.previousWrapping))
     }
 
     @Test func togglesDefaultToToggleWhenTheArgumentIsOmitted() throws {

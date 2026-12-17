@@ -105,6 +105,8 @@ public enum MonitorRef: Sendable, Codable, Equatable {
     case direction(Direction)
     case next
     case previous
+    case nextWrapping
+    case previousWrapping
 }
 
 public enum Command: Sendable, Codable, Equatable {

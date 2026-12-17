@@ -25,7 +25,7 @@ import Testing
 
     /// Resolving to the acting display is how "nowhere to go" is spelled, and every verb turns it into
     /// silence.
-    @Test func everyRelativeRefClampsAtTheEndsOfTheEnumeration() {
+    @Test func nextAndPreviousClampAtTheEndsOfTheEnumeration() {
         var s = desktop()
         #expect(s.resolve(.previous) == left)         // already the first
         #expect(s.resolve(.next) == right)
@@ -33,6 +33,36 @@ import Testing
         s.monitors.focus(below)
         #expect(s.resolve(.next) == below)            // already the last
         #expect(s.resolve(.previous) == right)
+    }
+
+    @Test func theWrappingRefsComeRoundAtTheEnds() {
+        var s = desktop()
+        #expect(s.resolve(.previousWrapping) == below)
+        #expect(s.resolve(.nextWrapping) == right)
+        s.monitors.focus(below)
+        #expect(s.resolve(.nextWrapping) == left)
+        #expect(s.resolve(.previousWrapping) == right)
+    }
+
+    /// With two displays either one names the other, so a single key sends work back and forth.
+    @Test func withTwoDisplaysEitherWrappingRefIsTheOther() {
+        var s = State()
+        s.setMonitors([
+            MonitorInfo(id: left, frame: Rect(x: 0, y: 0, width: 1000, height: 800)),
+            MonitorInfo(id: right, frame: Rect(x: 1000, y: 0, width: 1000, height: 800)),
+        ])
+        #expect(s.resolve(.nextWrapping) == right)
+        #expect(s.resolve(.previousWrapping) == right)
+        s.monitors.focus(right)
+        #expect(s.resolve(.nextWrapping) == left)
+        #expect(s.resolve(.previousWrapping) == left)
+    }
+
+    @Test func aLoneDisplayWrapsToItself() {
+        var s = State()
+        s.setMonitors([MonitorInfo(id: left, frame: Rect(x: 0, y: 0, width: 1000, height: 800))])
+        #expect(s.resolve(.nextWrapping) == left)
+        #expect(s.resolve(.previousWrapping) == left)
     }
 
     /// `below` enumerates after `right`, so reaching it with `down` is spatial, not positional.
@@ -66,6 +96,7 @@ import Testing
         let s = State()
         #expect(s.resolve(.index(1)) == nil)
         #expect(s.resolve(.next) == nil)
+        #expect(s.resolve(.nextWrapping) == nil)
         #expect(s.resolve(.direction(.right)) == nil)
     }
 }

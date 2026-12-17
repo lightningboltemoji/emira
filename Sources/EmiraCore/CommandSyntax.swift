@@ -444,6 +444,8 @@ extension Vocabulary {
         switch word {
         case "next": return .next
         case "previous", "prev": return .previous
+        case "next-wrap": return .nextWrapping
+        case "previous-wrap", "prev-wrap": return .previousWrapping
         default:
             if let direction = Direction(rawValue: word) { return .direction(direction) }
             guard let index = Int(word), index >= 1 else { throw badArgument(word, verb: verb) }
@@ -491,9 +493,9 @@ extension Verb.Argument {
 
     static let monitor = Verb.Argument.address(
         words: Direction.allCases.map { MonitorRef.direction($0).word }
-            + [MonitorRef.next, .previous].map(\.word),
+            + [MonitorRef.next, .previous, .nextWrapping, .previousWrapping].map(\.word),
         name: .number(atLeast: 1),
-        grammar: "N|left|right|up|down|next|prev")
+        grammar: "N|left|right|up|down|(next|prev)[-wrap]")
 }
 
 extension StringProtocol {
@@ -549,6 +551,8 @@ extension MonitorRef {
         case .direction(let direction): return direction.rawValue
         case .next: return "next"
         case .previous: return "previous"
+        case .nextWrapping: return "next-wrap"
+        case .previousWrapping: return "previous-wrap"
         }
     }
 }

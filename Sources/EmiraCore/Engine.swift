@@ -122,6 +122,8 @@ public struct State: Sendable, Equatable, Codable {
         case .index(let n):     return ids[min(max(n - 1, 0), ids.count - 1)]
         case .next:             return ids[min(here + 1, ids.count - 1)]
         case .previous:         return ids[max(here - 1, 0)]
+        case .nextWrapping:     return ids[(here + 1) % ids.count]
+        case .previousWrapping: return ids[(here + ids.count - 1) % ids.count]
         case .direction(let d): return nearestMonitor(from: acting, towards: d) ?? acting
         }
     }
