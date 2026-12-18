@@ -15,7 +15,7 @@ import EmiraCore
 
     static func world() -> State {
         var state = State(config: Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                         transitionMode: .off,
+                                         coverMode: .off,
                                          guide: settings()))
         state.setMonitors([MonitorInfo(id: display, frame: working)])
         for raw in UInt64(1)...2 {

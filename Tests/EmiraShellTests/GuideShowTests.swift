@@ -59,7 +59,7 @@ import EmiraGuide
     /// Both windows are on the first display; the second shows an empty workspace.
     static func world(_ guide: GuideSettings = settings()) -> State {
         var state = State(config: Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                         transitionMode: .off, guide: guide))
+                                         coverMode: .off, guide: guide))
         state.setMonitors([MonitorInfo(id: first, frame: working),
                            MonitorInfo(id: second, frame: Rect(x: 1000, y: 0,
                                                                width: 800, height: 600))])

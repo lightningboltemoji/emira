@@ -120,7 +120,7 @@ import Testing
         #expect(r.inset(by: EdgeInsets(uniform: 8)) == Rect(x: 8, y: 8, width: 84, height: 84))
     }
 
-    // Where `WindowAnimation.crop` pins a still
+    // Where `Fill.crop` pins a still
 
     @Test func aGrownWindowKeepsTheStillInItsTopLeftCorner() {
         let rect = Rect(x: 100, y: 50, width: 900, height: 500)

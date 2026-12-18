@@ -28,7 +28,7 @@ public enum Catalog {
             return Take(scene: Scenes.drawer(DrawerSettings()), showsFocus: false)
         case .focus:
             return Take(scene: Scenes.fourColumns)
-        case .mouse:
+        case .pointer:
             return Take(scene: Scenes.twoColumns)
         case .keys:
             // The long strip, which most verbs with a picture play over.
@@ -194,11 +194,12 @@ public enum Catalog {
 
     public static let notDemonstrable: [String: String] = [
         "animation.hold-timeout": noCover,
-        "animation.workspace": oneWorkspace,
-        "animation.pinch.depth": oneWorkspace,
-        "animation.pinch.duration": oneWorkspace,
-        "animation.pinch.overlap": oneWorkspace,
-        "animation.pinch.damping-ratio": oneWorkspace,
+        "animation.workspace.style": oneWorkspace,
+        "animation.workspace.pinch.depth": oneWorkspace,
+        "animation.workspace.pinch.damping-ratio": oneWorkspace,
+        "animation.workspace.pinch.duration": oneWorkspace,
+        "animation.workspace.pinch.overlap": oneWorkspace,
+        "animation.drawer.style": noDrawer,
     ]
 
     private static let noCover = """
@@ -251,40 +252,41 @@ public enum Catalog {
 
         case "focus.system-events":
             return Scenes.systemEvents
-        case "focus.follows-mouse":
+        case "focus.follows-pointer":
             return Scenes.pointerCrosses
 
-        case "mouse.hide":
+        case "pointer.hide":
             return Scenes.pointerHides
-        case "mouse.follows-focus":
+        case "pointer.follows-focus":
             return Scenes.pointerRungs
-        case "mouse.trackpad-scroll", "mouse.trackpad-scroll-direction":
+        case "trackpad.scroll", "trackpad.scroll-direction":
             return Scenes.trackpadSwipe
 
-        case "animation.transition":
+        case "animation.snap-all":
             return Scenes.rearrange
+        // Every take staggers under `off`, but this is the one whose head shows what `exact` pays.
         case "animation.cover":
             return Scenes.coverTrade
 
-        case "animation.window":
+        case "animation.fill":
             return Scenes.widthLadder(config).looking(.stack)
+
+        // A scroll, since `slide-pinch` differs from `slide` only while the view travels.
+        case "animation.window.style":
+            return Scenes.strideRight
 
         // Each paced by the spring being edited: one complete motion, then rest, whatever the slider
         // says.
-        case "animation.scroll.stiffness", "animation.scroll.damping-ratio":
-            return Scenes.strideRight.paced(by: Scenes.beat(config.scrollSpring, over: 900))
+        case "animation.spring.stiffness", "animation.spring.damping-ratio":
+            return Scenes.translate.paced(by: Scenes.beat(config.spring, over: 1200))
         // The smear is at its longest where the step is, which is a scroll at the spring's peak.
         case "animation.motion-blur", "animation.motion-blur-attack":
-            return Scenes.strideRight.paced(by: Scenes.beat(config.scrollSpring, over: 900))
-        // Paced by the scroll, which the pinch is timed to.
-        case "animation.pinch.scroll-depth":
-            return Scenes.strideRight.paced(by: Scenes.beat(config.scrollSpring, over: 900))
-        case "animation.glide.stiffness", "animation.glide.damping-ratio":
+            return Scenes.strideRight.paced(by: Scenes.beat(config.spring, over: 900))
+        // Paced by the spring, which the pinch is timed to.
+        case "animation.window.pinch.depth", "animation.window.pinch.damping-ratio":
+            return Scenes.strideRight.paced(by: Scenes.beat(config.spring, over: 900))
+        case "trackpad.glide.stiffness", "trackpad.glide.damping-ratio":
             return Scenes.trackpadSwipe.paced(by: Scenes.beat(config.glideSpring, over: 400))
-        case "animation.resize.stiffness", "animation.resize.damping-ratio":
-            return Scenes.widthLadder(config).paced(by: Scenes.beat(config.resizeSpring, over: 300))
-        case "animation.movement.stiffness", "animation.movement.damping-ratio":
-            return Scenes.translate.paced(by: Scenes.beat(config.moveSpring, over: 1200))
 
         // A close framing and a life cycle are exclusive: a lens pushed in on a guide that isn't up
         // frames only wallpaper. So the two settings about the life cycle play it wide, and the rest are
@@ -529,7 +531,7 @@ public enum Scenes {
                 (3.9, .cue(nil))],
         period: 5.0)
 
-    /// Pure translation, so the movement spring is the only one in the shot.
+    /// Pure translation, so the spring is the only thing in the shot.
     static let translate = Take(
         scene: threeAcross,
         beats: [(1.0, .moveColumn(ColumnId(91), to: 2)),

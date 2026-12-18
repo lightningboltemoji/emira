@@ -12,7 +12,7 @@ import Testing
     }
 
     private func laptopOnly(_ count: UInt64 = 2) -> State {
-        var s = State(config: Config(transitionMode: .off))
+        var s = State(config: Config(coverMode: .off))
         (s, _) = Engine.reduce(s, .screensChanged([info(laptop, main: true)]))
         for raw in 1...max(count, 1) where count > 0 {
             let (next, fx) = Engine.reduce(s, .windowCreated(EngineFix.snapshot(raw)))
@@ -163,7 +163,7 @@ import Testing
     // The acting monitor and the focused window, kept in agreement
 
     @Test func focusFollowsMouseAcrossDisplaysMovesTheActingMonitor() {
-        var s = State(config: Config(focusFollowsMouse: true, transitionMode: .off))
+        var s = State(config: Config(focusFollowsPointer: true, coverMode: .off))
         (s, _) = Engine.reduce(s, .screensChanged([info(laptop, main: true), info(studio, x: 1000)]))
         let (first, fx) = Engine.reduce(s, .windowCreated(EngineFix.snapshot(1)))
         s = EngineFix.settle(first, fx)

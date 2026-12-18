@@ -1,6 +1,7 @@
 import AppKit
 import Testing
 import EmiraConfig
+import EmiraCore
 @testable import EmiraSettings
 
 @MainActor
@@ -22,7 +23,7 @@ import EmiraConfig
     @Test func eachKindGetsTheControlItAsksFor() throws {
         #expect(try Self.control("layout.center-focused-column") is ToggleControl)
         #expect(try Self.control("layout.column-gap") is NumberControl)
-        #expect(try Self.control("mouse.follows-focus") is ChoiceControl)
+        #expect(try Self.control("pointer.follows-focus") is ChoiceControl)
         #expect(try Self.control("layout.width-presets") is SizeListControl)
     }
 
@@ -56,10 +57,10 @@ import EmiraConfig
         }
     }
 
-    @Test func theSpringsAreAdvancedDialsOfAnimation() {
-        let springs = ConfigSchema.settings.filter { $0.key.hasPrefix("animation.") && $0.key.hasSuffix("stiffness") }
-        #expect(springs.count == 4)
-        #expect(springs.allSatisfy { $0.section == .animation && $0.isAdvanced })
+    @Test func theSpringsAreAdvancedDials() {
+        let springs = ConfigSchema.settings.filter { $0.key.hasSuffix("stiffness") }
+        #expect(springs.map(\.key) == ["trackpad.glide.stiffness", "animation.spring.stiffness"])
+        #expect(springs.allSatisfy { $0.isAdvanced })
 
         for section in ControlSlab.sections {
             let entries = ConfigSchema.settings.filter { $0.section == section }
@@ -85,10 +86,42 @@ import EmiraConfig
         // The sub-tab carries the word, so no heading repeats it.
         #expect(guide.groups.isEmpty)
 
-        // The four spring tables and the pinch's label themselves, behind the Advanced disclosure — and
-        // `animation`'s main surface is one table, so it gets no sub-tabs.
-        #expect(try slab(of: .animation).subtabTitles.isEmpty)
-        #expect(try slab(of: .animation).groups == ["Scroll", "Resize", "Movement", "Glide", "Pinch"])
+        // A section with rows of its own gets no sub-tabs, which would have to claim those rows for one
+        // of its tables: its tables are headed, by their path below the section.
+        let animation = try slab(of: .animation)
+        #expect(animation.subtabTitles.isEmpty)
+        #expect(animation.groups == ["Window", "Window pinch", "Workspace", "Workspace pinch", "Drawer",
+                                     "Spring"])
+        let pointer = try slab(of: .pointer)
+        #expect(pointer.subtabTitles.isEmpty)
+        #expect(pointer.groups == ["Trackpad", "Trackpad glide"])
+    }
+
+    /// A pinch's rows mean something only while its style pinches. They're built once and shown from
+    /// the draft, heading and all, since the style picker that decides is itself a row.
+    @Test func aPinchsRowsShowOnlyWhileItsStylePinches() throws {
+        let slab = ControlSlab()
+        slab.select(section: try #require(ControlSlab.sections.firstIndex(of: .animation)))
+        func shown(_ prefix: String) -> [Bool] {
+            slab.controls.filter { $0.key.hasPrefix(prefix) }.map { !$0.view.isHidden }
+        }
+
+        slab.show(try Draft(""))
+        #expect(shown("animation.window.pinch.") == [false, false])
+        #expect(shown("animation.workspace.pinch.") == [false, false, false, false])
+        #expect(slab.headings["Window pinch"]?.isHidden == true)
+        #expect(slab.headings["Workspace"]?.isHidden == false)
+
+        slab.show(try Draft("[animation.window]\nstyle = \"slide-pinch\"\n"))
+        #expect(shown("animation.window.pinch.") == [true, true])
+        #expect(shown("animation.workspace.pinch.") == [false, false, false, false])
+        #expect(slab.headings["Window pinch"]?.isHidden == false)
+        #expect(slab.headings["Workspace pinch"]?.isHidden == true)
+
+        slab.show(try Draft("[animation.workspace]\nstyle = \"pinch\"\n"))
+        #expect(shown("animation.workspace.pinch.") == [true, true, true, true])
+        #expect(slab.headings["Workspace pinch"]?.isHidden == false)
+        #expect(shown("animation.window.style") == [true])
     }
 
     @Test func aSubTabShowsItsOwnTablesRowsAndNoOthers() throws {
@@ -115,6 +148,13 @@ import EmiraConfig
         }
         #expect(widest >= ChoiceControl.segmentLimit,
                 "no vocabulary reaches the pop-up branch, which is therefore never exercised")
+    }
+
+    /// Four words can still be too long for the well, and a truncated segment hides its choice.
+    @Test func aVocabularyTooLongForTheWellIsAPopUp() {
+        #expect(!ChoiceControl.segments(CoverMode.allCases.map(\.rawValue)))
+        #expect(ChoiceControl.segments(PointerFollowsFocus.allCases.map(\.rawValue)))
+        #expect(ChoiceControl.segments(WindowStyle.allCases.map(\.rawValue)))
     }
 
     /// Guards against a row pinned to a stack it has not been added to, which hangs the app.

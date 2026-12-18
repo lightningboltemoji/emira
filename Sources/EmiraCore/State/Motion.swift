@@ -189,11 +189,16 @@ public struct Viewport: Sendable, Equatable, Codable {
     /// Counts re-aims, not frames, so the shell's hold deadline re-arms on every redirect, including
     /// the ones that leave `offset.target` where it was.
     public internal(set) var retargetGeneration: UInt64
+    /// Whether anything has been put in motion here since the last cover came down, which prices that
+    /// cover's dissolve. On the viewport rather than the session: an edit seeds its displacements
+    /// before the session it rides is opened.
+    public internal(set) var animated: Bool
 
     init(offset: Animator) {
         self.offset = offset
         self.transition = nil
         self.retargetGeneration = 0
+        self.animated = false
     }
 }
 
@@ -218,7 +223,7 @@ public struct Motion: Sendable, Equatable, Codable {
     /// Used only while no display is attached, as `Monitors.unattached` is.
     private var detached: Viewport
     /// Stored so a display arriving later opens at the configured feel.
-    private var scrollSpring: SpringParams
+    private var spring: SpringParams
     public private(set) var windowAnimators: [WindowId: RectAnimator]
     /// Animating the width rather than each window's rect keeps every column to its right in lockstep.
     public private(set) var columnWidths: [ColumnId: Animator]
@@ -229,7 +234,7 @@ public struct Motion: Sendable, Equatable, Codable {
     public init(viewportOffset: Double = 0, params: SpringParams = .smooth) {
         self.viewports = [:]
         self.detached = Viewport(offset: Animator(value: viewportOffset, params: params))
-        self.scrollSpring = params
+        self.spring = params
         self.windowAnimators = [:]
         self.columnWidths = [:]
         self.focusRing = nil
@@ -242,7 +247,7 @@ public struct Motion: Sendable, Equatable, Codable {
 
     public func viewport(of id: MonitorId?) -> Viewport {
         guard let id else { return detached }
-        return viewports[id] ?? Viewport(offset: Animator(value: 0, params: scrollSpring))
+        return viewports[id] ?? Viewport(offset: Animator(value: 0, params: spring))
     }
 
     public func offset(of id: MonitorId?) -> Animator { viewport(of: id).offset }
@@ -260,7 +265,7 @@ public struct Motion: Sendable, Equatable, Codable {
 
     private mutating func withViewport(_ id: MonitorId?, _ body: (inout Viewport) -> Void) {
         guard let id else { return body(&detached) }
-        var viewport = viewports[id] ?? Viewport(offset: Animator(value: 0, params: scrollSpring))
+        var viewport = viewports[id] ?? Viewport(offset: Animator(value: 0, params: spring))
         body(&viewport)
         viewports[id] = viewport
     }
@@ -335,16 +340,18 @@ public struct Motion: Sendable, Equatable, Codable {
     public var needsFrames: Bool { isTransitioning || !isFocusRingSettled }
 
     public mutating func retargetViewport(to offset: Double, on id: MonitorId?) {
-        let spring = scrollSpring
+        let spring = self.spring
         withViewport(id) {
             $0.retargetGeneration &+= 1
             $0.offset.params = spring          // see `glideViewport`: the last aim names the spring
             $0.offset.retarget(to: offset)
+            // An aim at where the strip already rests moves nothing.
+            if !Self.arrived($0.offset) { $0.animated = true }
         }
     }
 
     public mutating func snapViewport(to offset: Double, on id: MonitorId?) {
-        let spring = scrollSpring
+        let spring = self.spring
         withViewport(id) {
             $0.retargetGeneration &+= 1
             $0.offset.params = spring
@@ -369,13 +376,14 @@ public struct Motion: Sendable, Equatable, Codable {
             $0.offset.params = params
             $0.offset.retarget(to: offset)
             $0.offset.launch(velocity)
+            if !Self.arrived($0.offset) { $0.animated = true }
         }
     }
 
     public func retargetGeneration(of id: MonitorId?) -> UInt64 { viewport(of: id).retargetGeneration }
 
-    public mutating func setScrollSpring(_ params: SpringParams) {
-        scrollSpring = params
+    public mutating func setSpring(_ params: SpringParams) {
+        spring = params
         detached.offset.params = params
         for id in viewports.keys { viewports[id]?.offset.params = params }
     }
@@ -386,7 +394,10 @@ public struct Motion: Sendable, Equatable, Codable {
     /// the start.
     public mutating func displaceWindow(_ id: WindowId, by delta: Rect,
                                         params: SpringParams = .smooth, on monitor: MonitorId?) {
-        withViewport(monitor) { $0.retargetGeneration &+= 1 }
+        withViewport(monitor) {
+            $0.retargetGeneration &+= 1
+            $0.animated = true
+        }
         if windowAnimators[id] != nil {
             windowAnimators[id]?.nudge(by: delta)
         } else {
@@ -406,7 +417,10 @@ public struct Motion: Sendable, Equatable, Codable {
     /// last one started.
     public mutating func animateColumnWidth(_ id: ColumnId, from: Double, to: Double,
                                             params: SpringParams = .smooth, on monitor: MonitorId?) {
-        withViewport(monitor) { $0.retargetGeneration &+= 1 }
+        withViewport(monitor) {
+            $0.retargetGeneration &+= 1
+            $0.animated = true
+        }
         if columnWidths[id] != nil {
             columnWidths[id]?.retarget(to: to)
         } else {
@@ -494,11 +508,12 @@ public struct Motion: Sendable, Equatable, Codable {
     }
 
     public mutating func beginPinch(from leaving: WorkspaceName, to arriving: WorkspaceName,
-                                    movers: Set<WindowId>, width: Double, settings: PinchSettings,
+                                    movers: Set<WindowId>, width: Double, settings: WorkspacePinch,
                                     on id: MonitorId?) {
         withViewport(id) {
             guard var session = $0.transition else { return }
             $0.retargetGeneration &+= 1
+            $0.animated = true
             session.pinch = Pinch(switching: settings, width: width, interrupting: session.pinch)
             session.dissolve = Dissolve(from: leaving, to: arriving, movers: movers, settings: settings,
                                         interrupting: session.dissolve)
@@ -508,15 +523,22 @@ public struct Motion: Sendable, Equatable, Codable {
 
     /// Leaves a switch's pinch alone: a scroll inside it is already pulled back, and a shallower pinch
     /// would cut the switch short.
-    public mutating func beginScrollPinch(travel: Double, width: Double, settings: PinchSettings,
-                                          under scroll: SpringParams, on id: MonitorId?) {
+    public mutating func beginScrollPinch(travel: Double, width: Double, settings: WindowPinch,
+                                          under spring: SpringParams, on id: MonitorId?) {
         withViewport(id) {
             guard var session = $0.transition, session.dissolve == nil,
-                  (settings.scrollDepth > 0 && travel > 0) || session.pinch != nil else { return }
-            session.pinch = Pinch(scrolling: travel, settings: settings, under: scroll, width: width,
+                  (settings.depth > 0 && travel > 0) || session.pinch != nil else { return }
+            $0.animated = true
+            session.pinch = Pinch(scrolling: travel, settings: settings, under: spring, width: width,
                                   interrupting: session.pinch)
             $0.transition = session
         }
+    }
+
+    /// For a switch that doesn't pinch landing on one that did: its workspaces are drawn where they
+    /// stand, not where a dissolve would draw them. A pinch still running pops back on its own.
+    public mutating func endDissolve(on id: MonitorId?) {
+        withViewport(id) { $0.transition?.dissolve = nil }
     }
 
     public func elevatedLayer(on id: MonitorId?) -> LayerId? { transition(of: id)?.elevatedLayer }
@@ -576,17 +598,29 @@ public struct Motion: Sendable, Equatable, Codable {
 
     /// Widths and displacements are dropped, not snapped, since `Layout` derives their resting values,
     /// and only with the last cover down, since they're the whole desktop's. `State.closeTransition`
-    /// is the way in: the trackpad latch has to die with the session.
-    mutating func closeTransition(on id: MonitorId?) {
-        guard transition(of: id) != nil else { return }
+    /// is the way in: the trackpad latch has to die with the session. Returns the seconds the cover
+    /// takes to dissolve.
+    @discardableResult
+    mutating func closeTransition(on id: MonitorId?) -> Double {
+        guard transition(of: id) != nil else { return Self.snappedFade }
+        var animated = false
         withViewport(id) {
+            animated = $0.animated
+            $0.animated = false
             $0.offset.snap(to: $0.offset.target)
             $0.transition = nil
         }
-        guard !isTransitioning else { return }
-        windowAnimators.removeAll()
-        columnWidths.removeAll()
+        if !isTransitioning {
+            windowAnimators.removeAll()
+            columnWidths.removeAll()
+        }
+        return animated ? Self.animatedFade : Self.snappedFade
     }
+
+    /// A cover only comes off a desktop that already matches it, so any length is safe. One that
+    /// animated nothing raised onto the finished desktop, and a long fade there reads as lag.
+    public static let animatedFade = 0.22
+    public static let snappedFade = 0.04
 
     // Readiness queries (policy gates the reducer reads)
 

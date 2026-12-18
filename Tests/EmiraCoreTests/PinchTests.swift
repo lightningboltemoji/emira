@@ -9,18 +9,18 @@ import EmiraMotion
     private let width = 1600.0
     private let frame = 1.0 / 120
 
-    private func pinch(interrupting previous: Pinch? = nil, _ settings: PinchSettings = PinchSettings()) -> Pinch {
+    private func pinch(interrupting previous: Pinch? = nil, _ settings: WorkspacePinch = WorkspacePinch()) -> Pinch {
         Pinch(switching: settings, width: width, interrupting: previous)
     }
 
     private func scroll(_ travel: Double, interrupting previous: Pinch? = nil,
-                        _ settings: PinchSettings = PinchSettings(scrollDepth: 24),
+                        _ settings: WindowPinch = WindowPinch(depth: 24),
                         under spring: SpringParams = .smooth) -> Pinch {
         Pinch(scrolling: travel, settings: settings, under: spring, width: width, interrupting: previous)
     }
 
     private func dissolve(_ from: WorkspaceName, _ to: WorkspaceName, interrupting previous: Dissolve? = nil,
-                          movers: Set<WindowId> = [], _ settings: PinchSettings = PinchSettings()) -> Dissolve {
+                          movers: Set<WindowId> = [], _ settings: WorkspacePinch = WorkspacePinch()) -> Dissolve {
         Dissolve(from: from, to: to, movers: movers, settings: settings, interrupting: previous)
     }
 
@@ -53,7 +53,7 @@ import EmiraMotion
 
     @Test func theScaleDipsToItsFloorThenPopsBackPastAndSettles() {
         var p = pinch()
-        let floor = 1 - 2 * PinchSettings().depth / width
+        let floor = 1 - 2 * WorkspacePinch().depth / width
         var lowest = 1.0, highest = 0.0
         var popped = false
         for _ in 0..<240 {
@@ -93,7 +93,7 @@ import EmiraMotion
     // `[animation.pinch]`
 
     @Test func theDefaultsAreTheApprovedTimeline() {
-        let t = Pinch(switching: PinchSettings(), width: width, interrupting: nil).timeline
+        let t = Pinch(switching: WorkspacePinch(), width: width, interrupting: nil).timeline
         #expect(t.floor == 1 - 2 * 80 / width)
         #expect(t.shrink == SpringParams(response: 0.24, dampingRatio: 1))
         #expect(t.popAt == 0.16)
@@ -109,7 +109,7 @@ import EmiraMotion
     }
 
     @Test func twiceTheDurationIsTwiceAsLong() {
-        let long = PinchSettings(duration: 2 * Pinch.referenceDuration)
+        let long = WorkspacePinch(duration: 2 * Pinch.referenceDuration)
         let base = (pinch().timeline, dissolve(one, two))
         let slow = (pinch(long).timeline, dissolve(one, two, long))
         #expect(abs(slow.1.fadeOut.end - 2 * base.1.fadeOut.end) < 1e-12)
@@ -120,7 +120,7 @@ import EmiraMotion
     }
 
     @Test func noDepthNeverScales() {
-        var p = pinch(PinchSettings(depth: 0))
+        var p = pinch(WorkspacePinch(depth: 0))
         for _ in 0..<120 {
             p.advance(by: frame)
             #expect(p.scale.current == 1)
@@ -129,12 +129,12 @@ import EmiraMotion
     }
 
     @Test func depthIsFlooredAtHalfSize() {
-        #expect(pinch(PinchSettings(depth: 10_000)).timeline.floor == 0.5)
+        #expect(pinch(WorkspacePinch(depth: 10_000)).timeline.floor == 0.5)
     }
 
     @Test func aDampingRatioOfOneNeverOvershoots() {
-        for start in [pinch(PinchSettings(dampingRatio: 1)),
-                      scroll(width, PinchSettings(dampingRatio: 1, scrollDepth: 40))] {
+        for start in [pinch(WorkspacePinch(dampingRatio: 1)),
+                      scroll(width, WindowPinch(depth: 40, dampingRatio: 1))] {
             var p = start
             for _ in 0..<240 {
                 p.advance(by: frame)
@@ -147,7 +147,7 @@ import EmiraMotion
     @Test func aSecondSwitchRunsOnTheSettingsItFinds() {
         var first = pinch()
         for _ in 0..<12 { first.advance(by: frame) }
-        let slower = PinchSettings(duration: 1)
+        let slower = WorkspacePinch(duration: 1)
         let second = pinch(interrupting: first, slower)
         #expect(first.timeline == pinch().timeline)
         #expect(second.timeline == pinch(slower).timeline)
@@ -157,15 +157,15 @@ import EmiraMotion
 
     @Test func aScrollIsAsDeepAsItsTravelUpToAScreen() {
         let depth = 24.0
-        let settings = PinchSettings(scrollDepth: depth)
+        let settings = WindowPinch(depth: depth)
         #expect(scroll(width, settings).timeline.floor == 1 - 2 * depth / width)
         #expect(scroll(2 * width, settings).timeline.floor == 1 - 2 * depth / width)
         #expect(abs(scroll(width / 4, settings).timeline.floor - (1 - 2 * (depth / 4) / width)) < 1e-12)
         #expect(scroll(-width, settings).timeline.floor == 1 - 2 * depth / width)
     }
 
-    @Test func noScrollDepthKeepsAScrollFlat() {
-        var p = scroll(width, PinchSettings())
+    @Test func noDepthKeepsAScrollFlat() {
+        var p = scroll(width, WindowPinch(depth: 0))
         for _ in 0..<120 {
             p.advance(by: frame)
             #expect(p.scale.current == 1)
@@ -195,7 +195,7 @@ import EmiraMotion
         }
         for depth in [12.0, 24, 40, 80, 96] {
             for travel in stride(from: 80.0, through: 3200, by: 80) {
-                var p = scroll(travel, PinchSettings(scrollDepth: depth))
+                var p = scroll(travel, WindowPinch(depth: depth))
                 let pinched = lastUnsettled({ p.isSettled }, { p.advance(by: frame) })
                 #expect(pinched <= scrolled(travel) + 1e-9,
                         "\(depth) pt over \(travel) pt settles in \(pinched) s, the scroll in \(scrolled(travel)) s")
@@ -203,17 +203,14 @@ import EmiraMotion
         }
     }
 
-    @Test func aScrollIsTimedByTheScrollSpringNotTheSwitch() {
-        let settings = PinchSettings(scrollDepth: 24)
+    @Test func aScrollIsTimedByTheSpring() {
+        let settings = WindowPinch(depth: 24)
         let base = scroll(width, settings).timeline
         // Four times as stiff is half the period.
         let stiff = scroll(width, settings, under: SpringParams(stiffness: 3200, dampingRatio: 1)).timeline
         #expect(abs(stiff.popAt - base.popAt / 2) < 1e-12)
         #expect(abs(stiff.pop.naturalFrequency - 2 * base.pop.naturalFrequency) < 1e-9)
         #expect(abs(base.popAt - Pinch.popAt * Pinch.scrollDuration / Pinch.referenceDuration) < 1e-12)
-        var slow = settings
-        slow.duration = 2
-        #expect(scroll(width, slow).timeline == base)
         var loose = settings
         loose.dampingRatio = 0.3
         #expect(scroll(width, loose).timeline.pop.dampingRatio == 0.3)
@@ -222,7 +219,7 @@ import EmiraMotion
     // The dissolve
 
     @Test func noOverlapNeverShowsBothWorkspacesAtOnce() {
-        var d = dissolve(one, two, PinchSettings(overlap: 0))
+        var d = dissolve(one, two, WorkspacePinch(overlap: 0))
         #expect(d.presence(of: one) == 1)
         #expect(d.presence(of: two) == 0)
         for sample in run(&d, for: 1, watching: [one, two]) {
@@ -242,7 +239,7 @@ import EmiraMotion
 
     @Test func aSecondSwitchCarriesEveryPresenceOn() {
         for overlap in [0, 0.5, 1] {
-            let settings = PinchSettings(overlap: overlap)
+            let settings = WorkspacePinch(overlap: overlap)
             for landing in stride(from: 0.02, through: 0.30, by: 0.02) {
                 for back in [true, false] {
                     var first = dissolve(one, two, settings)
@@ -275,7 +272,7 @@ import EmiraMotion
 
     /// Whatever covers a spot, something opaque does, so the wallpaper never shows.
     @Test func fullOverlapFadesTheArrivingWorkspaceInFirst() {
-        var d = dissolve(one, two, PinchSettings(overlap: 1))
+        var d = dissolve(one, two, WorkspacePinch(overlap: 1))
         for sample in run(&d, for: 1, watching: [one, two]) {
             #expect(sample[0] == 1 || sample[1] == 1, "neither opaque: \(sample)")
         }
@@ -285,7 +282,7 @@ import EmiraMotion
 
     @Test func moreOverlapShowsLessWallpaper() {
         func wash(_ overlap: Double) -> Double {
-            var d = dissolve(one, two, PinchSettings(overlap: overlap))
+            var d = dissolve(one, two, WorkspacePinch(overlap: overlap))
             return run(&d, for: 1, watching: [one, two]).map { (1 - $0[0]) * (1 - $0[1]) }.max()!
         }
         let washes = [0, 0.25, 0.5, 0.75, 1].map(wash)
@@ -297,18 +294,18 @@ import EmiraMotion
     @Test func overlapNeverMovesTheFadeIn() {
         let base = dissolve(one, two)
         for overlap in [0.25, 0.5, 0.75, 1] {
-            #expect(dissolve(one, two, PinchSettings(overlap: overlap)).fadeIn == base.fadeIn)
+            #expect(dissolve(one, two, WorkspacePinch(overlap: overlap)).fadeIn == base.fadeIn)
         }
-        #expect(dissolve(one, two, PinchSettings(overlap: 1)).fadeOut.start == base.fadeIn.end)
+        #expect(dissolve(one, two, WorkspacePinch(overlap: 1)).fadeOut.start == base.fadeIn.end)
     }
 
     @Test func noOverlapSettlesAsTheDefaultDoes() {
-        #expect(abs(settle(pinch(), dissolve(one, two, PinchSettings(overlap: 0)))
+        #expect(abs(settle(pinch(), dissolve(one, two, WorkspacePinch(overlap: 0)))
                     - settle(pinch(), dissolve(one, two))) < 1e-9)
     }
 
     @Test func overlapIsClampedToOne() {
-        #expect(dissolve(one, two, PinchSettings(overlap: 3)) == dissolve(one, two, PinchSettings(overlap: 1)))
+        #expect(dissolve(one, two, WorkspacePinch(overlap: 3)) == dissolve(one, two, WorkspacePinch(overlap: 1)))
     }
 
     @Test func moversAreNamedForTheCoverToDrawWhole() {

@@ -75,18 +75,18 @@ import EmiraMotion
         // Unlanded reals hold the cover up.
         let (t, tfx) = Engine.reduce(s, .tick(dt: 1.0 / 120))
         #expect(EngineFix.hasEffect(tfx) { if case .setLayerFrame = $0 { return true }; return false })
-        #expect(!tfx.contains(.endTransition(MonitorId(1))))
+        #expect(!EngineFix.dismisses(MonitorId(1), in: tfx))
         s = t
 
         let (done, dfx) = EngineFix.drive(s)
         #expect(done.motion.isTransitioning == false)
-        #expect(dfx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: dfx))
         #expect(EngineFix.approxScalar(done.viewport.offset.current, 1000))
     }
 
     @Test func withTransitionOffAScrollSnapsAndCapturesNothing() {
         var config = EngineFix.fullWidth
-        config.transitionMode = .off
+        config.coverMode = .off
         var (s, _) = EngineFix.run(EngineFix.booted(config: config), [
             .windowCreated(EngineFix.snapshot(1)),
             .windowCreated(EngineFix.snapshot(2)),
@@ -105,7 +105,7 @@ import EmiraMotion
 
     @Test func withTransitionOffAnInViewFocusIsUnchanged() {
         var config = EngineFix.halfWidth
-        config.transitionMode = .off
+        config.coverMode = .off
         var (s, _) = EngineFix.run(EngineFix.booted(config: config), [
             .windowCreated(EngineFix.snapshot(1)),
             .windowCreated(EngineFix.snapshot(2)),
@@ -297,7 +297,7 @@ import EmiraMotion
         #expect(a.motion.isTransitioning == false)
         #expect(EngineFix.approxScalar(a.viewport.offset.current, target))
         #expect(EngineFix.placement(of: WindowId(1), in: afx) != nil)
-        #expect(!EngineFix.hasEffect(afx) { if case .endTransition(MonitorId(1)) = $0 { return true }; return false })
+        #expect(!EngineFix.hasEffect(afx) { if case .endTransition(MonitorId(1), _) = $0 { return true }; return false })
     }
 
     /// Can't happen in practice; the reducer is total regardless.

@@ -135,7 +135,7 @@ import Testing
     /// The peek is behind every window, so taken down before its window lands over it, it leaves a hole.
     @Test func aPeekStandsUntilItsWindowIsBackOnTheGlass() {
         var config = Self.wide
-        config.transitionMode = .off
+        config.coverMode = .off
         let s = Self.peeking(config: config)
         let (revealed, fx) = Engine.reduce(s, .peekClicked(Self.peeker))
         #expect(fx.contains { if case .setFrame(Self.peeker, _) = $0 { true } else { false } })
@@ -184,7 +184,7 @@ import Testing
     /// drew: no edge stayed where it was.
     @Test func aCarriedWindowsSizeIsNotADrawnOne() {
         var config = Self.wide
-        config.transitionMode = .off
+        config.coverMode = .off
         let s = Self.desktop(2, config: config)
         let carried = Self.peeker
         let grabbed = try! #require(s.world.windows[carried]?.frame)
@@ -200,7 +200,7 @@ import Testing
     /// The same edge test keeps a real resize a resize: dragging the bottom edge holds the top one.
     @Test func aDraggedEdgeIsStillADrawnSize() {
         var config = Self.wide
-        config.transitionMode = .off
+        config.coverMode = .off
         let s = Self.desktop(2, config: config)
         let grabbed = try! #require(s.world.windows[Self.peeker]?.frame)
         let drawn = Rect(x: grabbed.minX, y: grabbed.minY, width: grabbed.width, height: grabbed.height - 120)

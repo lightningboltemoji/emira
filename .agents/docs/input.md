@@ -10,13 +10,13 @@
 
 ## Trackpad
 
-- `[mouse] trackpad-scroll` is off by default: the gesture is macOS's until the user hands it over. On, three fingers drive the viewport directly, frame by frame, and the lift settles on a column edge (`magnet`) or coasts (`free`). A coast aims a critically damped spring `v/ω` ahead, so it decays exponentially and its settle time grows only with the log of the throw; the glide spring's default is solved to keep any flick inside the 1 s hold timeout.
+- `[trackpad] scroll` is off by default: the gesture is macOS's until the user hands it over. On, three fingers drive the viewport directly, frame by frame, and the lift settles on a column edge (`magnet`) or coasts (`free`). The lift projects where a flick lands, `v/ω` ahead under `[trackpad.glide]`, whatever the style: a coast is a critically damped spring aimed there, so it decays exponentially and its settle time grows only with the log of the throw, and the glide's default is solved to keep any flick inside the 1 s hold timeout. A magnet only chooses its column by it and travels on `[animation.spring]`. The lift is a window trip, so under `[animation.window] style = "snap"` it lands at once.
 - The gesture tap reads raw contacts, which never see the system's scroll direction, so the direction is a setting of its own.
-- A scroll runs under a cover, so with transitions `off` (no Screen Recording) trackpad scrolling is off too.
+- A scroll runs under a cover, so with `cover = "off"` (or no Screen Recording) trackpad scrolling is off too.
 
 ## Pointer
 
 - The pointer composites above every window, the cover included, and no public API lets a background app hide it; `CursorConnection` is one of emira's two private symbols. Passing over the Dock brings it back whatever emira does.
-- `[mouse] hide` works only while the pointer motion monitor is installed, since motion is the only way back from a hidden pointer. A hide is asserted again rather than latched: the window server drops a background app's hide on activation without saying so, and restores the cursor only after the activation call returns, so activations are reported a turn later. `CGDisplayHideCursor` counts per connection, so the core tracks whether it has hidden the pointer and never hides it twice.
+- `[pointer] hide` works only while the pointer motion monitor is installed, since motion is the only way back from a hidden pointer. A hide is asserted again rather than latched: the window server drops a background app's hide on activation without saying so, and restores the cursor only after the activation call returns, so activations are reported a turn later. `CGDisplayHideCursor` counts per connection, so the core tracks whether it has hidden the pointer and never hides it twice.
 - A warp posts no event, so it can't be mistaken for the user moving the pointer.
 - Pointer samples never enter the pump; the shell filters them into one `pointerEntered` crossing. The motion monitor and the gesture tap are installed only while a setting needs them.

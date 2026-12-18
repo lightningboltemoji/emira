@@ -12,13 +12,14 @@ import EmiraMotion
     private let display = MonitorId(1)
     private let depth = 24.0
 
-    private func config(depth: Double = 24, width: Double = 1, workspace: WorkspaceSwitch = .slide,
-                        transition: TransitionMode = .smooth,
+    private func config(depth: Double = 24, width: Double = 1, style: WindowStyle = .slidePinch,
+                        workspace: WorkspaceStyle = .slide, snapAll: Bool = false,
                         trackpad: TrackpadScrollMode = .off) -> Config {
         var config = Config(widthPresets: PresetCycle([.proportion(width)]))
-        config.pinch.scrollDepth = depth
-        config.workspaceSwitch = workspace
-        config.transitionMode = transition
+        config.windowStyle = style
+        config.windowPinch.depth = depth
+        config.workspaceStyle = workspace
+        config.snapAll = snapAll
         config.trackpadScroll = trackpad
         return config
     }
@@ -154,7 +155,7 @@ import EmiraMotion
 
     // What doesn't pinch
 
-    @Test func noScrollDepthKeepsTheStripFlat() {
+    @Test func noDepthKeepsTheStripFlat() {
         let s = EngineFix.world(4, config: config(depth: 0))
         let (next, fx) = press(s, .focus(.left))
         #expect(next.motion.transition(of: display)?.pinch == nil)
@@ -170,12 +171,23 @@ import EmiraMotion
         #expect(scales(fx).isEmpty)
     }
 
-    @Test func snapNeverPinches() {
-        let s = EngineFix.world(4, config: config(transition: .snap))
+    /// A pinch depth left in the file under a style that doesn't pinch is a setting at rest.
+    @Test func slideNeverPinches() {
+        let s = EngineFix.world(4, config: config(style: .slide))
         let (next, fx) = press(s, .focus(.left))
         #expect(next.motion.transition(of: display)?.pinch == nil)
         let (_, all) = EngineFix.settleRecording(next, fx)
         #expect(scales(all).isEmpty)
+    }
+
+    @Test func snapNeverPinches() {
+        for config in [config(style: .snap), config(snapAll: true)] {
+            let s = EngineFix.world(4, config: config)
+            let (next, fx) = press(s, .focus(.left))
+            #expect(next.motion.transition(of: display)?.pinch == nil)
+            let (_, all) = EngineFix.settleRecording(next, fx)
+            #expect(scales(all).isEmpty)
+        }
     }
 
     @Test func aSwapPinchesOnlyIfItScrolls() throws {
@@ -255,7 +267,7 @@ import EmiraMotion
         #expect(pinch.scale.current == was.current)
         #expect(pinch.scale.velocity == was.velocity)
         let width = try #require(switched.metrics(of: display)).workingArea.width
-        #expect(pinch.timeline == Pinch(switching: switched.config.pinch, width: width,
+        #expect(pinch.timeline == Pinch(switching: switched.config.workspacePinch, width: width,
                                         interrupting: nil).timeline)
         let (after, _) = EngineFix.settleRecording(switched, switchFx)
         #expect(!after.motion.isTransitioning)

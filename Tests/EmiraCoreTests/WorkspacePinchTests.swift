@@ -6,7 +6,7 @@ import Testing
 
     static let pinch: Config = {
         var config = EngineFix.halfWidth
-        config.workspaceSwitch = .pinch
+        config.workspaceStyle = .pinch
         return config
     }()
 
@@ -171,7 +171,7 @@ import Testing
         #expect(!after.motion.isTransitioning)
 
         let drawn = frames(in: fx, on: display)
-        let floor = 1 - 2 * PinchSettings().depth / EngineFix.displayFrame.width
+        let floor = 1 - 2 * WorkspacePinch().depth / EngineFix.displayFrame.width
         #expect(drawn.map(\.scale).min()! < 1 - (1 - floor) / 2, "it never shrank")
 
         let last = try #require(drawn.last)
@@ -230,19 +230,19 @@ import Testing
         #expect(isAbove(returning, leaving, in: zOrder(in: fx, on: display)))
     }
 
-    // `[animation.pinch]`
+    // `[animation.workspace.pinch]`
 
     @Test func theSettingsReachThePinch() throws {
         var config = Self.pinch
-        config.pinch = PinchSettings(depth: 40, duration: 0.8, overlap: 0.5, dampingRatio: 0.9)
+        config.workspacePinch = WorkspacePinch(depth: 40, dampingRatio: 0.9, duration: 0.8, overlap: 0.5)
         let s = twoWorkspaces(config)
         let (next, _) = Engine.reduce(s, .command(.focusWorkspace(.name(other))))
         let session = try #require(next.motion.transition(of: display))
         let width = try #require(next.metrics(of: display)).workingArea.width
         #expect(session.pinch?.timeline
-                == Pinch(switching: config.pinch, width: width, interrupting: nil).timeline)
+                == Pinch(switching: config.workspacePinch, width: width, interrupting: nil).timeline)
         let dissolve = try #require(session.dissolve)
-        #expect(dissolve.fadeIn == Dissolve(from: home, to: other, movers: [], settings: config.pinch,
+        #expect(dissolve.fadeIn == Dissolve(from: home, to: other, movers: [], settings: config.workspacePinch,
                                              interrupting: nil).fadeIn)
     }
 
@@ -253,7 +253,7 @@ import Testing
         let (mid, _) = drive(next, commandFx, ticks: 10)
         let running = try #require(mid.motion.transition(of: display)?.pinch)
         var reloaded = Self.pinch
-        reloaded.pinch = PinchSettings(depth: 0, duration: 2, overlap: 1, dampingRatio: 1)
+        reloaded.workspacePinch = WorkspacePinch(depth: 0, dampingRatio: 1, duration: 2, overlap: 1)
         let (after, _) = Engine.reduce(mid, .configChanged(reloaded))
         #expect(after.motion.transition(of: display)?.pinch?.timeline == running.timeline)
     }
@@ -280,6 +280,66 @@ import Testing
         }
     }
 
+    // The switch's style, apart from the strip's
+
+    /// Full-width, so the window Cmd-Tab names on the other workspace is off screen there.
+    private func cmdTabAcross(_ config: Config) throws -> State {
+        let s = twoWorkspaces(config)
+        let parked = s.workspaces[lastFocusOf: other]
+        let target = try #require(s.workspaces[other].allWindowIds.first { $0 != parked })
+        let (next, _) = Engine.reduce(s, .focusChanged(target, origin: .system))
+        #expect(next.monitors.shown == other)
+        #expect(next.world.focusedWindow == target)
+        return next
+    }
+
+    /// The workspaces' travel is the switch's, and the aim at the window is the strip's own.
+    @Test func aSnappedSwitchAppearsAtOnceAndTheStripStillSlidesToTheWindow() throws {
+        var config = EngineFix.fullWidth
+        config.workspaceStyle = .snap
+        let next = try cmdTabAcross(config)
+        #expect(next.motion.windowAnimators.isEmpty, "no workspace travelled")
+        let offset = next.motion.offset(of: display)
+        #expect(!EngineFix.approxScalar(offset.current, offset.target), "the strip didn't slide")
+    }
+
+    @Test func aSlidingSwitchOverASnappedStripMovesOnlyTheWorkspaces() throws {
+        var config = EngineFix.fullWidth
+        config.windowStyle = .snap
+        let next = try cmdTabAcross(config)
+        #expect(!next.motion.windowAnimators.isEmpty, "the workspaces didn't travel")
+        let offset = next.motion.offset(of: display)
+        #expect(EngineFix.approxScalar(offset.current, offset.target), "the strip slid")
+    }
+
+    @Test func aSnappedSwitchThatScrollsNothingLeavesQuickly() {
+        var config = EngineFix.halfWidth
+        config.workspaceStyle = .snap
+        let s = twoWorkspaces(config)
+        let (next, fx) = Engine.reduce(s, .command(.focusWorkspace(.name(other))))
+        #expect(next.motion.isTransitioning, "a snapped switch is still covered")
+        let (after, all) = EngineFix.settleRecording(next, fx)
+        #expect(after.monitors.shown == other)
+        #expect(EngineFix.fade(on: display, in: all) == Motion.snappedFade)
+    }
+
+    /// Its workspaces are drawn where they stand rather than at a dissolve's presences, and the pinch
+    /// running pops back on its own.
+    @Test func aSwitchThatDoesNotPinchEndsARunningDissolve() throws {
+        let s = twoWorkspaces()
+        let (next, commandFx) = Engine.reduce(s, .command(.focusWorkspace(.name(other))))
+        let (mid, _) = drive(next, commandFx, ticks: 10)
+        #expect(mid.motion.transition(of: display)?.dissolve != nil)
+        var reloaded = Self.pinch
+        reloaded.workspaceStyle = .slide
+        let (slid, _) = Engine.reduce(mid, .configChanged(reloaded))
+        let (back, backFx) = Engine.reduce(slid, .command(.focusWorkspace(.name(home))))
+        #expect(back.motion.transition(of: display)?.dissolve == nil)
+        let (after, fx) = EngineFix.settleRecording(back, backFx)
+        #expect(!after.motion.isTransitioning)
+        #expect(!fx.contains { if case .setLayerOpacity = $0 { return true }; return false })
+    }
+
     // What does not pinch
 
     @Test func theDefaultStillSlides() {
@@ -292,7 +352,7 @@ import Testing
 
     @Test func snapNeverPinches() {
         var config = Self.pinch
-        config.transitionMode = .snap
+        config.snapAll = true
         let s = twoWorkspaces(config)
         let (next, commandFx) = Engine.reduce(s, .command(.focusWorkspace(.name(other))))
         let (_, fx) = EngineFix.settleRecording(next, commandFx)
@@ -303,7 +363,7 @@ import Testing
 
     static let fullWidthPinch: Config = {
         var config = MonitorSessionTests.fullWidth
-        config.workspaceSwitch = .pinch
+        config.workspaceStyle = .pinch
         return config
     }()
 

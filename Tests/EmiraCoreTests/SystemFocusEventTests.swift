@@ -10,7 +10,7 @@ import Testing
 
     /// One full-width column *is* the viewport, so column *n* is on screen only at offset 1000*n*.
     static let oneColumn = Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                  transitionMode: .off)
+                                  coverMode: .off)
 
     private static func policy(_ mode: SystemFocusEvents, _ base: Config) -> Config {
         var config = base
@@ -319,7 +319,7 @@ import Testing
     /// teleported, so refusing would fight a reveal in flight.
     @Test func aWindowTheLiveScrollIsHeadedForCountsAsOnScreen() {
         var config = Self.policy(.onScreen, EngineFix.fullWidth)
-        config.transitionMode = .smooth
+        config.snapAll = false
         var s = EngineFix.world(3, config: config)
         #expect(s.world.focusedWindow == WindowId(3))
 
@@ -342,7 +342,7 @@ import Testing
     /// the window still on the glass, with an AX write that yanks focus off the click.
     @Test func aWindowStillOnScreenThroughTheCaptureHeadIsNotRefused() {
         var config = Self.policy(.onScreen, EngineFix.fullWidth)
-        config.transitionMode = .smooth
+        config.snapAll = false
         var s = EngineFix.world(3, config: config)
         #expect(s.world.focusedWindow == WindowId(3))
         #expect(onScreen(s) == [WindowId(3)])
@@ -362,7 +362,7 @@ import Testing
     /// where the windows are.
     @Test func aWindowStillOnScreenThroughASnappedCaptureHeadIsNotRefused() {
         var config = Self.policy(.onScreen, EngineFix.fullWidth)
-        config.transitionMode = .snap
+        config.snapAll = true
         var s = EngineFix.world(3, config: config)
         #expect(onScreen(s) == [WindowId(3)])
         let placed = s.world.placedOnScreen
@@ -380,7 +380,7 @@ import Testing
     /// strip, points past its end.
     @Test func aStructuralEditInTheCaptureHeadDoesNotStrandTheRecord() {
         var config = Self.policy(.onScreen, EngineFix.fullWidth)
-        config.transitionMode = .smooth
+        config.snapAll = false
         var s = EngineFix.world(3, config: config)
         #expect(onScreen(s) == [WindowId(3)])       // three full-width columns; w3 fills the screen
 

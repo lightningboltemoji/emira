@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct EnginePointerTests {
 
-    static let hiding = Config(widthPresets: PresetCycle([.proportion(1.0)]), hidesCursor: true)
+    static let hiding = Config(widthPresets: PresetCycle([.proportion(1.0)]), hidesPointer: true)
 
     static func world() -> State {
         EngineFix.world(3, config: hiding)
@@ -20,7 +20,7 @@ import Testing
     /// The most common keystroke, and one a rule drawn around window movement would miss.
     @Test func aFocusThatScrollsNothingStillHidesThePointer() {
         var s = EngineFix.world(2, config: Config(widthPresets: PresetCycle([.proportion(0.5)]),
-                                                  transitionMode: .off, hidesCursor: true))
+                                                  coverMode: .off, hidesPointer: true))
         s = EngineFix.settle(Engine.reduce(s, .pointerWoke).0)
 
         let (next, effects) = Engine.reduce(s, .command(.focus(.left)))
@@ -101,7 +101,7 @@ import Testing
 
     @Test func aHoveredFocusHidesNothing() throws {
         var s = EngineFix.world(3, config: Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                                  focusFollowsMouse: true, hidesCursor: true))
+                                                  focusFollowsPointer: true, hidesPointer: true))
         let target = try #require(s.world.tiledWindowIds.first)
         s = EngineFix.settle(Engine.reduce(s, .command(.focus(.right))).0)
         s = EngineFix.settle(Engine.reduce(s, .pointerWoke).0)
@@ -200,7 +200,7 @@ import Testing
         #expect(s.pointer.isCursorHidden)
 
         var off = s.config
-        off.hidesCursor = false
+        off.hidesPointer = false
         let (next, out) = Engine.reduce(s, .configChanged(off))
         #expect(out.contains(.setCursorHidden(false)))
         #expect(!next.pointer.isCursorHidden)
@@ -214,7 +214,7 @@ import Testing
     @Test func anyEventFindsTheWithdrawnHidePaidOff() {
         let (hidden, effects) = Engine.reduce(Self.world(), .command(.focus(.left)))
         var s = EngineFix.settle(hidden, effects)
-        s.config.hidesCursor = false        // as the clamp leaves it, with no event of its own
+        s.config.hidesPointer = false        // as the clamp leaves it, with no event of its own
 
         let (next, out) = Engine.reduce(s, .tick(dt: 1.0 / 120))
         #expect(out.contains(.setCursorHidden(false)))
@@ -225,7 +225,7 @@ import Testing
 @Suite struct EngineHoverTests {
 
     static let hovering = Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                 focusFollowsMouse: true, transitionMode: .off)
+                                 focusFollowsPointer: true, coverMode: .off)
 
     static func world() -> State {
         EngineFix.world(3, config: hovering)
@@ -332,7 +332,7 @@ import Testing
 
     @Test func withTheSettingOffACrossingChangesNothing() throws {
         var s = EngineFix.world(3, config: Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                                  transitionMode: .off))
+                                                  coverMode: .off))
         let target = try #require(s.world.tiledWindowIds.first)
         s = EngineFix.settle(Engine.reduce(s, .command(.focus(.right))).0)
 

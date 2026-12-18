@@ -14,8 +14,7 @@ unfocused-opacity = 0.5
 unfocused-blur = 8
 
 [animation]
-transition = "smooth"
-window = "crop"
+fill = "crop"
 cover = "immediate"
 
 [keys]

@@ -105,8 +105,8 @@ import EmiraCore
 
     @Test func hidingTheCursorIsCausedByAKeycap() throws {
         var config = Config()
-        config.hidesCursor = true
-        let take = try #require(Catalog.take(for: "mouse.hide", config: config))
+        config.hidesPointer = true
+        let take = try #require(Catalog.take(for: "pointer.hide", config: config))
         let struck = PreviewModel.state(of: take, at: 1.4, config: config, workingArea: Self.area)
         #expect(struck.scene.cue != nil)
         #expect(!struck.isPointerShown)

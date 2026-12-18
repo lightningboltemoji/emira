@@ -4,7 +4,7 @@ import Foundation
 
 // Looked up with `dlsym`, never linked: arm64 binaries use chained fixups with no lazy binding, so a
 // linked symbol a later macOS dropped would fail in dyld before `main`. The property is set on the first
-// hide, so with `[mouse] hide` off emira makes no private call at all.
+// hide, so with `[pointer] hide` off emira makes no private call at all.
 
 /// Lets this connection hide the cursor while it isn't frontmost. `CGDisplayHideCursor` itself is
 /// public, and lives on the other side of the seam.

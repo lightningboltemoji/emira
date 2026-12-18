@@ -56,7 +56,7 @@ import Testing
 
     /// One column is the viewport, so column *n* sits at strip offset `1000n`.
     static let oneColumn = Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                  transitionMode: .off)
+                                  coverMode: .off)
 
     /// Two half-width columns fill the viewport, so a switch moves the whole strip between tiled and
     /// parked.
@@ -603,7 +603,7 @@ import Testing
         let before = Set(scrolling.transition!.windows)
 
         let (after, switchFx) = Engine.reduce(scrolling, .command(.focusWorkspace(.name(other))))
-        #expect(!EngineFix.hasEffect(switchFx) { if case .endTransition(MonitorId(1)) = $0 { return true }; return false })
+        #expect(!EngineFix.hasEffect(switchFx) { if case .endTransition(MonitorId(1), _) = $0 { return true }; return false })
         #expect(after.motion.isCovered(on: after.monitors.focused), "the switch tore the cover down")
         #expect(before.isSubset(of: Set(after.transition!.windows)))
         #expect(after.monitors.shown == other)

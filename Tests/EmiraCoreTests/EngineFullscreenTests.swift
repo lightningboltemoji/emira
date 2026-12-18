@@ -40,7 +40,7 @@ import EmiraMotion
     }
 
     @Test func fullscreenUncoversALadderRungEvenAfterThePresetsChange() {
-        let config = Config(transitionMode: .off)             // ⅓ / ½ / ⅔ of 1000
+        let config = Config(coverMode: .off)             // ⅓ / ½ / ⅔ of 1000
         var s = EngineFix.run(EngineFix.booted(config: config), [.windowCreated(EngineFix.snapshot(1))]).0
         (s, _) = Engine.reduce(s, .command(.cycleWidth))
         #expect(EngineFix.width(s) == 500)
@@ -49,7 +49,7 @@ import EmiraMotion
         #expect(EngineFix.width(s) == 1000)
 
         let rewritten = Config(widthPresets: PresetCycle([.proportion(0.25), .proportion(0.75)]),
-                               transitionMode: .off)
+                               coverMode: .off)
         (s, _) = Engine.reduce(s, .configChanged(rewritten))
         #expect(EngineFix.width(s) == 1000)
         (s, _) = Engine.reduce(s, .command(.fullscreen(.off)))
@@ -69,7 +69,7 @@ import EmiraMotion
         #expect(EngineFix.capturedIds(in: ffx) == [WindowId(1)])
 
         let (done, dfx) = EngineFix.drive(s)
-        #expect(dfx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: dfx))
         #expect(EngineFix.approxScalar(EngineFix.placement(of: WindowId(1), in: dfx)?.width ?? 0, 1000))
         #expect(EngineFix.width(done) == 1000)
         #expect(done.motion.currentColumnWidths.isEmpty)
@@ -78,7 +78,7 @@ import EmiraMotion
     /// The gap is deliberate: gapless, whether the revealed column counts as visible comes down to the
     /// last bit of a `Double`.
     @Test func fullscreenPushesTheNeighbouringColumnOffTheViewportAndBack() {
-        let config = Config(columnGap: 8, transitionMode: .off)
+        let config = Config(columnGap: 8, coverMode: .off)
         var s = EngineFix.run(EngineFix.booted(config: config), [
             .windowCreated(EngineFix.snapshot(1)),
             .windowCreated(EngineFix.snapshot(2)),
@@ -105,7 +105,7 @@ import EmiraMotion
         #expect(!s.layout.columns[0].isFullscreen)
         #expect(EngineFix.width(s) == 900)
 
-        let laddered = Config(transitionMode: .off)           // ⅓ / ½ / ⅔
+        let laddered = Config(coverMode: .off)           // ⅓ / ½ / ⅔
         var t = EngineFix.run(EngineFix.booted(config: laddered), [.windowCreated(EngineFix.snapshot(1))]).0
         (t, _) = Engine.reduce(t, .command(.fullscreen(.on)))
         (t, _) = Engine.reduce(t, .command(.cycleWidth))
@@ -116,7 +116,7 @@ import EmiraMotion
 
     @Test func fullscreenOnAnAlreadyFullWidthColumnIsSilentAndStillToggles() {
         let config = EngineFix.laddered(Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                               transitionMode: .off))
+                                               coverMode: .off))
         var s = EngineFix.run(EngineFix.booted(config: config), [.windowCreated(EngineFix.snapshot(1))]).0
         #expect(EngineFix.width(s) == 1000)
 
@@ -144,7 +144,7 @@ import EmiraMotion
 
     @Test func aWindowThatRefusedToGrowIsNotAskedAgainOnEveryScroll() {
         let config = Config(widthPresets: PresetCycle([.proportion(1.0 / 3.0)]),
-                            columnGap: 8, transitionMode: .off)
+                            columnGap: 8, coverMode: .off)
         var s = EngineFix.run(EngineFix.booted(config: config), [
             .windowCreated(EngineFix.snapshot(1)),
             .windowCreated(EngineFix.snapshot(2)),
@@ -392,7 +392,7 @@ import EmiraMotion
         #expect(EngineFix.capturedIds(in: ffx).contains(WindowId(3)))
 
         let (done, dfx) = EngineFix.drive(full)
-        #expect(dfx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: dfx))
         #expect(EngineFix.approxScalar(EngineFix.placement(of: WindowId(3), in: dfx)?.width ?? 0, 1000))
         #expect(EngineFix.width(done, 1) == 1000)
         #expect(done.motion.currentColumnWidths.isEmpty)
@@ -490,7 +490,7 @@ import EmiraMotion
         #expect(s.motion.isCovered(on: s.monitors.focused))
         let (done, fx) = Engine.reduce(s, .holdTimeout(MonitorId(1)))
         #expect(done.motion.isTransitioning == false)
-        #expect(fx == [.endTransition(MonitorId(1))])
+        #expect(fx == [.endTransition(MonitorId(1), fade: Motion.animatedFade)])
         #expect(done.viewport.offset.current == done.viewport.offset.target)
         #expect(EngineFix.approxScalar(done.viewport.offset.current, 1000))
     }
@@ -506,7 +506,7 @@ import EmiraMotion
         let fx: [Effect]
         (s, fx) = Engine.reduce(s, .holdTimeout(MonitorId(1)))
         #expect(s.motion.phase(of: s.monitors.focused) == .idle)
-        #expect(fx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: fx))
         #expect(EngineFix.approxScalar(s.viewport.offset.current, 0))
         #expect(EngineFix.placement(of: WindowId(1), in: fx) != nil)
         #expect(EngineFix.placement(of: WindowId(2), in: fx) != nil)
@@ -526,7 +526,7 @@ import EmiraMotion
         let fx: [Effect]
         (s, fx) = Engine.reduce(s, .windowCreated(EngineFix.snapshot(3, bundle: "com.other.app")))
         #expect(s.motion.phase(of: s.monitors.focused) == .idle)
-        #expect(fx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: fx))
         #expect(s.monitors.shown == WorkspaceName("3")!)
         // The effects are a diff, and w1 was already parked.
         #expect(s.world.placedOnScreen == [WindowId(3)])

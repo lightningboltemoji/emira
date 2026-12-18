@@ -133,6 +133,42 @@ import EmiraMotion
         #expect(ticked.motion.focusRingDisplacement.minX < started)
     }
 
+    // The ring rides the trip that moved focus
+
+    @Test func theRingLandsAtOnceWhereItsTripSnaps() {
+        for snapping in [Config(windowStyle: .snap), Config(snapAll: true)] {
+            var config = Self.config(true)
+            config.windowStyle = snapping.windowStyle
+            config.snapAll = snapping.snapAll
+            let (moved, _) = Self.focus(Self.settleRing(EngineFix.world(2, config: config)), .left)
+            #expect(moved.motion.focusRing == nil)
+            #expect(moved.world.focusedWindow == WindowId(1))
+        }
+    }
+
+    /// The ring is emira's own panel: it needs no cover to travel on, so `cover = off` leaves it moving.
+    @Test func theRingTravelsWithNoCover() {
+        var config = Self.config(true)
+        config.coverMode = .off
+        let (moved, _) = Self.focus(Self.settleRing(EngineFix.world(2, config: config)), .left)
+        #expect(!moved.motion.isTransitioning)
+        #expect(moved.motion.focusRing != nil)
+    }
+
+    /// Focus carried by a switch rides the switch, whatever the strip's own style.
+    @Test func aSwitchsRingFollowsTheWorkspaceStyle() {
+        for (style, travels) in [(WorkspaceStyle.slide, true), (.snap, false)] {
+            var config = Self.config(true)
+            config.workspaceStyle = style
+            var s = EngineFix.world(2, config: config)
+            let (sent, sentFx) = Engine.reduce(s, .command(.moveToWorkspace(.name(WorkspaceName("2")!))))
+            s = Self.settleRing(EngineFix.settle(sent, sentFx))
+            let (switched, _) = Engine.reduce(s, .command(.focusWorkspace(.name(WorkspaceName("2")!))))
+            #expect(switched.world.focusedWindow == WindowId(2))
+            #expect((switched.motion.focusRing != nil) == travels, "\(style)")
+        }
+    }
+
     @Test func theGuideOffCreatesNoRingAtAll() {
         let (moved, _) = Self.focus(Self.world(2, guided: false), .left)
         #expect(moved.motion.focusRing == nil)

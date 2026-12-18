@@ -75,7 +75,7 @@ import EmiraCore
 
         #expect(throws: Never.self) { try ConfigOverrides.check(.reset(key: nil)) }
         #expect(throws: ConfigSyntaxError.self) {
-            try ConfigOverrides.check(.set(key: "mouse.trackpad-scroll", value: "sideways"))
+            try ConfigOverrides.check(.set(key: "trackpad.scroll", value: "sideways"))
         }
     }
 
@@ -86,15 +86,15 @@ import EmiraCore
         [layout]
         column-gap = 20
 
-        [animation.scroll]
+        [animation.spring]
         damping-ratio = 0.5
         """
         var overrides = ConfigOverrides()
         try overrides.apply(.set(key: "layout.column-gap", value: "4"))
         try overrides.apply(.set(key: "layout.width-presets", value: "0.5 1"))
         try overrides.apply(.set(key: "layout.center-focused-column", value: "true"))
-        try overrides.apply(.set(key: "animation.window", value: "crop"))
-        try overrides.apply(.set(key: "animation.scroll.stiffness", value: "400"))
+        try overrides.apply(.set(key: "animation.fill", value: "crop"))
+        try overrides.apply(.set(key: "animation.spring.stiffness", value: "400"))
 
         let written = try Self.file("""
         [layout]
@@ -103,9 +103,9 @@ import EmiraCore
         center-focused-column = true
 
         [animation]
-        window = "crop"
+        fill = "crop"
 
-        [animation.scroll]
+        [animation.spring]
         stiffness = 400
         damping-ratio = 0.5
         """)

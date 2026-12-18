@@ -8,7 +8,7 @@ import EmiraMotion
     /// 500 + 450 in a 1000-wide viewport, the left one focused: 50 pt of slack at the right edge.
     static func detentPair(detent: Bool = true) -> State {
         let config = Config(widthPresets: PresetCycle([.proportion(0.5)]), resizeDetent: detent,
-                            transitionMode: .off)
+                            coverMode: .off)
         var s = EngineFix.world(2, config: config)
         s.layout.setWidthOverride(.proportion(0.45), ofColumn: s.layout.columns[1].id)
         (s, _) = Engine.reduce(s, .focusChanged(WindowId(1), origin: .system))
@@ -61,7 +61,7 @@ import EmiraMotion
 
         let (done, dfx) = EngineFix.drive(s)
         #expect(done.motion.isTransitioning == false)
-        #expect(dfx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: dfx))
         #expect(done.motion.currentColumnWidths.isEmpty)
         #expect(done.layout.strip(metrics: done.metrics()!).columnWidths[1] == 500)
     }
@@ -151,7 +151,7 @@ import EmiraMotion
 
     @Test func withTransitionOffAResizeHappensAtOnce() {
         var config = Config()
-        config.transitionMode = .off
+        config.coverMode = .off
         var (s, _) = EngineFix.run(EngineFix.booted(config: config), [
             .windowCreated(EngineFix.snapshot(1)),
             .windowCreated(EngineFix.snapshot(2)),
@@ -178,7 +178,7 @@ import EmiraMotion
         #expect(EngineFix.capturedIds(in: gfx) == [WindowId(1)])
 
         let (done, dfx) = EngineFix.drive(s)
-        #expect(dfx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: dfx))
         #expect(EngineFix.approxScalar(EngineFix.placement(of: WindowId(1), in: dfx)?.width ?? 0,
                                        EngineFix.third + 100))
         #expect(EngineFix.approxScalar(EngineFix.width(done), EngineFix.third + 100))
@@ -242,7 +242,7 @@ import EmiraMotion
     /// A clamp to the working width would answer this `grow` with a 500 pt shrink.
     @Test func aClampNeverMovesAColumnTheWayItWasNotAsked() {
         let config = EngineFix.laddered(Config(widthPresets: PresetCycle([.proportion(1.5)]),
-                                               transitionMode: .off))
+                                               coverMode: .off))
         var s = EngineFix.run(EngineFix.booted(config: config), [.windowCreated(EngineFix.snapshot(1))]).0
         #expect(EngineFix.width(s) == 1500)
 
@@ -270,7 +270,7 @@ import EmiraMotion
     /// col1 is cut off the left edge.
     @Test func growingTheTrailingColumnCatchesOnTheColumnBehindIt() {
         let config = Config(widthPresets: PresetCycle([.proportion(0.3)]), resizeDetent: true,
-                            transitionMode: .off)
+                            coverMode: .off)
         var s = EngineFix.world(3, config: config)
         s.layout.setWidthOverride(.proportion(0.6), ofColumn: s.layout.columns[2].id)
         (s, _) = Engine.reduce(s, .focusChanged(WindowId(3), origin: .system))
@@ -309,7 +309,7 @@ import EmiraMotion
 
     @Test func theWidthLadderIgnoresTheDetent() {
         let config = Config(widthPresets: PresetCycle([.proportion(0.5), .proportion(0.9)]),
-                            resizeDetent: true, transitionMode: .off)
+                            resizeDetent: true, coverMode: .off)
         var s = EngineFix.world(2, config: config)
         s.layout.setWidthOverride(.proportion(0.45), ofColumn: s.layout.columns[1].id)
         (s, _) = Engine.reduce(s, .focusChanged(WindowId(1), origin: .system))
@@ -324,7 +324,7 @@ import EmiraMotion
         func trio(centered: Bool) -> State {
             let config = Config(widthPresets: PresetCycle([.fixed(320)]), columnGap: 10,
                                 centerFocusedColumn: centered, resizeDetent: true,
-                                transitionMode: .off)
+                                coverMode: .off)
             var s = EngineFix.world(3, config: config)
             s.layout.setWidthOverride(.fixed(200), ofColumn: s.layout.columns[2].id)
             (s, _) = Engine.reduce(s, .focusChanged(WindowId(2), origin: .system))
@@ -392,7 +392,7 @@ import EmiraMotion
     }
 
     @Test func cycleWidthClearsAGrowAndResumesTheLadder() {
-        let config = EngineFix.laddered(Config(transitionMode: .off))   // ⅓ / ½ / ⅔
+        let config = EngineFix.laddered(Config(coverMode: .off))   // ⅓ / ½ / ⅔
         var s = EngineFix.run(EngineFix.booted(config: config), [.windowCreated(EngineFix.snapshot(1))]).0
 
         (s, _) = Engine.reduce(s, .command(.grow(.points(200))))
@@ -406,7 +406,7 @@ import EmiraMotion
     }
 
     @Test func anExpelledWindowCarriesItsGrownWidthIntoItsNewColumn() {
-        let config = EngineFix.laddered(Config(transitionMode: .off))
+        let config = EngineFix.laddered(Config(coverMode: .off))
         var s = EngineFix.run(EngineFix.booted(config: config), [.windowCreated(EngineFix.snapshot(1))]).0
         (s, _) = Engine.reduce(s, .command(.grow(.points(200))))
         (s, _) = Engine.reduce(s, .windowCreated(EngineFix.snapshot(2)))

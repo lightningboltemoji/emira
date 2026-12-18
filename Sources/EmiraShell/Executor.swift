@@ -68,7 +68,7 @@ public final class MockExecutor: Executor {
         case .beginTransition(let monitor, _):
             feedback(.coverOnScreen(monitor))
 
-        case .endTransition(let monitor):
+        case .endTransition(let monitor, _):
             feedback(.crossfadeDone(monitor))
 
         // No reply by contract: blits and the standing sets are writes the core is never told landed, a

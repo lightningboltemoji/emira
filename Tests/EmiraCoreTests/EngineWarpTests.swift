@@ -6,10 +6,10 @@ import Testing
 
     /// Full-width columns, so every focus across columns genuinely scrolls and opens a session.
     static let following = Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                  mouseFollowsFocus: .lazy)
+                                  pointerFollowsFocus: .lazy)
 
     static let followingSnapped = Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                         transitionMode: .off, mouseFollowsFocus: .lazy)
+                                         coverMode: .off, pointerFollowsFocus: .lazy)
 
     static func warps(_ effects: [Effect]) -> [Rect] {
         effects.compactMap { if case .warpPointer(let rect) = $0 { rect } else { nil } }
@@ -246,7 +246,7 @@ import Testing
         // Three ½-width columns in a 1000-wide viewport, centred on the *middle* one: the outer two
         // hang over the edges by 250 points each.
         var s = EngineFix.world(3, config: Config(widthPresets: PresetCycle([.proportion(0.5)]),
-                                                  transitionMode: .off, mouseFollowsFocus: .lazy))
+                                                  coverMode: .off, pointerFollowsFocus: .lazy))
         s = EngineFix.settle(Engine.reduce(s, .command(.focus(.left))).0)
         s = EngineFix.settle(Engine.reduce(s, .command(.centerColumn)).0)
         let metrics = try #require(s.metrics())
@@ -267,15 +267,15 @@ import Testing
     /// Whether a pointer already inside the rect is centred anyway is a question only the shell can
     /// ask, so it reads `recentres` off the config and every rung emits the same warp.
     @Test func everyRungEmitsTheSameWarpAndDiffersOnlyInRecentres() {
-        #expect(MouseFollowsFocus.off.recentres == false)
-        #expect(MouseFollowsFocus.lazy.recentres == false)
-        #expect(MouseFollowsFocus.exceptHover.recentres == true)
-        #expect(MouseFollowsFocus.force.recentres == true)
+        #expect(PointerFollowsFocus.off.recentres == false)
+        #expect(PointerFollowsFocus.lazy.recentres == false)
+        #expect(PointerFollowsFocus.exceptHover.recentres == true)
+        #expect(PointerFollowsFocus.force.recentres == true)
 
         var emitted: [[Effect]] = []
-        for rung in [MouseFollowsFocus.lazy, .exceptHover, .force] {
+        for rung in [PointerFollowsFocus.lazy, .exceptHover, .force] {
             var config = Self.followingSnapped
-            config.mouseFollowsFocus = rung
+            config.pointerFollowsFocus = rung
             let s = EngineFix.world(3, config: config)
             emitted.append(Engine.reduce(s, .command(.focus(.left))).1)
         }
@@ -286,8 +286,8 @@ import Testing
     /// Under `force` a hover yanks the cursor under the user's hand toward a centre they didn't aim at.
     @Test func exceptHoverLeavesAHoveredFocusAlone() throws {
         var config = Self.followingSnapped
-        config.mouseFollowsFocus = .exceptHover
-        config.focusFollowsMouse = true
+        config.pointerFollowsFocus = .exceptHover
+        config.focusFollowsPointer = true
         var s = EngineFix.world(3, config: config)
         let target = try #require(s.world.tiledWindowIds.first)
         s = EngineFix.settle(Engine.reduce(s, .command(.focus(.right))).0)
@@ -301,8 +301,8 @@ import Testing
     /// The control for the test above.
     @Test func forceFollowsAHoveredFocusToo() throws {
         var config = Self.followingSnapped
-        config.mouseFollowsFocus = .force
-        config.focusFollowsMouse = true
+        config.pointerFollowsFocus = .force
+        config.focusFollowsPointer = true
         var s = EngineFix.world(3, config: config)
         let target = try #require(s.world.tiledWindowIds.first)
         s = EngineFix.settle(Engine.reduce(s, .command(.focus(.right))).0)
@@ -314,7 +314,7 @@ import Testing
     /// A Cmd-Tab or a Dock click is a focus the hand isn't already on.
     @Test func exceptHoverStillFollowsASystemFocus() {
         var config = Self.followingSnapped
-        config.mouseFollowsFocus = .exceptHover
+        config.pointerFollowsFocus = .exceptHover
         let s = EngineFix.world(3, config: config)
         let target = s.world.tiledWindowIds.first { $0 != s.world.focusedWindow }
 
@@ -325,7 +325,7 @@ import Testing
 
     @Test func exceptHoverStillFollowsAnArrivingWindow() {
         var config = Self.followingSnapped
-        config.mouseFollowsFocus = .exceptHover
+        config.pointerFollowsFocus = .exceptHover
         let s = EngineFix.world(3, config: config)
 
         let (next, effects) = Engine.reduce(s, .windowCreated(EngineFix.snapshot(9)))
@@ -337,8 +337,8 @@ import Testing
     /// still dispatches a crossing into an open transition.
     @Test func aHoveredFocusCancelsAVisitAlreadyOwed() throws {
         var config = Self.following
-        config.mouseFollowsFocus = .exceptHover
-        config.focusFollowsMouse = true
+        config.pointerFollowsFocus = .exceptHover
+        config.focusFollowsPointer = true
         let s = EngineFix.world(3, config: config)
 
         let (commanded, _) = Engine.reduce(s, .command(.focus(.left)))
@@ -355,7 +355,7 @@ import Testing
 
     @Test func offOwesNoVisit() {
         var config = Self.followingSnapped
-        config.mouseFollowsFocus = .off
+        config.pointerFollowsFocus = .off
         let s = EngineFix.world(3, config: config)
         let (next, effects) = Engine.reduce(s, .command(.focus(.left)))
         #expect(Self.warps(effects).isEmpty)
@@ -369,7 +369,7 @@ import Testing
         #expect(owing.motion.isTransitioning)
 
         var off = owing.config
-        off.mouseFollowsFocus = .off
+        off.pointerFollowsFocus = .off
         let (next, effects) = Engine.reduce(owing, .configChanged(off))
         #expect(next.pointer.pendingWarp == nil)
         #expect(Self.warps(effects).isEmpty)
@@ -383,7 +383,7 @@ import Testing
 
     @Test func withTheSettingOffNothingIsEmitted() {
         let s = EngineFix.world(3, config: Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                                  transitionMode: .off))
+                                                  coverMode: .off))
         let (next, effects) = Engine.reduce(s, .command(.focus(.left)))
         #expect(Self.warps(effects).isEmpty)
         #expect(next.pointer.pendingWarp == nil)

@@ -203,7 +203,7 @@ final class DesktopView: NSView {
     func render(scene: Scene, frames: [WindowId: Rect], targets: [WindowId: Rect],
                 camera: Rect, scale: Double = 1, pointer location: Point? = nil,
                 cursor: MockPointer? = nil, showsPointer: Bool = true,
-                animation: WindowAnimation = .stretch, motionBlur: MotionBlur = .off,
+                fill: Fill = .stretch, motionBlur: MotionBlur = .off,
                 raised: WindowId? = nil, showsFocus: Bool = true,
                 guides: [GuideFrame] = [], mark drawn: Mark.Drawn? = nil) {
         CATransaction.begin()
@@ -223,7 +223,7 @@ final class DesktopView: NSView {
                 ? mock : mock.offsetBy(dx: -paper.frame.minX, dy: -paper.frame.minY)
             pane.place(local,
                        focused: showsFocus && window.id == scene.focus, projection: framing,
-                       animation: animation, blur: motionBlur)
+                       fill: fill, blur: motionBlur)
             // A dragged edge grows across a neighbour that hasn't moved, so its window is raised.
             pane.layer.zPosition = window.id == raised ? 2 : (scene.isFloat(window.id) ? 1 : 0)
         }
@@ -504,16 +504,16 @@ final class PaneLayer {
         still.add(crossFade, forKey: "re-render")
     }
 
-    /// `frame` already carries `k`. `animation.window` decides only where the still goes: `stretch` fills,
+    /// `frame` already carries `k`. `animation.fill` decides only where the still goes: `stretch` fills,
     /// and `crop` holds it at its captured scale, top left.
     func place(_ frame: CGRect, focused: Bool, projection: Projection,
-               animation: WindowAnimation = .stretch, blur: MotionBlur = .off) {
+               fill: Fill = .stretch, blur: MotionBlur = .off) {
         smear.place(frame, blur: blur, scale: projection.mock(1))
         body.frame = CGRect(origin: .zero, size: frame.size)
         body.borderWidth = focused ? SettingsStyle.paneFocusEdgeWidth : SettingsStyle.paneEdgeWidth
         body.borderColor = focused ? SettingsStyle.paneFocusEdge : SettingsStyle.paneEdge
 
-        switch animation {
+        switch fill {
         case .stretch:
             body.backgroundColor = SettingsStyle.paneFill
             still.frame = CGRect(origin: .zero, size: frame.size)

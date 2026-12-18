@@ -91,20 +91,6 @@ public final class CompositingExecutor: Executor {
     /// After every presentation run, the only time `CoverPlane.drawn` changes.
     public var onPresented: (@MainActor () -> Void)?
 
-    /// Read only for how long a cover takes to leave.
-    public var transitionMode: TransitionMode = .smooth
-
-    static let smoothFade: TimeInterval = 0.22
-    static let snapFade: TimeInterval = 0.04
-
-    var dismissalDuration: TimeInterval {
-        switch transitionMode {
-        case .smooth:     Self.smoothFade
-        // `off` raises no cover; this prices one whose transition outlived a reload.
-        case .snap, .off: Self.snapFade
-        }
-    }
-
     private let surface: any CoverPlane
     private let hoists: any HoistPlane
     private let peeks: any PeekPlane
@@ -246,7 +232,7 @@ public final class CompositingExecutor: Executor {
     /// `endTransition` together.
     private func present(_ effects: [Effect], feedback: EventSink) {
         surface.beginFrame()
-        var dismissing: [MonitorId] = []
+        var dismissing: [(MonitorId, TimeInterval)] = []
         var blitted = false
         for effect in effects {
             switch effect {
@@ -277,8 +263,8 @@ public final class CompositingExecutor: Executor {
                 surface.hideLayer(layer)
             case .refreshLayer(let layer):
                 surface.refreshLayer(layer)
-            case .endTransition(let monitor):
-                dismissing.append(monitor)
+            case .endTransition(let monitor, let fade):
+                dismissing.append((monitor, fade))
             case .setFrame, .park, .capture, .keepStills, .setHoists, .setPeeks, .setScrims, .setTarp,
                  .setDesktopShown, .focus,
                  .restoreFocus, .focusNothing,
@@ -289,17 +275,17 @@ public final class CompositingExecutor: Executor {
         }
         surface.endFrame()
         if blitted { for monitor in Array(framesBlitted.keys) { framesBlitted[monitor]? += 1 } }
-        for monitor in dismissing { dismiss(monitor, feedback: feedback) }
+        for (monitor, fade) in dismissing { dismiss(monitor, over: fade, feedback: feedback) }
         onPresented?()
     }
 
-    private func dismiss(_ monitor: MonitorId, feedback: EventSink) {
+    private func dismiss(_ monitor: MonitorId, over fade: TimeInterval, feedback: EventSink) {
         let frames = framesBlitted.removeValue(forKey: monitor) ?? 0
         let duration = Date().timeIntervalSince(coverRaisedAt.removeValue(forKey: monitor) ?? Date())
         // Closed now, not when the fade lands: a cover opened during the fade takes its own base.
         let token = store.closeCover(on: monitor)
         scrims.setCovered(false, on: monitor)       // the fade reveals the scrim from its first frame
-        surface.dismiss(on: monitor, over: dismissalDuration) { [onCoverDismissed, store] in
+        surface.dismiss(on: monitor, over: fade) { [onCoverDismissed, store] in
             // Only once the cover is down: its layers hold the stills through the fade.
             store.discard(token)
             onCoverDismissed?(monitor, frames, duration)

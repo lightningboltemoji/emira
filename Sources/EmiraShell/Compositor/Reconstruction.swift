@@ -4,7 +4,7 @@ import EmiraCore
 import EmiraGuide
 import EmiraMotion
 
-// The core emits the same `setLayerFrame` stream for either `Config.windowAnimation`; only this file
+// The core emits the same `setLayerFrame` stream for either `Config.fill`; only this file
 // tells them apart.
 
 /// Two layers in `.stretch`, four in `.crop`: a masking layer can't draw its own shadow, a crop must
@@ -39,7 +39,7 @@ public final class Reconstruction: CoverSurface {
     private var scale = 1.0
 
     /// Read only when a layer is built, so a reload changes the next cover, not the one up.
-    public var animation: WindowAnimation
+    public var fill: Fill
     /// Read every frame, so a reload lands at once.
     public var motionBlur = MotionBlur()
 
@@ -54,11 +54,11 @@ public final class Reconstruction: CoverSurface {
     public var cornerRadius: @MainActor (WindowId) -> Double? = { _ in nil }
 
     public init(overlay: Overlay, monitor: MonitorId, store: any CaptureStore,
-                animation: WindowAnimation = .stretch) {
+                fill: Fill = .stretch) {
         self.overlay = overlay
         self.monitor = monitor
         self.store = store
-        self.animation = animation
+        self.fill = fill
     }
 
     public func raiseCover(_ bindings: [LayerBinding], onScreen: @escaping @MainActor () -> Void) {
@@ -201,7 +201,7 @@ public final class Reconstruction: CoverSurface {
         let veiling = backdrop(monitor).map { makeVeil(from: $0, for: window) }
 
         let cover: CoverLayer
-        switch animation {
+        switch fill {
         case .stretch:
             root.contents = surface.image
             // The still is `frame.size × backingScale` pixels, so `.resize` onto a layer of

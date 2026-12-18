@@ -25,8 +25,26 @@ import EmiraCore
             #expect(ConfigSchema.setting(for: key) != nil,
                     "`\(key)` is on notDemonstrable but is not a setting")
         }
-        // A list of reasons that grows is a plan going quiet about what it can't show.
-        #expect(Set(Catalog.notDemonstrable.values).count <= 2)
+        // A list of reasons that grows is a plan going quiet about what it can't show. Three: no cover,
+        // one workspace, no drawer coming or going.
+        #expect(Set(Catalog.notDemonstrable.values).count <= 3)
+    }
+
+    /// A key renamed in the schema but not in the catalog falls back to its section's still set, which
+    /// the orphan check can't tell from a setting that is only geometry. So every key the catalog spells
+    /// has to be one the file can hold.
+    @Test func everyKeyTheCatalogSpellsIsReal() throws {
+        let source = ImportFenceTests.root.appending(path: "Sources/EmiraSettings/Catalog.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let sections = Setting.Section.allCases.map(\.rawValue) + ["trackpad"]
+        let pattern = try Regex("\"((?:\(sections.joined(separator: "|")))\\.[a-z.-]+)\"")
+        let spelled = text.matches(of: pattern).map { String(text[$0.range].dropFirst().dropLast()) }
+        #expect(spelled.count > 20, "the scan found almost nothing — it's checking nothing")
+        for key in spelled {
+            let real = ConfigSchema.setting(for: key) != nil
+                || ConfigSchema.bespoke.contains { key.hasPrefix($0.key) }
+            #expect(real, "Catalog.swift spells `\(key)`, which is not a key the file can hold")
+        }
     }
 
     @Test func aSettingWithNoTakeOfItsOwnFallsBackToItsSectionsSet() throws {
@@ -64,7 +82,7 @@ import EmiraCore
             let take = try #require(Catalog.take(for: key, config: Config()))
             #expect(!take.showsFocus, "\(key) has no attachment to focus and should not ring one")
         }
-        for key in ["layout.center-focused-column", "layout.width-presets", "focus.follows-mouse"] {
+        for key in ["layout.center-focused-column", "layout.width-presets", "focus.follows-pointer"] {
             #expect(try #require(Catalog.take(for: key, config: Config())).showsFocus)
         }
     }
@@ -77,7 +95,7 @@ import EmiraCore
         let take = try #require(Catalog.take(for: "focus.system-events", config: Config()))
         #expect(!take.isStatic)
         // A spring with nothing to animate shows nothing.
-        let spring = try #require(Catalog.take(for: "animation.scroll.stiffness", config: Config()))
+        let spring = try #require(Catalog.take(for: "animation.spring.stiffness", config: Config()))
         #expect(!spring.isStatic)
     }
 

@@ -9,7 +9,7 @@ import EmiraMotion
     static let half = Config(widthPresets: PresetCycle([.proportion(0.5)]))
     static let full = Config(widthPresets: PresetCycle([.proportion(1.0)]))
     static let halfSnap = Config(widthPresets: PresetCycle([.proportion(0.5)]),
-                                 transitionMode: .off)
+                                 coverMode: .off)
 
     static func booted(_ config: Config = half) -> State {
         let (s, _) = Engine.reduce(State(config: config),

@@ -1,5 +1,6 @@
 import AppKit
 import EmiraConfig
+import EmiraCore
 
 // `.withinWindow` rather than `.behindWindow`: the slab blurs the already-blurred desktop and the dim, a
 // second step of depth, where a second `.behindWindow` view would sample what the backdrop does and read
@@ -55,7 +56,8 @@ final class ControlSlab: NSVisualEffectView {
             }
     }
 
-    /// Empty for a one-table section. Advanced dials don't count: they sit behind the disclosure, under
+    /// Empty for a one-table section, and for one with rows of its own, which a sub-tab would have to
+    /// claim for one of its tables. Advanced dials don't count: they sit behind the disclosure, under
     /// headings.
     static func tables(of section: Setting.Section) -> [String] {
         var tables: [String] = []
@@ -63,12 +65,16 @@ final class ControlSlab: NSVisualEffectView {
         where setting.section == section && !setting.isAdvanced && !tables.contains(setting.table) {
             tables.append(setting.table)
         }
-        return tables.count > 1 ? tables : []
+        return tables.count > 1 && !tables.contains(section.rawValue) ? tables : []
     }
 
-    static func title(of table: String) -> String {
-        guard let name = table.split(separator: ".").last else { return table }
-        return name.prefix(1).uppercased() + name.dropFirst()
+    /// The table's path below the section, so `animation.window.pinch` heads "Window pinch", and
+    /// `trackpad.glide`, under no section of its name, "Trackpad glide".
+    static func title(of table: String, in section: Setting.Section) -> String {
+        let prefix = section.rawValue + "."
+        let path = table.hasPrefix(prefix) ? String(table.dropFirst(prefix.count)) : table
+        let words = path.split(separator: ".").joined(separator: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     private var section: Setting.Section
@@ -77,7 +83,11 @@ final class ControlSlab: NSVisualEffectView {
     /// In stacking order, and readable so a test can see what the panel built.
     private(set) var controls: [any PanelRow] = []
     private(set) var groups: [String] = []
+    private(set) var headings: [String: NSView] = [:]
     private(set) var subtabTitles: [String] = []
+    /// Every row and heading, with whether the draft gives it meaning. Shown and hidden rather than
+    /// rebuilt, since the row that decides (a style picker) is itself among them.
+    private var presence: [(view: NSView, isShown: (Config) -> Bool)] = []
     private var showsAdvanced = false
     /// Held only to show it to the new controls a section switch builds.
     private var shown: Draft?
@@ -287,6 +297,8 @@ final class ControlSlab: NSVisualEffectView {
         for view in advanced.arrangedSubviews { view.removeFromSuperview() }
         controls = []
         groups = []
+        headings = [:]
+        presence = []
         rebuildSubtabs()
 
         let entries = ConfigSchema.settings.filter {
@@ -295,7 +307,7 @@ final class ControlSlab: NSVisualEffectView {
         let surfaces = ConfigSchema.bespoke.filter { $0.section == section }
         var group: String?
         for setting in entries where !setting.isAdvanced {
-            groupBreak(into: rows, at: setting, from: &group)
+            groupBreak(into: rows, at: setting, among: entries.filter { !$0.isAdvanced }, from: &group)
             add(setting, to: rows)
             for surface in surfaces where surface.after == setting.key { add(surface, to: rows) }
         }
@@ -327,14 +339,14 @@ final class ControlSlab: NSVisualEffectView {
         advanced.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
         group = nil
         for setting in dials {
-            groupBreak(into: advanced, at: setting, from: &group)
+            groupBreak(into: advanced, at: setting, among: dials, from: &group)
             add(setting, to: advanced)
         }
     }
 
     private func rebuildSubtabs() {
         let tables = Self.tables(of: section)
-        subtabTitles = tables.map(Self.title(of:))
+        subtabTitles = tables.map { Self.title(of: $0, in: section) }
         subtabRow.isHidden = tables.isEmpty
         subtabHeight.constant = tables.isEmpty ? 0 : Self.subtabRowHeight
         subtabs.segmentCount = subtabTitles.count
@@ -343,34 +355,38 @@ final class ControlSlab: NSVisualEffectView {
     }
 
     /// A heading where the settings cross into another table, except the one the tab or sub-tab already
-    /// names.
-    private func groupBreak(into stack: NSStackView, at setting: Setting,
+    /// names. It's shown while any row of `stack` under it is.
+    private func groupBreak(into stack: NSStackView, at setting: Setting, among settings: [Setting],
                             from group: inout String?) {
         let table = setting.table
         guard table != group else { return }
         group = table
         guard table != section.rawValue, table != self.table else { return }
-        let title = Self.title(of: table)
+        let title = Self.title(of: table, in: section)
         groups.append(title)
         let caption = NSTextField(labelWithString: title)
         caption.font = .systemFont(ofSize: 12, weight: .medium)
         caption.textColor = .secondaryLabelColor
         stack.addArrangedSubview(caption)
+        headings[title] = caption
+        let members = settings.filter { $0.table == table }
+        presence.append((caption, { config in members.contains { $0.isShown(in: config) } }))
     }
 
     /// Every path that changes which controls exist comes through here, so none is left blank.
     private func rebuild() {
         rebuildRows()
-        if let shown { for control in controls { control.show(shown) } }
-        updateFade()
+        if let shown { show(shown) } else { updateFade() }
     }
 
     private func add(_ setting: Setting, to stack: NSStackView) {
-        add(ControlFactory.control(
+        let control = ControlFactory.control(
             for: setting,
             onChange: { [weak self] edit in self?.onChange?(edit) },
             onDrag: { [weak self] dragging in self?.onDragChanged?(dragging) },
-            onHover: { [weak self] key in self?.onHover?(key) }), to: stack)
+            onHover: { [weak self] key in self?.onHover?(key) })
+        add(control, to: stack)
+        presence.append((control.view, setting.isShown(in:)))
     }
 
     private func add(_ surface: Bespoke, to stack: NSStackView) {
@@ -392,6 +408,8 @@ final class ControlSlab: NSVisualEffectView {
     func show(_ draft: Draft) {
         shown = draft
         for control in controls { control.show(draft) }
+        for entry in presence { entry.view.isHidden = !entry.isShown(draft.config) }
+        updateFade()
         refusal.stringValue = draft.refusal ?? ""
         save.isEnabled = draft.isDirty
         discard.isEnabled = draft.isDirty

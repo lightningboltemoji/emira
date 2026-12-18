@@ -9,7 +9,7 @@ import EmiraMotion
     /// right margin and the fourth is past the display.
     private static let config = Config(widthPresets: PresetCycle([.proportion(0.5)]),
                                        outerGaps: EdgeInsets(uniform: 50),
-                                       transitionMode: .off)
+                                       coverMode: .off)
 
     /// Focus goes back to the first window so the strip is at its origin, and every frame is perturbed
     /// first because `placeAtRest` skips windows already where they belong.

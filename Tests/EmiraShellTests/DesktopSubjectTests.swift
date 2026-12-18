@@ -29,7 +29,7 @@ import EmiraProtocol
     static func world(titles: (String, String) = ("w", "w"), guide: GuideSettings = GuideSettings())
         -> State {
         var state = State(config: Config(widthPresets: PresetCycle([.proportion(0.5)]),
-                                         transitionMode: .off, guide: guide))
+                                         coverMode: .off, guide: guide))
         state.setMonitors([MonitorInfo(id: display, frame: working, isMain: true, name: "Screen 1")])
         return reduce(state, .windowCreated(snapshot(1, app: "alpha", title: titles.0)),
                       .windowCreated(snapshot(2, app: "beta", title: titles.1)))
@@ -78,7 +78,7 @@ import EmiraProtocol
     }
 
     @Test func anEmptyDesktopHasNoFocusAndNoColumns() throws {
-        var state = State(config: Config(transitionMode: .off))
+        var state = State(config: Config(coverMode: .off))
         state.setMonitors([MonitorInfo(id: Self.display, frame: Self.working, isMain: true, name: "Screen 1")])
         let status = Self.status(state)
 

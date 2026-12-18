@@ -81,7 +81,7 @@ case .failure(let error):
 // A file that didn't parse hides whether it wants the cover, so both grants are asked for: a later
 // reload can't go back for one.
 let onboarding = OnboardingModel.live(
-    wantsCover: bootConfigError != nil || parsedConfig.transitionMode.covers)
+    wantsCover: bootConfigError != nil || parsedConfig.coverMode.covers)
 if !onboarding.isSatisfied {
     log("waiting for \(onboarding.missing.joined(separator: ", "))")
 }
@@ -160,19 +160,19 @@ let canHidePointer = pointer.canHideCursor && observesPointerMotion
 
 func applyEnvironment(to config: Config) -> Config {
     var config = config
-    if !Permissions.screenRecording.isGranted { config.transitionMode = .off }
-    if !canHidePointer { config.hidesCursor = false }
-    if !observesPointerMotion { config.focusFollowsMouse = false }
-    // Last: it reads the clamped transition mode.
-    if !config.transitionMode.covers || !canTapGestures { config.trackpadScroll = .off }
+    if !Permissions.screenRecording.isGranted { config.coverMode = .off }
+    if !canHidePointer { config.hidesPointer = false }
+    if !observesPointerMotion { config.focusFollowsPointer = false }
+    // Last: it reads the clamped cover.
+    if !config.coverMode.covers || !canTapGestures { config.trackpadScroll = .off }
     return config
 }
 
 var config = applyEnvironment(to: parsedConfig)
-let clamped = [("mouse: hide", parsedConfig.hidesCursor && !config.hidesCursor),
-               ("focus: follows-mouse",
-                parsedConfig.focusFollowsMouse && !config.focusFollowsMouse),
-               ("mouse: trackpad-scroll",
+let clamped = [("pointer: hide", parsedConfig.hidesPointer && !config.hidesPointer),
+               ("focus: follows-pointer",
+                parsedConfig.focusFollowsPointer && !config.focusFollowsPointer),
+               ("trackpad: scroll",
                 parsedConfig.trackpadScroll.isLive && !config.trackpadScroll.isLive)]
     .filter(\.1).map(\.0)
 if !clamped.isEmpty {
@@ -412,24 +412,23 @@ pointer.onWarp = { [pointerSamples] point in pointerSamples.pointerWarped(to: po
 /// made before one of them would read zeroed memory.
 @MainActor func applyShellConfig(_ config: Config) {
     for entry in parts.values {
-        entry.reconstruction.animation = config.windowAnimation
+        entry.reconstruction.fill = config.fill
         entry.reconstruction.motionBlur = config.motionBlur
         entry.reconstruction.veil = { [weak scrims] in scrims?.veil(of: $0) ?? 0 }
         entry.reconstruction.backdrop = { [weak scrims] in scrims?.backdrop(of: $0) }
     }
     // With no cover raised there is no mode to raise it by, and nothing for a refresh to stand in for.
-    let cover = config.transitionMode.covers ? config.coverMode : .exact
+    let cover = config.coverMode.covers ? config.coverMode : .exact
     capture.mode = cover
     pinFence.holdTimeout = config.holdTimeout
-    executor.transitionMode = config.transitionMode
     scrims.setBlur(config.unfocusedBlur)
-    pointer.recentres = config.mouseFollowsFocus.recentres
+    pointer.recentres = config.pointerFollowsFocus.recentres
     let keepsStills = cover.standsIn
         || (config.guide.preview.enabled && config.guide.preview.content == .stills)
     surfaceCache.keepsStills = keepsStills
     if !keepsStills { surfaceCache.removeAll() }
-    observation.observePointerMotion(config.focusFollowsMouse || config.hidesCursor)
-    pointerFocus.isEnabled = config.focusFollowsMouse
+    observation.observePointerMotion(config.focusFollowsPointer || config.hidesPointer)
+    pointerFocus.isEnabled = config.focusFollowsPointer
     gestures.observe(config.trackpadScroll.isLive)
 }
 
@@ -489,7 +488,7 @@ applyShellConfig(config)
         .map { ($0.id, $0.frame, $1.backingScaleFactor) }, geometry: displays.geometry)
     if let fastest = displays.fastest { clock.retarget(to: fastest) }
     for entry in parts.values {
-        entry.reconstruction.animation = config.windowAnimation
+        entry.reconstruction.fill = config.fill
         entry.reconstruction.motionBlur = config.motionBlur
         entry.reconstruction.veil = { [weak scrims] in scrims?.veil(of: $0) ?? 0 }
         entry.reconstruction.backdrop = { [weak scrims] in scrims?.backdrop(of: $0) }

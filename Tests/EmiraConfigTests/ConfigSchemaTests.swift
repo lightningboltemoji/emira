@@ -200,8 +200,8 @@ import EmiraCore
         }
         #expect(refusal("layout.column-gap", "eight") == "'layout.column-gap' must be a number, not a string")
         #expect(refusal("layout.column-gap", "-5") == "'layout.column-gap' must be at least 0")
-        #expect(refusal("animation.scroll.stiffness", "0")
-                == "'animation.scroll.stiffness' must be greater than 0")
+        #expect(refusal("animation.spring.stiffness", "0")
+                == "'animation.spring.stiffness' must be greater than 0")
         #expect(refusal("layout.center-focused-column", "yes")
                 == "'layout.center-focused-column' must be true or false, not a string")
         #expect(refusal("focus.system-events", "adopt")

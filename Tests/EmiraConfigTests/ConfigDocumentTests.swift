@@ -29,7 +29,7 @@ import EmiraCore
     system-events = "on-screen"
 
     [animation]
-    window = "crop"
+    fill = "crop"
     cover = "immediate"
 
     [keys]
@@ -128,13 +128,13 @@ import EmiraCore
     static let dotted = """
     [animation]
     cover = "immediate"
-    scroll.stiffness = 400
+    spring.stiffness = 400
     """
 
     /// A sub-table written inline, which opens and closes on its one line.
     static let inline = """
     [animation]
-    scroll = { stiffness = 400 }
+    spring = { stiffness = 400 }
     """
 
     static let corpus: [File] = [
@@ -225,9 +225,9 @@ import EmiraCore
 
     @Test func aKeyWhoseTableHasNoHeaderGetsOne() throws {
         var document = try ConfigDocument("[layout]\ncolumn-gap = 8\n")
-        try document.set("animation.scroll.stiffness", to: .number(400))
-        #expect(document.rendered == "[layout]\ncolumn-gap = 8\n\n[animation.scroll]\nstiffness = 400\n")
-        #expect(document.config.scrollSpring.stiffness == 400)
+        try document.set("animation.spring.stiffness", to: .number(400))
+        #expect(document.rendered == "[layout]\ncolumn-gap = 8\n\n[animation.spring]\nstiffness = 400\n")
+        #expect(document.config.spring.stiffness == 400)
     }
 
     @Test func aKeyInAnEmptyTableGoesRightUnderItsHeader() throws {
@@ -239,41 +239,41 @@ import EmiraCore
 
     @Test func aKeyInATableMadeByDottedKeysIsWrittenDottedUnderTheHeader() throws {
         var document = try ConfigDocument(Self.dotted + "\n")
-        try document.set("animation.scroll.damping-ratio", to: .number(0.9))
+        try document.set("animation.spring.damping-ratio", to: .number(0.9))
         #expect(document.rendered == """
         [animation]
         cover = "immediate"
-        scroll.stiffness = 400
-        scroll.damping-ratio = 0.9
+        spring.stiffness = 400
+        spring.damping-ratio = 0.9
 
         """)
-        #expect(document.config.scrollSpring.stiffness == 400)
-        #expect(document.config.scrollSpring.dampingRatio == 0.9)
+        #expect(document.config.spring.stiffness == 400)
+        #expect(document.config.spring.dampingRatio == 0.9)
     }
 
     @Test func aKeyInATopLevelDottedTableJoinsTheTopLevelKeys() throws {
-        var document = try ConfigDocument("animation.scroll.stiffness = 400\n\n[layout]\ncolumn-gap = 8\n")
-        try document.set("animation.scroll.damping-ratio", to: .number(0.9))
+        var document = try ConfigDocument("animation.spring.stiffness = 400\n\n[layout]\ncolumn-gap = 8\n")
+        try document.set("animation.spring.damping-ratio", to: .number(0.9))
         #expect(document.rendered == """
-        animation.scroll.stiffness = 400
-        animation.scroll.damping-ratio = 0.9
+        animation.spring.stiffness = 400
+        animation.spring.damping-ratio = 0.9
 
         [layout]
         column-gap = 8
 
         """)
-        #expect(document.config.scrollSpring.stiffness == 400)
-        #expect(document.config.scrollSpring.dampingRatio == 0.9)
+        #expect(document.config.spring.stiffness == 400)
+        #expect(document.config.spring.dampingRatio == 0.9)
     }
 
     @Test func aNewSubtableIsHeadedBesideItsParent() throws {
         var document = try ConfigDocument("[animation]\ncover = \"immediate\"\n\n[layout]\ncolumn-gap = 8\n")
-        try document.set("animation.scroll.stiffness", to: .number(400))
+        try document.set("animation.spring.stiffness", to: .number(400))
         #expect(document.rendered == """
         [animation]
         cover = "immediate"
 
-        [animation.scroll]
+        [animation.spring]
         stiffness = 400
 
         [layout]
@@ -287,23 +287,23 @@ import EmiraCore
         [animation]
         cover = "immediate"
 
-        [animation.scroll]
+        [animation.spring]
         stiffness = 400
 
         [layout]
         column-gap = 8
 
         """)
-        try document.set("animation.resize.stiffness", to: .number(300))
+        try document.set("animation.window.style", to: .string("snap"))
         #expect(document.rendered == """
         [animation]
         cover = "immediate"
 
-        [animation.scroll]
+        [animation.spring]
         stiffness = 400
 
-        [animation.resize]
-        stiffness = 300
+        [animation.window]
+        style = "snap"
 
         [layout]
         column-gap = 8
@@ -313,19 +313,19 @@ import EmiraCore
 
     @Test func aValueInAnInlineTableIsReplacedInPlace() throws {
         var document = try ConfigDocument(Self.inline)
-        try document.set("animation.scroll.stiffness", to: .number(500))
-        #expect(document.rendered == "[animation]\nscroll = { stiffness = 500 }")
-        #expect(document.config.scrollSpring.stiffness == 500)
+        try document.set("animation.spring.stiffness", to: .number(500))
+        #expect(document.rendered == "[animation]\nspring = { stiffness = 500 }")
+        #expect(document.config.spring.stiffness == 500)
     }
 
     @Test func anInlineTableRefusesAKeyAddedOrRemoved() throws {
         var document = try ConfigDocument(Self.inline)
         let added = #expect(throws: ConfigSyntaxError.self) {
-            try document.set("animation.scroll.damping-ratio", to: .number(0.9))
+            try document.set("animation.spring.damping-ratio", to: .number(0.9))
         }
-        #expect(added?.description == "line 2: 'animation.scroll.damping-ratio' is in an inline table, "
+        #expect(added?.description == "line 2: 'animation.spring.damping-ratio' is in an inline table, "
                 + "which can't be edited here — write that table under a [header] of its own first")
-        #expect(throws: ConfigSyntaxError.self) { try document.remove("animation.scroll.stiffness") }
+        #expect(throws: ConfigSyntaxError.self) { try document.remove("animation.spring.stiffness") }
         #expect(document.rendered == Self.inline)
     }
 

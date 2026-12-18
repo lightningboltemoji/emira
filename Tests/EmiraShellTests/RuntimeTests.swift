@@ -46,7 +46,7 @@ import EmiraCore
     @Test func dispatchReducesAndHandsTheEffectsToTheExecutor() {
         // Unsmoothed, so the arrival places in the batch it reduces in, not a cover's round trip later.
         let executor = MockExecutor()
-        let runtime = Runtime(state: Self.booted(config: Config(transitionMode: .off)),
+        let runtime = Runtime(state: Self.booted(config: Config(coverMode: .off)),
                               executor: executor)
 
         runtime.dispatch(.windowCreated(Self.snapshot(1)))
@@ -155,7 +155,7 @@ import EmiraCore
         #expect(!clock.isRunning)
         #expect(clock.startCount == 1 && clock.stopCount == 1)
         #expect(executor.effects.contains { if case .setLayerFrame = $0 { return true }; return false })
-        #expect(executor.effects.last == .endTransition(MonitorId(1)))
+        #expect(executor.effects.last == .endTransition(MonitorId(1), fade: Motion.animatedFade))
         // Column 1 (window 2) fills the viewport.
         #expect(abs(runtime.state.viewport.offset.current - 1000) < 0.5)
     }

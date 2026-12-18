@@ -1,28 +1,62 @@
 import Foundation
 import EmiraMotion
 
-public enum TransitionMode: String, Sendable, Equatable, Codable, CaseIterable {
-    case off
-    case snap
-    case smooth
-
-    public var covers: Bool { self != .off }
-    public var animates: Bool { self == .smooth }
-}
-
-public enum WorkspaceSwitch: String, Sendable, Equatable, Codable, CaseIterable {
-    case slide
-    case pinch
-}
-
+/// One cover holds every motion on a display, so `off`, no cover, isn't any one motion's to choose.
 public enum CoverMode: String, Sendable, Equatable, Codable, CaseIterable {
+    case off
     case exact
     case immediate
     case immediateFresh = "immediate-fresh"
 
+    public var covers: Bool {
+        switch self {
+        case .off:                                return false
+        case .exact, .immediate, .immediateFresh: return true
+        }
+    }
+
     /// Whether a kept still may stand in for a window's own.
-    public var standsIn: Bool { self != .exact }
+    public var standsIn: Bool {
+        switch self {
+        case .immediate, .immediateFresh: return true
+        case .off, .exact:                return false
+        }
+    }
+
     public var refreshes: Bool { self == .immediateFresh }
+}
+
+/// What moves, and so which style governs it. Motions compose: a switch that also scrolls is a workspace
+/// trip and a window trip on one cover.
+public enum Trip: Sendable, Equatable, CaseIterable {
+    /// A display's shown workspace changing: the two workspaces travelling apart, or the pinch and fade.
+    case workspace
+    /// Anything crossing a drawer's edge.
+    case drawer
+    /// Everything else: scrolls, rearranges, resizes, size corrections, a window carried onto another
+    /// workspace or display.
+    case window
+}
+
+/// Each style is a complete look, so no pair of settings can describe one that means nothing.
+public enum WindowStyle: String, Sendable, Equatable, Codable, CaseIterable {
+    case slide
+    /// Pulls the strip back while the view travels, as deep as the travel up to a screen's width.
+    case slidePinch = "slide-pinch"
+    case snap
+}
+
+public enum WorkspaceStyle: String, Sendable, Equatable, Codable, CaseIterable {
+    /// The two workspaces a screen apart.
+    case slide
+    /// The strip pulls in and the two workspaces fade, the arriving one over the leaving one.
+    case pinch
+    case snap
+}
+
+public enum DrawerStyle: String, Sendable, Equatable, Codable, CaseIterable {
+    case slide
+    case snap
 }
 
 /// Even `ignore` honours focus onto a window emira doesn't place: emira has no opinion on where a float
@@ -37,7 +71,7 @@ public enum SystemFocusEvents: String, Sendable, Equatable, Codable, CaseIterabl
 
 /// `lazy` is nearly inert in emira: a column is most of the screen, so the pointer is usually already
 /// inside it. `exceptHover` refuses on the source instead, skipping only a focus the pointer caused.
-public enum MouseFollowsFocus: String, Sendable, Equatable, Codable, CaseIterable {
+public enum PointerFollowsFocus: String, Sendable, Equatable, Codable, CaseIterable {
     case off
     case lazy
     case exceptHover = "except-hover"
@@ -204,12 +238,10 @@ public struct Config: Sendable, Equatable, Codable {
     public var columnGap: Double
     public var windowGap: Double
     public var outerGaps: EdgeInsets
-    public var scrollSpring: SpringParams
-    public var resizeSpring: SpringParams
-    /// Never copied into a live animator, so a reload reaches the next edit, not one in flight.
-    public var moveSpring: SpringParams
+    /// Every motion's, so motions sharing a cover add up to one clean motion.
+    public var spring: SpringParams
     /// Its `1/ω` is the throw horizon, since a lift aims at `current + v/ω`. It shapes `free` alone:
-    /// `magnet` uses the projection only to choose a column edge, and travels under `scrollSpring`.
+    /// `magnet` uses the projection only to choose a column edge, and travels under `spring`.
     public var glideSpring: SpringParams
     public var centerFocusedColumn: Bool
     public var fullscreenWhenAlone: Bool
@@ -217,22 +249,28 @@ public struct Config: Sendable, Equatable, Codable {
     public var resizeDetent: Bool
     public var interactiveResize: Bool
     public var systemFocusEvents: SystemFocusEvents
-    public var focusFollowsMouse: Bool
+    public var focusFollowsPointer: Bool
     /// Above 1 is clamped in the reducer, since a schema bound has a floor and no ceiling.
     public var unfocusedOpacity: Double
     public var unfocusedBlur: Double
-    public var windowAnimation: WindowAnimation
-    /// Only under `transition = smooth`: `snap` has nothing to animate, and `off` no cover.
-    public var workspaceSwitch: WorkspaceSwitch
-    public var pinch: PinchSettings
+    public var fill: Fill
+    public var windowStyle: WindowStyle
+    /// Read only under `slide-pinch`.
+    public var windowPinch: WindowPinch
+    public var workspaceStyle: WorkspaceStyle
+    /// Read only under `pinch`.
+    public var workspacePinch: WorkspacePinch
+    public var drawerStyle: DrawerStyle
     public var coverMode: CoverMode
     public var motionBlur: MotionBlur
-    public var transitionMode: TransitionMode
+    /// Resolves every style to snap and keeps the cover, so the AX latency still happens behind pixels,
+    /// which `coverMode = .off` gives up.
+    public var snapAll: Bool
     public var holdTimeout: Double
     /// Any command that emitted an effect hides the pointer, `exec` included: the rule is about the hand
     /// being on the keyboard. One that changed nothing doesn't, or a no-op would cost a mouse jiggle.
-    public var hidesCursor: Bool
-    public var mouseFollowsFocus: MouseFollowsFocus
+    public var hidesPointer: Bool
+    public var pointerFollowsFocus: PointerFollowsFocus
     public var trackpadScroll: TrackpadScrollMode
     public var trackpadScrollDirection: TrackpadScrollDirection
     public var guide: GuideSettings
@@ -252,9 +290,7 @@ public struct Config: Sendable, Equatable, Codable {
         columnGap: Double = 0,
         windowGap: Double = 0,
         outerGaps: EdgeInsets = .zero,
-        scrollSpring: SpringParams = .smooth,
-        resizeSpring: SpringParams = .smooth,
-        moveSpring: SpringParams = .smooth,
+        spring: SpringParams = .smooth,
         // ω = 10, so a glide settles inside `holdTimeout` at any flick speed. Spelled as stiffness
         // for `.smooth`'s reason.
         glideSpring: SpringParams = SpringParams(stiffness: 100, dampingRatio: 1),
@@ -263,18 +299,21 @@ public struct Config: Sendable, Equatable, Codable {
         resizeDetent: Bool = false,
         interactiveResize: Bool = true,
         systemFocusEvents: SystemFocusEvents = .respect,
-        focusFollowsMouse: Bool = false,
+        focusFollowsPointer: Bool = false,
         unfocusedOpacity: Double = 1,
         unfocusedBlur: Double = 0,
-        windowAnimation: WindowAnimation = .stretch,
-        workspaceSwitch: WorkspaceSwitch = .slide,
-        pinch: PinchSettings = PinchSettings(),
+        fill: Fill = .stretch,
+        windowStyle: WindowStyle = .slide,
+        windowPinch: WindowPinch = WindowPinch(),
+        workspaceStyle: WorkspaceStyle = .slide,
+        workspacePinch: WorkspacePinch = WorkspacePinch(),
+        drawerStyle: DrawerStyle = .slide,
         coverMode: CoverMode = .exact,
         motionBlur: MotionBlur = MotionBlur(),
-        transitionMode: TransitionMode = .smooth,
+        snapAll: Bool = false,
         holdTimeout: Double = 1.0,
-        hidesCursor: Bool = false,
-        mouseFollowsFocus: MouseFollowsFocus = .off,
+        hidesPointer: Bool = false,
+        pointerFollowsFocus: PointerFollowsFocus = .off,
         trackpadScroll: TrackpadScrollMode = .off,
         trackpadScrollDirection: TrackpadScrollDirection = .standard,
         guide: GuideSettings = GuideSettings(),
@@ -290,27 +329,28 @@ public struct Config: Sendable, Equatable, Codable {
         self.columnGap = columnGap
         self.windowGap = windowGap
         self.outerGaps = outerGaps
-        self.scrollSpring = scrollSpring
-        self.resizeSpring = resizeSpring
-        self.moveSpring = moveSpring
+        self.spring = spring
         self.glideSpring = glideSpring
         self.centerFocusedColumn = centerFocusedColumn
         self.fullscreenWhenAlone = fullscreenWhenAlone
         self.resizeDetent = resizeDetent
         self.interactiveResize = interactiveResize
         self.systemFocusEvents = systemFocusEvents
-        self.focusFollowsMouse = focusFollowsMouse
+        self.focusFollowsPointer = focusFollowsPointer
         self.unfocusedOpacity = unfocusedOpacity
         self.unfocusedBlur = unfocusedBlur
-        self.windowAnimation = windowAnimation
-        self.workspaceSwitch = workspaceSwitch
-        self.pinch = pinch
+        self.fill = fill
+        self.windowStyle = windowStyle
+        self.windowPinch = windowPinch
+        self.workspaceStyle = workspaceStyle
+        self.workspacePinch = workspacePinch
+        self.drawerStyle = drawerStyle
         self.coverMode = coverMode
         self.motionBlur = motionBlur
-        self.transitionMode = transitionMode
+        self.snapAll = snapAll
         self.holdTimeout = holdTimeout
-        self.hidesCursor = hidesCursor
-        self.mouseFollowsFocus = mouseFollowsFocus
+        self.hidesPointer = hidesPointer
+        self.pointerFollowsFocus = pointerFollowsFocus
         self.trackpadScroll = trackpadScroll
         self.trackpadScrollDirection = trackpadScrollDirection
         self.guide = guide
@@ -319,6 +359,32 @@ public struct Config: Sendable, Equatable, Codable {
         self.displays = displays
         self.drawers = drawers
         self.drawerRules = drawerRules
+    }
+}
+
+// The style resolver. Here rather than in the reducer, since the settings window plays the same styles
+// and may not import it.
+
+extension Config {
+
+    /// Whether a trip moves rather than lands at once. Not whether there's a cover to move it on: the
+    /// focus ring is emira's own panel and travels without one.
+    public func animates(_ trip: Trip) -> Bool {
+        guard !snapAll else { return false }
+        switch trip {
+        case .workspace: return workspaceStyle != .snap
+        case .drawer:    return drawerStyle != .snap
+        case .window:    return windowStyle != .snap
+        }
+    }
+
+    public func pinches(_ trip: Trip) -> Bool {
+        guard !snapAll else { return false }
+        switch trip {
+        case .workspace: return workspaceStyle == .pinch
+        case .drawer:    return false
+        case .window:    return windowStyle == .slidePinch
+        }
     }
 }
 

@@ -111,7 +111,7 @@ import EmiraCore
         let executor = PointerExecutor(surface: cursor)
         let log = EventLog()
 
-        executor.execute([.setFrame(WindowId(1), .zero), .focus(WindowId(1)), .endTransition(MonitorId(1)),
+        executor.execute([.setFrame(WindowId(1), .zero), .focus(WindowId(1)), .endTransition(MonitorId(1), fade: Motion.animatedFade),
                           .capture(MonitorId(1), WindowId(1), size: .zero), .exec("true")], feedback: log.sink)
         #expect(cursor.calls.isEmpty)
         #expect(log.events.isEmpty)
@@ -420,7 +420,7 @@ import EmiraCore
     /// Full width so a crossing scrolls, and `off` so it does without a cover in the way.
     @MainActor static func world() -> State {
         var s = State(config: Config(widthPresets: PresetCycle([.proportion(1.0)]),
-                                     focusFollowsMouse: true, transitionMode: .off))
+                                     focusFollowsPointer: true, coverMode: .off))
         s = Engine.reduce(s, .screensChanged([
             MonitorInfo(id: MonitorId(1), frame: Rect(x: 0, y: 0, width: 1000, height: 800))])).0
         for raw in UInt64(1)...3 {

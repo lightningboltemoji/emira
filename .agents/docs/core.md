@@ -40,4 +40,4 @@
 
 ## Where a new thing goes
 
-A decision that needs a system answer and a policy splits: the shell reports the fact as an `Event` and the core decides. `Event.pointerEntered` (fact) against `[focus] follows-mouse` (policy) is the model. A subsystem that touches a framework is a pure model plus an AppKit view (`StatusModel` and `MenuBarItem`), so the interesting half tests without a window server. `X` and `XSyntax` separate a value from its spelling (`Command` and `CommandSyntax`, `Config` and `ConfigSyntax`).
+A decision that needs a system answer and a policy splits: the shell reports the fact as an `Event` and the core decides. `Event.pointerEntered` (fact) against `[focus] follows-pointer` (policy) is the model. A subsystem that touches a framework is a pure model plus an AppKit view (`StatusModel` and `MenuBarItem`), so the interesting half tests without a window server. `X` and `XSyntax` separate a value from its spelling (`Command` and `CommandSyntax`, `Config` and `ConfigSyntax`).

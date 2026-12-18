@@ -96,8 +96,8 @@ import Testing
 
         #expect(!state.motion.isTransitioning(on: Self.right), "its own gates closed it")
         #expect(state.motion.isTransitioning(on: Self.left), "and the other cover is still up")
-        #expect(effects.contains(.endTransition(Self.right)))
-        #expect(!effects.contains(.endTransition(Self.left)))
+        #expect(EngineFix.dismisses(Self.right, in: effects))
+        #expect(!EngineFix.dismisses(Self.left, in: effects))
     }
 
     @Test func aHoldTimeoutClosesOneCoverAndLeavesTheOther() {
@@ -108,7 +108,7 @@ import Testing
         (state, _) = Engine.reduce(state, .command(.focus(.left)))
 
         let (after, fx) = Engine.reduce(state, .holdTimeout(Self.left))
-        #expect(fx.contains(.endTransition(Self.left)))
+        #expect(EngineFix.dismisses(Self.left, in: fx))
         #expect(!after.motion.isTransitioning(on: Self.left))
         #expect(after.motion.isTransitioning(on: Self.right))
     }
@@ -381,7 +381,7 @@ import Testing
         let (after, fx) = Engine.reduce(state, .screensChanged([MonitorInfo(id: Self.right,
                                                                             frame: Self.rightFrame)]))
         state = after
-        #expect(fx.contains(.endTransition(Self.left)))
+        #expect(EngineFix.dismisses(Self.left, in: fx))
         #expect(!state.motion.isTransitioning(on: Self.left))
         #expect(state.monitors.focused == Self.right, "the acting monitor is always one that exists")
     }
@@ -397,7 +397,7 @@ import Testing
             MonitorInfo(id: Self.right, frame: Rect(x: 1000, y: 0, width: 1600, height: 1000)),
         ]))
         state = after
-        #expect(fx.contains(.endTransition(Self.left)))
+        #expect(EngineFix.dismisses(Self.left, in: fx))
         #expect(!state.motion.isTransitioning)
     }
 
@@ -411,7 +411,7 @@ import Testing
 
         let (after, fx) = Engine.reduce(state, .screensChanged(same))
         state = after
-        #expect(!fx.contains(.endTransition(Self.left)))
+        #expect(!EngineFix.dismisses(Self.left, in: fx))
         #expect(state.motion.isTransitioning(on: Self.left))
     }
 

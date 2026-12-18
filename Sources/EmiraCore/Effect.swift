@@ -69,14 +69,15 @@ public enum Effect: Sendable, Equatable, Codable {
     case extendCover(MonitorId, [LayerBinding])
 
     /// Cross-fades a stand-in to the window's own still, which has since landed. The shell owns the
-    /// fade, as it does `endTransition`'s.
+    /// fade.
     case refreshLayer(LayerId)
 
     /// For the rest of the transition. Which of two columns trading places passes on top is the
     /// command's to say, not the layout's. Sent again after every `extendCover`, which would bury it.
     case elevateLayer(LayerId)
 
-    case endTransition(MonitorId)
+    /// `fade` in seconds, which the core prices by whether anything moved under the cover.
+    case endTransition(MonitorId, fade: Double)
 
     // Focus & stacking — AX + `NSRunningApplication`
 
@@ -106,7 +107,7 @@ public enum Effect: Sendable, Equatable, Codable {
     case setCursorHidden(Bool)
 
     /// A rect, not a point, so the shell can leave a pointer that's already inside, as
-    /// `[mouse] follows-focus` says.
+    /// `[pointer] follows-focus` says.
     case warpPointer(into: Rect)
 
     // System — a child process

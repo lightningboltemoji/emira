@@ -25,7 +25,7 @@ import EmiraMotion
     }
 
     @Test func newStandardWindowIsFocusedAndPlaced() {
-        let snap = EngineFix.laddered(Config(transitionMode: .off))
+        let snap = EngineFix.laddered(Config(coverMode: .off))
         let (s, fx) = Engine.reduce(EngineFix.booted(config: snap), .windowCreated(EngineFix.snapshot(1)))
         #expect(s.world.focusedWindow == WindowId(1))
         #expect(s.layout.columns.count == 1)
@@ -162,7 +162,7 @@ import EmiraMotion
     /// `Effect.focus` activates the window's app, so one per window of a scan would bring every app
     /// forward in turn.
     @Test func theLaunchScanAdoptsWithoutAnnouncingFocus() {
-        let snap = Config(transitionMode: .off)
+        let snap = Config(coverMode: .off)
         var s = EngineFix.booted(config: snap)
         var announced: [WindowId] = []
         for i in 1...3 {
@@ -179,7 +179,7 @@ import EmiraMotion
     }
 
     @Test func aWindowAdoptedAtBootKeepsTheWidthItAlreadyHad() {
-        let snap = EngineFix.laddered(Config(transitionMode: .off))
+        let snap = EngineFix.laddered(Config(coverMode: .off))
         let adopted = EngineFix.snapshot(1, frame: Rect(x: 120, y: 90, width: 640, height: 500),
                                          wasAlreadyOpen: true)
         let (s, fx) = Engine.reduce(EngineFix.booted(config: snap), .windowCreated(adopted))
@@ -192,7 +192,7 @@ import EmiraMotion
     }
 
     @Test func anAdoptedWidthIsTheWindowsOwnAcrossAGap() {
-        var snap = EngineFix.laddered(Config(transitionMode: .off))
+        var snap = EngineFix.laddered(Config(coverMode: .off))
         snap.columnGap = 20
         let adopted = EngineFix.snapshot(1, frame: Rect(x: 120, y: 90, width: 640, height: 500),
                                          wasAlreadyOpen: true)
@@ -203,7 +203,7 @@ import EmiraMotion
 
     /// Wider than the viewport isn't a state the strip reaches on its own.
     @Test func anAdoptedWindowWiderThanTheScreenIsClampedToOneHundredPercent() {
-        let snap = Config(transitionMode: .off)
+        let snap = Config(coverMode: .off)
         let huge = EngineFix.snapshot(1, frame: Rect(x: -200, y: 0, width: 1400, height: 900),
                                       wasAlreadyOpen: true)
         let (s, _) = Engine.reduce(EngineFix.booted(config: snap), .windowCreated(huge))
@@ -213,7 +213,7 @@ import EmiraMotion
     }
 
     @Test func anAdoptedWidthTracksTheMonitorTheWayAPresetDoes() {
-        let snap = EngineFix.laddered(Config(transitionMode: .off))
+        let snap = EngineFix.laddered(Config(coverMode: .off))
         let half = EngineFix.snapshot(1, frame: Rect(x: 0, y: 0, width: 500, height: 800),
                                       wasAlreadyOpen: true)
         var (s, _) = Engine.reduce(EngineFix.booted(config: snap), .windowCreated(half))
@@ -225,7 +225,7 @@ import EmiraMotion
     }
 
     @Test func aWindowOpenedAfterBootStillTakesTheFirstPreset() {
-        let snap = EngineFix.laddered(Config(transitionMode: .off))
+        let snap = EngineFix.laddered(Config(coverMode: .off))
         let born = EngineFix.snapshot(1, frame: Rect(x: 120, y: 90, width: 640, height: 500))
         let (s, _) = Engine.reduce(EngineFix.booted(config: snap), .windowCreated(born))
 
@@ -234,7 +234,7 @@ import EmiraMotion
     }
 
     @Test func cycleWidthClearsAnAdoptedWidthLikeAnyOtherOverride() {
-        let config = Config(transitionMode: .off)                    // ⅓ / ½ / ⅔
+        let config = Config(coverMode: .off)                    // ⅓ / ½ / ⅔
         let adopted = EngineFix.snapshot(1, frame: Rect(x: 0, y: 0, width: 640, height: 500),
                                          wasAlreadyOpen: true)
         var (s, _) = Engine.reduce(EngineFix.booted(config: config), .windowCreated(adopted))
@@ -246,7 +246,7 @@ import EmiraMotion
     }
 
     @Test func anAdoptedWindowWithNoWidthFallsBackToThePreset() {
-        let snap = EngineFix.laddered(Config(transitionMode: .off))
+        let snap = EngineFix.laddered(Config(coverMode: .off))
         let empty = EngineFix.snapshot(1, frame: Rect(x: 0, y: 0, width: 0, height: 0), wasAlreadyOpen: true)
         let (s, _) = Engine.reduce(EngineFix.booted(config: snap), .windowCreated(empty))
 

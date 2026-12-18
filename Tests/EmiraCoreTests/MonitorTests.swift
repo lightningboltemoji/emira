@@ -344,7 +344,7 @@ import Testing
     }
 
     @Test func aRuleAssignedWorkspaceIsAssignedToADisplayToo() {
-        let config = Config(transitionMode: .off,
+        let config = Config(coverMode: .off,
                             windowRules: [WindowRule(appId: "com.test.app",
                                                      workspace: WorkspaceName("7")!)])
         var s = EngineFix.booted(config: config)

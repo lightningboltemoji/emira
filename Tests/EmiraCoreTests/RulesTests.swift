@@ -188,7 +188,7 @@ import Testing
     private func name(_ c: Character) -> WorkspaceName { WorkspaceName(c)! }
 
     private static func config(_ rules: [WindowRule]) -> Config {
-        Config(widthPresets: PresetCycle([.proportion(0.5)]), transitionMode: .off,
+        Config(widthPresets: PresetCycle([.proportion(0.5)]), coverMode: .off,
                windowRules: rules)
     }
 
@@ -407,7 +407,7 @@ import Testing
 
     /// One full-width preset, so the editor below fills the 1000×800 display it opened on.
     private static func config(_ rules: [WindowRule]) -> Config {
-        Config(widthPresets: PresetCycle([.proportion(1.0)]), transitionMode: .off, windowRules: rules)
+        Config(widthPresets: PresetCycle([.proportion(1.0)]), coverMode: .off, windowRules: rules)
     }
 
     private static let floatSmallOnes = config([

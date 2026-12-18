@@ -80,7 +80,7 @@ import EmiraMotion
     }
 
     static let margined: Config = {
-        var config = Config(columnGap: 30, outerGaps: EdgeInsets(uniform: 50), transitionMode: .off)
+        var config = Config(columnGap: 30, outerGaps: EdgeInsets(uniform: 50), coverMode: .off)
         config.displays = [DisplayRule(name: builtIn, columnGap: 6, outerGaps: EdgeInsetsPatch(
             top: 10, left: 10, bottom: 10, right: 10))]
         return config

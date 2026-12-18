@@ -49,7 +49,7 @@ public struct MockPointer: Sendable, Equatable {
     public var at: PointerAt
     public var shape: Shape
     public var isPressed: Bool
-    /// The script asking to hide it; whether it hides is the draft's (`mouse.hide`).
+    /// The script asking to hide it; whether it hides is the draft's (`pointer.hide`).
     public var isHidden: Bool
 
     public init(at: PointerAt, shape: Shape = .arrow, isPressed: Bool = false,
@@ -65,13 +65,13 @@ public struct MockPointer: Sendable, Equatable {
 public enum PointerFocus: Sendable, Equatable {
     case none
     case whenConfigured
-    /// A premise a take stages, so `mouse.follows-focus` has a focus change the pointer visibly caused.
+    /// A premise a take stages, so `pointer.follows-focus` has a focus change the pointer visibly caused.
     case always
 
     func answers(_ config: Config) -> Bool {
         switch self {
         case .none:           return false
-        case .whenConfigured: return config.focusFollowsMouse
+        case .whenConfigured: return config.focusFollowsPointer
         case .always:         return true
         }
     }

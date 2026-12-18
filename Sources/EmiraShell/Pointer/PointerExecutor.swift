@@ -33,7 +33,7 @@ public final class PointerExecutor: Executor {
 
     public var onCursorHidden: (@MainActor (Bool) -> Void)?
 
-    /// Centre a pointer already inside the rect too: `[mouse] follows-focus`'s upper two rungs.
+    /// Centre a pointer already inside the rect too: `[pointer] follows-focus`'s upper two rungs.
     public var recentres = false
 
     /// A warp posts no event, so this is the only way the sample readers hear of it.

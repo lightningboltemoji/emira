@@ -265,7 +265,7 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
             camera.snap(to: framing(of: state))
         } else {
             motion.retarget(to: state, springs: PreviewSprings(draft.config),
-                            mode: draft.config.transitionMode, head: state.head)
+                            landing: PreviewLanding(draft.config), head: state.head)
             camera.retarget(to: framing(of: state))
         }
         syncClock()
@@ -282,10 +282,10 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         // Retargeted every frame, before advancing, so a beat that fired since the last one travels
         // rather than cuts. With nothing moved, `retarget` touches no animator.
         if animates {
-            // `animation.transition` governs every take, not only its own: it's what the desktop will do
-            // once saved.
+            // The window style and the cover govern every take, not only their own: they're what the
+            // desktop will do once saved.
             motion.retarget(to: state, springs: PreviewSprings(draft.config),
-                            mode: draft.config.transitionMode, head: state.head)
+                            landing: PreviewLanding(draft.config), head: state.head)
             camera.retarget(to: framing(of: state))
         } else {
             motion.snap(to: state)
@@ -309,7 +309,7 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
                               targets: state.frames, camera: camera.current, scale: motion.scale,
                               pointer: state.pointer, cursor: state.scene.pointer,
                               showsPointer: state.isPointerShown,
-                              animation: draft.config.windowAnimation,
+                              fill: draft.config.fill,
                               motionBlur: smeared && animates ? draft.config.motionBlur : .off,
                               raised: state.raised,
                               showsFocus: state.showsFocus,

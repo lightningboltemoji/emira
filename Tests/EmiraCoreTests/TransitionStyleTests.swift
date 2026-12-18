@@ -2,16 +2,22 @@ import Foundation
 import Testing
 @testable import EmiraCore
 
-@Suite struct TransitionModeTests {
+@Suite struct TransitionStyleTests {
+
+    /// Every motion springing, every motion snapping under the cover, and no cover at all.
+    enum Look: CaseIterable {
+        case slides, snaps, uncovered
+    }
 
     /// So every focus change across columns scrolls, which is what opens a transition.
-    static func fullWidth(_ mode: TransitionMode) -> Config {
-        Config(widthPresets: PresetCycle([.proportion(1.0)]), transitionMode: mode)
+    static func fullWidth(_ look: Look) -> Config {
+        Config(widthPresets: PresetCycle([.proportion(1.0)]),
+               coverMode: look == .uncovered ? .off : .exact, snapAll: look == .snaps)
     }
 
     /// Three full-width columns at rest, focused on w3.
-    static func world(_ mode: TransitionMode) -> State {
-        let (s, _) = EngineFix.run(EngineFix.booted(config: fullWidth(mode)), [
+    static func world(_ look: Look) -> State {
+        let (s, _) = EngineFix.run(EngineFix.booted(config: fullWidth(look)), [
             .windowCreated(EngineFix.snapshot(1)),
             .windowCreated(EngineFix.snapshot(2)),
             .windowCreated(EngineFix.snapshot(3)),
@@ -35,7 +41,7 @@ import Testing
 
     /// Why `snap` isn't `off`: the AX latency happens behind pixels instead of on screen.
     @Test func snapCapturesAndRaisesACover() {
-        var s = Self.world(.snap)
+        var s = Self.world(.snaps)
         let fx: [Effect]
         (s, fx) = Engine.reduce(s, .command(.focus(.left)))
 
@@ -51,7 +57,7 @@ import Testing
     // …with no clock under it
 
     @Test func snapPutsNothingInMotion() {
-        var s = Self.world(.snap)
+        var s = Self.world(.snaps)
         (s, _) = Engine.reduce(s, .command(.focus(.left)))
 
         #expect(s.motion.windowAnimators.isEmpty)
@@ -62,7 +68,7 @@ import Testing
     }
 
     @Test func aSnappedCoverIsBlittedAtTheFinishedGeometry() {
-        var snap = Self.world(.snap)
+        var snap = Self.world(.snaps)
         (snap, _) = Engine.reduce(snap, .command(.focus(.left)))       // w3 → w2, target offset 1000
         let snapRaise: [Effect]
         (snap, snapRaise) = Self.completeCaptures(snap)
@@ -74,7 +80,7 @@ import Testing
 
         // The same instant under `smooth`: the cover goes up on the strip as it *was* — the viewport is
         // still on w3, so w2 is a full screen off to the left — and only then starts moving.
-        var smooth = Self.world(.smooth)
+        var smooth = Self.world(.slides)
         (smooth, _) = Engine.reduce(smooth, .command(.focus(.left)))
         let smoothRaise: [Effect]
         (smooth, smoothRaise) = Self.completeCaptures(smooth)
@@ -87,7 +93,7 @@ import Testing
     /// `Runtime` still runs the frame clock while the session is open, so the reducer has to be inert to
     /// ticks rather than merely unused.
     @Test func aSnappedTransitionClosesWithoutATick() {
-        var s = Self.world(.snap)
+        var s = Self.world(.snaps)
         (s, _) = Engine.reduce(s, .command(.focus(.left)))
         (s, _) = Self.completeCaptures(s)
         #expect(s.motion.isCovered(on: s.monitors.focused))
@@ -100,12 +106,12 @@ import Testing
         }
 
         #expect(!s.motion.isTransitioning, "landings alone close it — no tick was fed")
-        #expect(fx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: fx))
         #expect(EngineFix.approxScalar(s.viewport.offset.current, 1000))
     }
 
     @Test func aTickUnderASnappedCoverEmitsNothing() {
-        var s = Self.world(.snap)
+        var s = Self.world(.snaps)
         (s, _) = Engine.reduce(s, .command(.focus(.left)))
         (s, _) = Self.completeCaptures(s)
 
@@ -114,30 +120,70 @@ import Testing
         #expect(ticked.motion.isCovered(on: ticked.monitors.focused), "and it does not close either — the reals have not landed")
     }
 
-    @Test func everyModeComesToRestInTheSamePlace() {
-        var resting: [TransitionMode: Double] = [:]
-        var frames: [TransitionMode: Rect] = [:]
-        for mode in TransitionMode.allCases {
-            var s = Self.world(mode)
+    @Test func everyLookComesToRestInTheSamePlace() {
+        var resting: [Look: Double] = [:]
+        var frames: [Look: Rect] = [:]
+        for look in Look.allCases {
+            var s = Self.world(look)
             let fx: [Effect]
             (s, fx) = Engine.reduce(s, .command(.focus(.left)))
             s = EngineFix.settle(s, fx)
-            resting[mode] = s.viewport.offset.current
-            frames[mode] = s.world.windows[WindowId(2)]?.frame
+            resting[look] = s.viewport.offset.current
+            frames[look] = s.world.windows[WindowId(2)]?.frame
         }
-        #expect(EngineFix.approxScalar(resting[.snap] ?? -1, resting[.smooth] ?? -2))
-        #expect(EngineFix.approxScalar(resting[.off] ?? -1, resting[.smooth] ?? -2))
-        #expect(EngineFix.approx(frames[.snap] ?? .zero, frames[.smooth] ?? .zero))
-        #expect(EngineFix.approx(frames[.off] ?? .zero, frames[.smooth] ?? .zero))
+        #expect(EngineFix.approxScalar(resting[.snaps] ?? -1, resting[.slides] ?? -2))
+        #expect(EngineFix.approxScalar(resting[.uncovered] ?? -1, resting[.slides] ?? -2))
+        #expect(EngineFix.approx(frames[.snaps] ?? .zero, frames[.slides] ?? .zero))
+        #expect(EngineFix.approx(frames[.uncovered] ?? .zero, frames[.slides] ?? .zero))
+    }
+
+    // The dissolve
+
+    /// A cover raised onto the finished desktop leaves quickly; one that animated leaves slowly.
+    @Test func theFadeIsPricedByWhetherAnythingMovedUnderTheCover() {
+        for (look, fade) in [(Look.slides, Motion.animatedFade), (.snaps, Motion.snappedFade)] {
+            let (moved, fx) = Engine.reduce(Self.world(look), .command(.focus(.left)))
+            let (_, all) = EngineFix.settleRecording(moved, fx)
+            #expect(EngineFix.fade(on: MonitorId(1), in: all) == fade, "\(look)")
+        }
+    }
+
+    @Test func theNextCoverStartsUnpriced() {
+        var s = Self.world(.slides)
+        let fx: [Effect]
+        (s, fx) = Engine.reduce(s, .command(.focus(.left)))
+        s = EngineFix.settle(s, fx)
+        s.config.snapAll = true
+        let (again, againFx) = Engine.reduce(s, .command(.focus(.left)))
+        let (_, all) = EngineFix.settleRecording(again, againFx)
+        #expect(EngineFix.fade(on: MonitorId(1), in: all) == Motion.snappedFade)
+    }
+
+    // The window style alone
+
+    /// The strip's own style, apart from `snap-all`: a scroll lands at once under a cover.
+    @Test func aSnappedWindowStyleScrollsAtOnce() {
+        var config = Self.fullWidth(.slides)
+        config.windowStyle = .snap
+        let (s, _) = EngineFix.run(EngineFix.booted(config: config), [
+            .windowCreated(EngineFix.snapshot(1)),
+            .windowCreated(EngineFix.snapshot(2)),
+            .windowCreated(EngineFix.snapshot(3)),
+        ])
+        let (moved, fx) = Engine.reduce(EngineFix.settle(s), .command(.focus(.left)))
+        #expect(moved.motion.isTransitioning)
+        #expect(!EngineFix.capturedIds(in: fx).isEmpty)
+        #expect(moved.motion.windowAnimators.isEmpty)
+        #expect(EngineFix.approxScalar(moved.viewport.offset.current, moved.viewport.offset.target))
     }
 
     // The other two things a transition covers
 
     /// The still was filmed at the old width, so this is where `snap` is visibly a compromise:
-    /// `[animation] window` decides how it's painted.
+    /// `[animation] fill` decides how it's painted.
     @Test func aSnappedResizeIsCoveredAtTheFinalWidth() {
         let ladder = Config(widthPresets: PresetCycle([.proportion(0.5), .proportion(1.0)]),
-                            transitionMode: .snap)
+                            snapAll: true)
         var s = EngineFix.world(2, config: ladder)
         let fx: [Effect]
         (s, fx) = Engine.reduce(s, .command(.cycleWidth))
@@ -151,7 +197,7 @@ import Testing
     /// edit look invisible.
     @Test func aSnappedStructuralEditIsStillCovered() {
         var s = EngineFix.world(3, config: Config(widthPresets: PresetCycle([.proportion(0.5)]),
-                                                  transitionMode: .snap))
+                                                  snapAll: true))
         let fx: [Effect]
         (s, fx) = Engine.reduce(s, .command(.moveWindow(.left)))
 

@@ -12,7 +12,7 @@ enum EngineFix {
 
     /// Snapping, so the reals move in the command's own batch rather than at the cover's raise.
     static let halfWidthSnap = Config(widthPresets: PresetCycle([.proportion(0.5)]),
-                                      transitionMode: .off)
+                                      coverMode: .off)
 
     /// One column is the viewport, so every focus change across columns scrolls.
     static let fullWidth = Config(widthPresets: PresetCycle([.proportion(1.0)]))
@@ -149,6 +149,17 @@ enum EngineFix {
 
     static func hasEffect(_ fx: [Effect], _ predicate: (Effect) -> Bool) -> Bool { fx.contains(where: predicate) }
 
+    /// A dismissal on `monitor`, at whatever fade it was priced.
+    static func dismisses(_ monitor: MonitorId?, in fx: [Effect]) -> Bool {
+        fx.contains { if case .endTransition(monitor, _) = $0 { true } else { false } }
+    }
+
+    /// The fade the dismissal on `monitor` was priced at.
+    static func fade(on monitor: MonitorId?, in fx: [Effect]) -> Double? {
+        for effect in fx { if case .endTransition(monitor, let fade) = effect { return fade } }
+        return nil
+    }
+
     /// Closes every open transition from any point in it. Unlike `settle`, it acks only what the
     /// transitions wait on.
     static func drive(_ start: State) -> (State, [Effect]) {
@@ -238,7 +249,7 @@ enum EngineFix {
 
     static func oneThirdSnap() -> State {
         let config = Config(widthPresets: PresetCycle([.proportion(1.0 / 3.0)]),
-                            fullscreenWhenAlone: false, transitionMode: .off)
+                            fullscreenWhenAlone: false, coverMode: .off)
         return Self.run(Self.booted(config: config),
                         [.windowCreated(Self.snapshot(1))]).0
     }

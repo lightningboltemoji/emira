@@ -41,7 +41,8 @@ extension Engine {
             s.world.clearDrawer(of: evicted)
             s.world.setFloating(evicted, false)
             if s.world.participatesInTiling(evicted), !before.isEmpty {
-                effects += arriveOnLayout(&s, evicted, beside: beside, old: before, announcingFocus: false)
+                effects += arriveOnLayout(&s, evicted, beside: beside, old: before, announcingFocus: false,
+                                          leavingDrawer: true)
             }
         }
 
@@ -200,10 +201,10 @@ extension Engine {
     /// pin's fence does.
     static func slideDrawer(_ s: inout State, _ id: WindowId, on monitor: MonitorId, from before: Rect?,
                             fencing: Bool) -> [Effect] {
-        guard s.config.transitionMode.covers,
+        guard s.config.coverMode.covers,
               let after = s.drawerPresentation(of: id, on: monitor) else { return [] }
-        if s.config.transitionMode.animates, let before, !approximatelyEqual(before, after) {
-            s.motion.displaceWindow(id, by: before.delta(from: after), params: s.config.moveSpring,
+        if animates(s, .drawer), let before, !approximatelyEqual(before, after) {
+            s.motion.displaceWindow(id, by: before.delta(from: after), params: s.config.spring,
                                     on: monitor)
         }
         // A pin it passes over is drawn under it rather than cut through it.
@@ -358,12 +359,13 @@ extension Engine {
 
         if follow {
             return switchWorkspace(&s, to: destination, focusing: id, mover: id, animatingFrom: old,
-                                   travelling: id)
+                                   travelling: id, leavingDrawer: id)
         }
         let heir = open.map { drawerHeir(s, $0) } ?? tiledAnchor(s)
         s.world.setFocus(heir)
         let effects = finishStructuralEdit(&s, LayoutEdit(moved: true, destroyedColumn: nil),
-                                           focused: heir, mover: id, animatingFrom: old, travelling: id)
+                                           focused: heir, mover: id, animatingFrom: old, travelling: id,
+                                           leavingDrawer: id)
         return heir.map { effects + [.focus($0)] } ?? effects
     }
 
@@ -374,7 +376,8 @@ extension Engine {
         if s.openDrawerWindow == id { s.openDrawer = nil }
         s.world.setFloating(id, false)
         guard s.world.participatesInTiling(id), !before.isEmpty else { return reassertTruthPlane(&s) }
-        return arriveOnLayout(&s, id, beside: beside, old: before, announcingFocus: false)
+        return arriveOnLayout(&s, id, beside: beside, old: before, announcingFocus: false,
+                              leavingDrawer: true)
     }
 
     /// The open drawer to another display, staying a drawer.

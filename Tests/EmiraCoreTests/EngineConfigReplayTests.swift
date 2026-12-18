@@ -46,7 +46,7 @@ import EmiraMotion
     @Test func aConfigReloadRetunesTheLiveScrollSpring() {
         let s = EngineFix.booted()
         var slower = Config()
-        slower.scrollSpring = SpringParams(stiffness: 100, dampingRatio: 1.0)
+        slower.spring = SpringParams(stiffness: 100, dampingRatio: 1.0)
         let (next, _) = Engine.reduce(s, .configChanged(slower))
         #expect(next.viewport.offset.params.stiffness == 100)
     }
@@ -74,7 +74,7 @@ import EmiraMotion
     @Test func aResizeUsesTheResizeSpring() {
         var config = EngineFix.laddered(Config(widthPresets: PresetCycle([.proportion(0.5),
                                                                           .proportion(1.0)])))
-        config.resizeSpring = SpringParams(stiffness: 123, dampingRatio: 1.0)
+        config.spring = SpringParams(stiffness: 123, dampingRatio: 1.0)
         var (s, _) = EngineFix.run(EngineFix.booted(config: config), [.windowCreated(EngineFix.snapshot(1))])
         (s, _) = Engine.reduce(s, .command(.cycleWidth))
         let column = s.layout.columns.first!.id

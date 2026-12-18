@@ -12,11 +12,12 @@ import EmiraMotion
     static let unit = 3000.0
 
     static func world(_ count: UInt64 = 4, mode: TrackpadScrollMode = .magnet,
-                      transition: TransitionMode = .smooth, centered: Bool = false,
+                      style: WindowStyle = .slide, cover: CoverMode = .exact, centered: Bool = false,
                       direction: TrackpadScrollDirection = .standard) -> State {
         EngineFix.world(count, config: Config(widthPresets: PresetCycle([.proportion(1.0)]),
                                               centerFocusedColumn: centered,
-                                              transitionMode: transition,
+                                              windowStyle: style,
+                                              coverMode: cover,
                                               trackpadScroll: mode,
                                               trackpadScrollDirection: direction))
     }
@@ -235,18 +236,34 @@ import EmiraMotion
 
     // Modes and refusals
 
-    @Test func snapTakesTheLiftWhereTheFingersLeftItWithNoProjection() {
-        let (open, _) = Self.gesturing(Self.world(mode: .free, transition: .snap))
+    /// The lift is a window trip. A flick lands where it would have coasted to, at once.
+    @Test func snapLandsTheLiftWhereTheFlickWouldHaveCoasted() {
+        let (open, _) = Self.gesturing(Self.world(mode: .free, style: .snap))
         let (dragged, _) = Engine.reduce(open, .trackpadScrolled(by: -0.2))
         #expect(Self.offset(dragged).current == 2400)
-        // A throw is motion inherited from the hand, and `snap` is the mode that refuses motion.
+        // −2 sweeps a second is 6000 pt/s, and the glide's ω is 10: 600 pt further on.
         let (lifted, _) = Engine.reduce(dragged, .trackpadScrollEnded(velocity: -2))
-        #expect(Self.offset(lifted).target == 2400)
+        #expect(EngineFix.approxScalar(Self.offset(lifted).target, 1800))
+        #expect(EngineFix.approxScalar(Self.offset(lifted).current, 1800))
         #expect(Self.offset(lifted).velocity == 0)
+
+        let (slid, _) = Engine.reduce(Engine.reduce(Self.gesturing(Self.world(mode: .free)).0,
+                                                    .trackpadScrolled(by: -0.2)).0,
+                                      .trackpadScrollEnded(velocity: -2))
+        #expect(EngineFix.approxScalar(Self.offset(slid).target, 1800), "the same rest either way")
+        #expect(Self.offset(slid).current == 2400)
+    }
+
+    @Test func snapLandsAMagnetOnTheColumnTheFlickChose() {
+        let (open, _) = Self.gesturing(Self.world(mode: .magnet, style: .snap))
+        let (dragged, _) = Engine.reduce(open, .trackpadScrolled(by: -0.2))
+        let (lifted, _) = Engine.reduce(dragged, .trackpadScrollEnded(velocity: -2))
+        #expect(Self.offset(lifted).current == 2000)
+        #expect(Self.offset(lifted).target == 2000)
     }
 
     @Test func snapStillTracksTheFingersUnderTheCover() {
-        let (open, _) = Self.gesturing(Self.world(mode: .magnet, transition: .snap))
+        let (open, _) = Self.gesturing(Self.world(mode: .magnet, style: .snap))
         let (dragged, fx) = Engine.reduce(open, .trackpadScrolled(by: -0.1))
         #expect(Self.offset(dragged).current == 2700)
         #expect(Self.placements(fx) == 0)
@@ -254,7 +271,7 @@ import EmiraMotion
 
     /// The reducer's own refusal; `applyEnvironment` also clamps the setting.
     @Test func withNoCoverToRunUnderTheGestureIsRefused() {
-        let (s, fx) = Engine.reduce(Self.world(transition: .off), .trackpadScrollBegan)
+        let (s, fx) = Engine.reduce(Self.world(cover: .off), .trackpadScrollBegan)
         #expect(s.trackpadScroll == .idle)
         #expect(fx.isEmpty)
     }

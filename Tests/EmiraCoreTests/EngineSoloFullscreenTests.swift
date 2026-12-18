@@ -6,7 +6,7 @@ import EmiraMotion
 @Suite struct EngineSoloFullscreenTests {
 
     /// ⅓ / ½ / ⅔ over a 1000-wide display, snapping: these are about *what* width results.
-    static let config = Config(transitionMode: .off)
+    static let config = Config(coverMode: .off)
 
     static func booted() -> State { EngineFix.booted(config: config) }
 

@@ -2,24 +2,37 @@ import EmiraCore
 import EmiraMotion
 
 public struct PreviewSprings: Sendable, Equatable {
-    public var scroll: SpringParams
-    public var resize: SpringParams
-    public var movement: SpringParams
+    public var spring: SpringParams
     public var glide: SpringParams
-    public var pinch: PinchSettings
+    /// `nil` unless the window style pinches.
+    public var pinch: WindowPinch?
 
-    public init(scroll: SpringParams, resize: SpringParams, movement: SpringParams,
-                glide: SpringParams, pinch: PinchSettings = PinchSettings()) {
-        self.scroll = scroll
-        self.resize = resize
-        self.movement = movement
+    public init(spring: SpringParams, glide: SpringParams, pinch: WindowPinch? = nil) {
+        self.spring = spring
         self.glide = glide
         self.pinch = pinch
     }
 
     public init(_ config: Config) {
-        self.init(scroll: config.scrollSpring, resize: config.resizeSpring,
-                  movement: config.moveSpring, glide: config.glideSpring, pinch: config.pinch)
+        self.init(spring: config.spring, glide: config.glideSpring,
+                  pinch: config.pinches(.window) ? config.windowPinch : nil)
+    }
+}
+
+/// How the mock's windows arrive. The mock is one workspace with no drawer, so the window trip's style
+/// and the cover are the whole of it.
+public enum PreviewLanding: Sendable, Equatable {
+    case springs
+    case cuts
+    /// No cover: each window waits on its app, then jumps.
+    case staggers
+
+    public init(_ config: Config) {
+        if !config.coverMode.covers {
+            self = .staggers
+        } else {
+            self = config.animates(.window) ? .springs : .cuts
+        }
     }
 }
 
@@ -32,7 +45,8 @@ public struct PreviewMotion: Sendable, Equatable {
 
     private var placedOffset: Double?
 
-    /// Only `animation.transition = off` puts a window here: with no cover, each waits and then jumps.
+    /// A window that waits and then jumps: each on its app with no cover, or all together on a capture
+    /// under one that cuts.
     private var pending: [WindowId: Arrival] = [:]
 
     private struct Arrival: Sendable, Equatable {
@@ -53,11 +67,16 @@ public struct PreviewMotion: Sendable, Equatable {
     /// The strip's, about the display's centre.
     public var scale: Double { pinch?.scale.current ?? 1 }
 
+    /// What's left of a capture round trip under springs: the cover holds the old picture until it's
+    /// paid.
+    private var holding: Double = 0
+
     public init() {}
 
     public mutating func snap(to state: PreviewState) {
         windows = [:]
         pending = [:]
+        holding = 0
         panels = [:]
         pinch = nil
         placed = state.frames
@@ -65,33 +84,31 @@ public struct PreviewMotion: Sendable, Equatable {
         placedOffset = state.scrollOffset
     }
 
-    /// Keeps whatever is in flight. `mode` decides the shape of every arrival: `smooth` springs, `snap`
-    /// cuts and `off` staggers. `head` is a pause before anything moves, as `animation.cover = exact`
+    /// Keeps whatever is in flight. `head` is a pause before anything moves, as `animation.cover = exact`
     /// pays a capture round trip.
     public mutating func retarget(to state: PreviewState, springs: PreviewSprings,
-                                  mode: TransitionMode = .smooth, head: Double = 0) {
+                                  landing: PreviewLanding = .springs, head: Double = 0) {
         guard state.travel != .hand else { return snap(to: state) }
 
-        guard mode != .snap else { return snap(to: state) }
-
-        if mode == .off {
-            return stagger(to: state, head: head)
+        switch landing {
+        case .cuts:     return head > 0 ? stagger(to: state, head: head, spread: [0]) : snap(to: state)
+        case .staggers: return stagger(to: state, head: head)
+        case .springs:  break
         }
 
         let scrolled = placedOffset.map { $0 != state.scrollOffset } ?? false
         // A glide doesn't pinch, as on the desktop.
-        if scrolled, state.travel == .springs, let was = placedOffset {
-            let travel = abs(state.scrollOffset - was)
-            if springs.pinch.scrollDepth > 0 || pinch != nil {
-                pinch = Pinch(scrolling: travel, settings: springs.pinch, under: springs.scroll,
-                              width: state.workingArea.width, interrupting: pinch)
-            }
+        if scrolled, state.travel == .springs, let was = placedOffset, let settings = springs.pinch,
+           settings.depth > 0 || pinch != nil {
+            pinch = Pinch(scrolling: abs(state.scrollOffset - was), settings: settings,
+                          under: springs.spring, width: state.workingArea.width, interrupting: pinch)
         }
         for (id, after) in state.frames {
             guard let before = placed[id] else { continue }
             let delta = before.delta(from: after)
             guard delta != .zero else { continue }
-            let params = springs.spring(for: delta, scrolled: scrolled, travel: state.travel)
+            if head > 0 { holding = head }
+            let params = state.travel == .glide ? springs.glide : springs.spring
             if windows[id] != nil {
                 // Nudged, keeping its speed and its spring. A glide begins from rest, the hand having
                 // snapped every frame before it, so it never needs a new spring on an existing animator.
@@ -110,7 +127,7 @@ public struct PreviewMotion: Sendable, Equatable {
             if panels[style] != nil {
                 panels[style]?.nudge(by: delta)
             } else {
-                panels[style] = RectAnimator(displacement: delta, params: springs.movement)
+                panels[style] = RectAnimator(displacement: delta, params: springs.spring)
             }
         }
         panels = panels.filter { after[$0.key] != nil }
@@ -118,7 +135,8 @@ public struct PreviewMotion: Sendable, Equatable {
         placedOffset = state.scrollOffset
     }
 
-    private mutating func stagger(to state: PreviewState, head: Double) {
+    private mutating func stagger(to state: PreviewState, head: Double,
+                                  spread: [Double] = PreviewMotion.stagger) {
         let moved = state.frames
             .compactMap { id, after -> (WindowId, Rect, Double)? in
                 guard let before = placed[id] else { return nil }
@@ -129,7 +147,7 @@ public struct PreviewMotion: Sendable, Equatable {
             .sorted { ($0.2, $0.0.raw) < ($1.2, $1.0.raw) }
 
         for (rank, entry) in moved.enumerated() {
-            let wait = head + Self.stagger[min(rank, Self.stagger.count - 1)]
+            let wait = head + spread[min(rank, spread.count - 1)]
             pending[entry.0] = Arrival(wait: wait, displacement: entry.1)
         }
         windows = [:]
@@ -138,7 +156,13 @@ public struct PreviewMotion: Sendable, Equatable {
         placedOffset = state.scrollOffset
     }
 
+    /// A guide isn't under the cover, so it travels through a head.
     public mutating func advance(by dt: Double) {
+        for style in panels.keys { panels[style]?.advance(by: dt) }
+        guard holding <= 0 else {
+            holding -= dt
+            return
+        }
         for id in windows.keys {
             windows[id]?.advance(by: dt)
         }
@@ -146,7 +170,6 @@ public struct PreviewMotion: Sendable, Equatable {
             pending[id]?.wait -= dt
             if pending[id]!.wait <= 0 { pending.removeValue(forKey: id) }
         }
-        for style in panels.keys { panels[style]?.advance(by: dt) }
         pinch?.advance(by: dt)
     }
 
@@ -166,7 +189,7 @@ public struct PreviewMotion: Sendable, Equatable {
     }
 
     public func isSettled(epsilon: Double = 0.5, velocityEpsilon: Double = 0.5) -> Bool {
-        pending.isEmpty
+        holding <= 0 && pending.isEmpty
             && windows.values.allSatisfy { $0.isSettled(epsilon: epsilon,
                                                         velocityEpsilon: velocityEpsilon) }
             && panels.values.allSatisfy { $0.isSettled(epsilon: epsilon,
@@ -179,15 +202,5 @@ public struct PreviewMotion: Sendable, Equatable {
             !$0.value.isSettled(epsilon: epsilon, velocityEpsilon: velocityEpsilon)
         }
         if pinch?.isSettled == true { pinch = nil }
-    }
-}
-
-extension PreviewSprings {
-    /// An approximation: a beat that scrolls and rearranges in one frame gives both to the scroll, since
-    /// splitting one layer's travel across two springs would animate no real quantity.
-    func spring(for delta: Rect, scrolled: Bool, travel: Travel) -> SpringParams {
-        if travel == .glide { return glide }
-        if delta.width != 0 || delta.height != 0 { return resize }
-        return scrolled ? scroll : movement
     }
 }

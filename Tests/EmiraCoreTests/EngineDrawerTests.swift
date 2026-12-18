@@ -446,6 +446,53 @@ import Testing
         #expect(settled.world.focusedWindow == WindowId(1))
     }
 
+    // Each trip its own style
+
+    @Test func aSnappedDrawerOpensUnderTheCoverWithNoTravel() {
+        var config = Self.config()
+        config.drawerStyle = .snap
+        let (after, fx) = Self.command(Self.world(config), .toggleDrawer(Self.music))
+        #expect(after.motion.isTransitioning, "it still opens under a cover")
+        #expect(after.motion.windowAnimator(WindowId(3)) == nil)
+        let (settled, all) = EngineFix.settleRecording(after, fx)
+        #expect(settled.openDrawer?.name == Self.music)
+        #expect(EngineFix.fade(on: Self.monitor, in: all) == Motion.snappedFade)
+    }
+
+    @Test func aDrawerSlidesOverAStripThatSnaps() {
+        var config = Self.config()
+        config.windowStyle = .snap
+        let (after, _) = Self.command(Self.world(config), .toggleDrawer(Self.music))
+        #expect(after.motion.windowAnimator(WindowId(3)) != nil)
+    }
+
+    @Test func aWindowLeavingADrawerTravelsUnderTheDrawersStyle() {
+        var snapping = Self.config()
+        snapping.drawerStyle = .snap
+        let (snapped, _) = Self.command(Self.opened(Self.world(snapping)), .moveOutOfDrawer)
+        #expect(snapped.motion.isTransitioning)
+        #expect(snapped.motion.windowAnimator(WindowId(3)) == nil)
+
+        var sliding = Self.config()
+        sliding.windowStyle = .snap
+        let (slid, _) = Self.command(Self.opened(Self.world(sliding)), .moveOutOfDrawer)
+        #expect(slid.motion.windowAnimator(WindowId(3)) != nil, "the strip's snap took the drawer's trip")
+    }
+
+    /// One edit, two trips: the window crosses the drawer's edge, and the strip closes the gap.
+    @Test func aWindowGoingIntoADrawerAndTheStripClosingUpTakeTheirOwnStyles() {
+        var config = EngineFix.halfWidth
+        config.drawerStyle = .snap
+        var s = EngineFix.world(3, config: config)
+        let (left, leftFx) = Self.command(s, .focus(.left))
+        s = EngineFix.settle(left, leftFx)
+        #expect(s.world.focusedWindow == WindowId(2))
+        let (after, _) = Self.command(s, .moveIntoDrawer("notes"))
+        #expect(after.world.drawers["notes"] == WindowId(2))
+        #expect(after.motion.windowAnimator(WindowId(2)) == nil)
+        #expect(after.motion.windowAnimator(WindowId(3)) != nil)
+    }
+
     @Test func movingTheOccupantIntoItsOwnDrawerChangesNothing() {
         let s = Self.opened()
         let (after, fx) = Self.command(s, .moveIntoDrawer(Self.music))
@@ -602,7 +649,7 @@ import Testing
 
     @Test func hoveringTheStripUnderItIsIgnored() {
         var config = Self.config()
-        config.focusFollowsMouse = true
+        config.focusFollowsPointer = true
         let s = Self.opened(Self.world(config))
         let (after, fx) = Self.reduce(s, .pointerEntered(WindowId(1)))
         #expect(after == s)
@@ -707,7 +754,7 @@ import Testing
 
     @Test func aPointerWarpWaitsForThePictureToArrive() {
         var config = Self.config()
-        config.mouseFollowsFocus = .force
+        config.pointerFollowsFocus = .force
         let (opened, fx) = Self.command(Self.world(config), .toggleDrawer(Self.music))
         #expect(!fx.contains { if case .warpPointer = $0 { true } else { false } })
         let (_, all) = EngineFix.settleRecording(opened, fx)
@@ -787,7 +834,7 @@ import Testing
 
     @Test func focusCrossingToTheOtherDisplayClosesIt() {
         var config = EngineDrawerTests.config()
-        config.focusFollowsMouse = true
+        config.focusFollowsPointer = true
         var s = Self.desktop()
         (s, _) = Engine.reduce(s, .configChanged(config))
         s = EngineDrawerTests.opened(s)

@@ -45,7 +45,7 @@ import EmiraMotion
     /// A fractional target would read back as a window that placed itself. A 10 pt gap puts a ⅓ column
     /// on a fraction: 1010/3 − 10.
     @Test func everyFrameTheTruthPlaneWritesIsWhole() {
-        var config = EngineFix.laddered(Config(transitionMode: .off))
+        var config = EngineFix.laddered(Config(coverMode: .off))
         config.columnGap = 10
         let (_, fx) = EngineFix.run(EngineFix.booted(config: config),
                                     (1...4).map { .windowCreated(EngineFix.snapshot($0)) })

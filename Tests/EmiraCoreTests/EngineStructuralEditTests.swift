@@ -388,7 +388,7 @@ import EmiraMotion
         #expect(s.motion.displacement(of: WindowId(1)).minX == -500)
 
         let (done, dfx) = EngineFix.drive(s)
-        #expect(dfx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: dfx))
         #expect(done.motion.windowAnimators.isEmpty)
         #expect(!done.motion.isTransitioning)
     }
@@ -428,7 +428,7 @@ import EmiraMotion
         #expect(s.viewport.offset.current == travelling)
 
         let (done, dfx) = EngineFix.drive(s)
-        #expect(dfx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: dfx))
         #expect(done.motion.windowAnimators.isEmpty)
     }
 
@@ -459,7 +459,7 @@ import EmiraMotion
 
     @Test func aStructuralEditUsesTheMovementSpring() {
         var config = EngineFix.halfWidth
-        config.moveSpring = .snappy
+        config.spring = .snappy
         let (s, _) = EngineFix.run(EngineFix.booted(config: config), [
             .windowCreated(EngineFix.snapshot(1)),
             .windowCreated(EngineFix.snapshot(2)),
@@ -539,7 +539,7 @@ import EmiraMotion
 
         let (done, dfx) = EngineFix.drive(s)
         #expect(!done.motion.isTransitioning)
-        #expect(dfx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: dfx))
         #expect(done.layout.columns.count == 1)
     }
 
@@ -573,7 +573,7 @@ import EmiraMotion
 
         let (done, dfx) = EngineFix.drive(n)
         #expect(!done.motion.isTransitioning)
-        #expect(dfx.contains(.endTransition(MonitorId(1))))
+        #expect(EngineFix.dismisses(MonitorId(1), in: dfx))
     }
 
 }

@@ -57,7 +57,7 @@ height-presets = [0.3333333333333333, 0.5, 0.6666666666666666]
 system-events = "respect"
 
 # Focus a window when the pointer crosses into it.
-follows-mouse = false
+follows-pointer = false
 
 # How opaque an unfocused window looks; 1 is off, and below it the desktop shows through.
 # Must be at least 0.
@@ -67,86 +67,26 @@ unfocused-opacity = 1
 # In points, must be at least 0.
 unfocused-blur = 0
 
-[mouse]
+[pointer]
 
-# Hide the cursor on events such as focus change.
+# Hide the pointer on events such as focus change.
 hide = false
 
 # Send the pointer after focus; except-hover skips a hover, lazy skips already inside.
 # One of "off", "lazy", "except-hover", "force".
 follows-focus = "off"
 
+[trackpad]
+
 # Scroll the strip with a three-finger swipe; magnet settles on a column edge.
 # One of "off", "magnet", "free".
-trackpad-scroll = "off"
+scroll = "off"
 
 # Which way a swipe carries the strip; natural moves the columns with your fingers.
 # One of "standard", "natural".
-trackpad-scroll-direction = "standard"
+scroll-direction = "standard"
 
-[animation]
-
-# smooth for spring animations, snap for no motion, off to disable.
-# One of "off", "snap", "smooth".
-transition = "smooth"
-
-# Maximum seconds a cover can stay up waiting for windows to adjust.
-# In seconds, must be greater than 0.
-hold-timeout = 1
-
-# How a window's still is painted into a rect it no longer fits.
-# One of "stretch", "crop".
-window = "stretch"
-
-# How a workspace switch moves: slide stacks workspaces a screen apart; pinch dissolves between
-# them.
-# One of "slide", "pinch".
-workspace = "slide"
-
-# exact waits for new screenshots; immediate reuses old ones; immediate-fresh retakes them in
-# the background.
-# One of "exact", "immediate", "immediate-fresh".
-cover = "exact"
-
-# The share of each frame's motion that is smeared — 0.5 is a 180° film shutter, 0 is off.
-# Must be at least 0.
-motion-blur = 0.5
-
-# Seconds the blur takes to build as a window speeds up; it clears at once as it settles.
-# In seconds, must be at least 0.
-motion-blur-attack = 0.05
-
-[animation.scroll]
-
-# Spring constant k for the viewport scroll — larger is stiffer, and faster.
-# Must be greater than 0.
-stiffness = 800
-
-# ζ for the viewport scroll — 1 settles without overshoot, less overshoots.
-# Must be at least 0.
-damping-ratio = 1
-
-[animation.resize]
-
-# Spring constant k for a column's width — larger is stiffer, and faster.
-# Must be greater than 0.
-stiffness = 800
-
-# ζ for a column's width — 1 settles without overshoot, less overshoots.
-# Must be at least 0.
-damping-ratio = 1
-
-[animation.movement]
-
-# Spring constant k for a window the strip rearranged — larger is stiffer, and faster.
-# Must be greater than 0.
-stiffness = 800
-
-# ζ for a window the strip rearranged — 1 settles without overshoot, less overshoots.
-# Must be at least 0.
-damping-ratio = 1
-
-[animation.glide]
+[trackpad.glide]
 
 # Spring constant k for a trackpad scroll after the lift — larger is stiffer, and faster.
 # Must be greater than 0.
@@ -156,11 +96,76 @@ stiffness = 100
 # Must be at least 0.
 damping-ratio = 1
 
-[animation.pinch]
+[animation]
 
-# Points each side edge travels in at the bottom of a workspace switch; 0 dissolves in place.
+# Land every motion at once whatever its style says, keeping the cover up.
+snap-all = false
+
+# off animates nothing; exact waits for new screenshots; immediate reuses old ones;
+# immediate-fresh retakes them in the background.
+# One of "off", "exact", "immediate", "immediate-fresh".
+cover = "exact"
+
+# Maximum seconds a cover can stay up waiting for windows to adjust.
+# In seconds, must be greater than 0.
+hold-timeout = 1
+
+# How a window's still is painted into a rect it no longer fits.
+# One of "stretch", "crop".
+fill = "stretch"
+
+# The share of each frame's motion that is smeared — 0.5 is a 180° film shutter, 0 is off.
+# Must be at least 0.
+motion-blur = 0.5
+
+# Seconds the blur takes to build as a window speeds up; it clears at once as it settles.
+# In seconds, must be at least 0.
+motion-blur-attack = 0.05
+
+[animation.spring]
+
+# Spring constant k for every motion — larger is stiffer, and faster.
+# Must be greater than 0.
+stiffness = 800
+
+# ζ for every motion — 1 settles without overshoot, less overshoots.
+# Must be at least 0.
+damping-ratio = 1
+
+[animation.window]
+
+# How the strip moves as it scrolls, rearranges and resizes; slide-pinch also pulls it back
+# while it scrolls.
+# One of "slide", "slide-pinch", "snap".
+style = "slide"
+
+[animation.window.pinch]
+
+# Under slide-pinch, points each side edge travels in on a scroll of a screen's width, less on a
+# shorter one; a rearrange that doesn't scroll stays flat.
 # In points, must be at least 0.
 depth = 80
+
+# ζ for the pop back to full size — 1 settles without overshoot, less overshoots.
+# Must be at least 0.
+damping-ratio = 0.62
+
+[animation.workspace]
+
+# How a workspace switch moves: slide stacks workspaces a screen apart; pinch dissolves between
+# them.
+# One of "slide", "pinch", "snap".
+style = "slide"
+
+[animation.workspace.pinch]
+
+# Under pinch, points each side edge travels in at the bottom of a switch; 0 dissolves in place.
+# In points, must be at least 0.
+depth = 80
+
+# ζ for the pop back to full size — 1 settles without overshoot, less overshoots.
+# Must be at least 0.
+damping-ratio = 0.62
 
 # Seconds a switch's pinch is stretched to; hold-timeout bounds it, so raise both together.
 # In seconds, must be greater than 0.
@@ -170,14 +175,11 @@ duration = 0.55
 # Must be at least 0.
 overlap = 1
 
-# ζ for the pop back to full size — 1 settles without overshoot, less overshoots.
-# Must be at least 0.
-damping-ratio = 0.62
+[animation.drawer]
 
-# Points each side edge travels in on a scroll of a screen's width, less on a shorter one; 0
-# keeps scrolls flat. Paced by the scroll spring, under either workspace switch.
-# In points, must be at least 0.
-scroll-depth = 0
+# How a window moves across a drawer's edge: opening, closing, and going into or out of one.
+# One of "slide", "snap".
+style = "slide"
 
 [guide.preview]
 

@@ -23,7 +23,7 @@ import EmiraCore
     }
 
     static func swipe(_ config: Config, at t: Double) throws -> PreviewState {
-        try state("mouse.trackpad-scroll", config, at: t)
+        try state("trackpad.scroll", config, at: t)
     }
 
     // The swipe
@@ -57,7 +57,7 @@ import EmiraCore
         #expect(magnet.scrollOffset != free.scrollOffset)
 
         // Flush means a column edge on the viewport's edge, which is exactly what the magnet answers.
-        let take = try #require(Catalog.take(for: "mouse.trackpad-scroll", config: Self.config()))
+        let take = try #require(Catalog.take(for: "trackpad.scroll", config: Self.config()))
         let metrics = PreviewModel.metrics(for: Self.config(), workingArea: Self.area)
         let nearest = take.scene.layout.magnetScrollOffset(nearest: free.scrollOffset,
                                                            metrics: metrics, centered: false)

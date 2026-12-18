@@ -607,7 +607,7 @@ import EmiraCore
         AXExecutor(registry: registry, writer: writer).execute(
             [.beginTransition(MonitorId(1), [LayerBinding(window: id, layer: LayerId(1))]),
              .setLayerFrame(LayerId(1), Self.rect(0)),
-             .endTransition(MonitorId(1))],
+             .endTransition(MonitorId(1), fade: Motion.animatedFade)],
             feedback: events.sink)
 
         #expect(events.events.isEmpty)
@@ -707,7 +707,7 @@ import EmiraCore
         #expect(runtime.state.motion.isTransitioning)
 
         #expect(hold.fire())
-        #expect(executor.effects.contains(.endTransition(MonitorId(1))))
+        #expect(executor.effects.contains { if case .endTransition(MonitorId(1), _) = $0 { true } else { false } })
         #expect(!runtime.state.motion.isTransitioning)
         #expect(!clock.isRunning)
     }

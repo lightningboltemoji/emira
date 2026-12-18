@@ -234,7 +234,7 @@ import Testing
 
     @Test func aPinSeedsItsWidthFromTheColumnItLeft() {
         var s = EngineFix.world(2, config: Config(widthPresets: PresetCycle([.proportion(0.25)]),
-                                                  transitionMode: .off))
+                                                  coverMode: .off))
         s.world.setFocus(WindowId(2))
         let (after, fx) = Self.pin(s, .left)
         let settled = EngineFix.settle(after, fx)
@@ -258,7 +258,7 @@ import Testing
 
     @Test func cycleWidthWalksThePinsOwnLadder() {
         let cycle = PresetCycle([.proportion(0.25), .proportion(0.5)])
-        var s = EngineFix.world(2, config: Config(widthPresets: cycle, transitionMode: .off))
+        var s = EngineFix.world(2, config: Config(widthPresets: cycle, coverMode: .off))
         s.world.setFocus(WindowId(2))
         let (pinned, fx) = Self.pin(s, .left)
         let settled = EngineFix.settle(pinned, fx)
@@ -282,7 +282,7 @@ import Testing
 
     /// A ½ pin beside two full-width columns, which get the 500 it leaves.
     static func squeezed(ladder: [Double] = [0.5, 1.0]) -> State {
-        let config = Config(widthPresets: PresetCycle(ladder.map { .proportion($0) }), transitionMode: .off)
+        let config = Config(widthPresets: PresetCycle(ladder.map { .proportion($0) }), coverMode: .off)
         var s = EngineFix.world(3, config: config)
         let half = ladder.firstIndex(of: 0.5)!
         s.layout.setWidthPreset(half, ofColumn: s.layout.columns[0].id)
@@ -362,7 +362,7 @@ import Testing
 
     @Test func cycleWidthPassesOverAlikeRungsWithNothingPinnedToo() {
         let config = Config(widthPresets: PresetCycle([.proportion(0.5), .proportion(0.5),
-                                                       .proportion(1.0)]), transitionMode: .off)
+                                                       .proportion(1.0)]), coverMode: .off)
         var s = EngineFix.world(2, config: config)
         s.layout.setWidthPreset(0, ofColumn: s.layout.columns[0].id)
         let cycled = Self.command(s, focusing: WindowId(1), .cycleWidth)

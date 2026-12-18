@@ -74,7 +74,7 @@ public struct OnboardingModel: Equatable, Sendable {
         self.rows = rows
     }
 
-    /// `wantsCover` is the file's own transition mode, before `applyEnvironment` clamps it.
+    /// `wantsCover` is the file's own `animation.cover`, before `applyEnvironment` clamps it.
     public static func live(wantsCover: Bool) -> OnboardingModel {
         var rows = [GrantRow.accessibility(Permissions.accessibility)]
         if wantsCover { rows.append(.screenRecording(Permissions.screenRecording)) }

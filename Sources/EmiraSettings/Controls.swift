@@ -281,6 +281,15 @@ final class ChoiceControl: SettingControl {
 
     static let segmentLimit = 4
 
+    /// Segments while the words fit the well at their own widths, and a pop-up past four words or past
+    /// the well: a segment that truncates its word hides the choice it offers.
+    static func segments(_ words: [String]) -> Bool {
+        guard words.count <= segmentLimit else { return false }
+        let probe = NSSegmentedControl(labels: words, trackingMode: .selectOne, target: nil, action: nil)
+        probe.segmentDistribution = .fit
+        return probe.intrinsicContentSize.width <= ControlRow.wellWidth
+    }
+
     init(setting: Setting, words: [String],
          onChange: @escaping @MainActor (Draft.Edit) -> Void) {
         self.setting = setting
@@ -288,7 +297,7 @@ final class ChoiceControl: SettingControl {
         self.onChange = onChange
 
         let well = NSView()
-        if words.count <= Self.segmentLimit {
+        if Self.segments(words) {
             let control = NSSegmentedControl(labels: words, trackingMode: .selectOne,
                                              target: nil, action: nil)
             control.segmentDistribution = .fillEqually

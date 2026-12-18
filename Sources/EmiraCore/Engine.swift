@@ -41,7 +41,7 @@ public struct State: Sendable, Equatable, Codable {
         self.world = World()
         self.workspaces = Workspaces(kind: config.defaultLayout)
         self.monitors = Monitors()
-        self.motion = Motion(viewportOffset: 0, params: config.scrollSpring)
+        self.motion = Motion(viewportOffset: 0, params: config.spring)
         self.config = config
         self.pointer = Pointer()
         self.drag = .idle
@@ -229,9 +229,11 @@ public struct State: Sendable, Equatable, Codable {
 
     // Tearing a session down
 
-    public mutating func closeTransition(on id: MonitorId?) {
-        motion.closeTransition(on: id)
-        dropStrandedLatch()
+    /// Returns the seconds the cover takes to dissolve.
+    @discardableResult
+    public mutating func closeTransition(on id: MonitorId?) -> Double {
+        defer { dropStrandedLatch() }
+        return motion.closeTransition(on: id)
     }
 
     /// Refuses once the cover is up, and the trackpad latch then stays.
@@ -488,7 +490,7 @@ public enum Engine {
     /// already on screen moves nothing. The setting going off unhides here, the one exit the mouse can't
     /// supply.
     private static func hidePointer(on event: Event, into s: inout State, effects: inout [Effect]) {
-        guard s.config.hidesCursor else {
+        guard s.config.hidesPointer else {
             guard s.pointer.isCursorHidden else { return }
             s.pointer.isCursorHidden = false
             effects.append(.setCursorHidden(false))
@@ -505,7 +507,7 @@ public enum Engine {
     private static func warpPointer(on event: Event, from before: State, into s: inout State,
                                     effects: inout [Effect]) {
         // The setting going off cancels a visit already owed, not only the next.
-        guard s.config.mouseFollowsFocus != .off else { return s.pointer.pendingWarp = nil }
+        guard s.config.pointerFollowsFocus != .off else { return s.pointer.pendingWarp = nil }
         // A trackpad lift's focus change is the hand's own, as a hover's is.
         var pointerCaused = false
         switch event {
@@ -516,7 +518,7 @@ public enum Engine {
             // A cascade owes no visit: a warp would jitter the cursor within the same rectangle on every
             // focus change.
             let arriving = s.world.focusedWindow.flatMap { isCascade(s, holding: $0) ? nil : $0 }
-            s.pointer.pendingWarp = s.config.mouseFollowsFocus.warps(pointerCaused: pointerCaused)
+            s.pointer.pendingWarp = s.config.pointerFollowsFocus.warps(pointerCaused: pointerCaused)
                 ? arriving : nil
         }
         guard let owed = s.pointer.pendingWarp, revealHasReached(owed, in: s) else { return }
@@ -569,11 +571,14 @@ public enum Engine {
         }
     }
 
-    /// Both frames are read at `scrollOffset: 0`, so the scroll cancels out of the delta.
+    /// Both frames are read at `scrollOffset: 0`, so the scroll cancels out of the delta. The ring rides
+    /// the trip that moved focus, and lands at once where that trip snaps; with no cover it travels all
+    /// the same, being emira's own panel.
     private static func trackFocusRing(from before: State, into after: inout State) {
         guard after.config.guide.preview.enabled else { return after.motion.clearFocusRing() }
         guard before.world.focusedWindow != after.world.focusedWindow else { return }
-        guard after.world.focusedWindow != nil else { return after.motion.clearFocusRing() }
+        guard after.world.focusedWindow != nil,
+              after.config.animates(trip(from: before, to: after)) else { return after.motion.clearFocusRing() }
         // Each read is its own acting display's, so when focus crosses displays the ring flies in from
         // the one it left.
         guard let metrics = after.metrics(), let old = before.metrics() else { return }
@@ -585,7 +590,26 @@ public enum Engine {
                                                   among: before.monitors.owned, scrollOffset: 0,
                                                   metrics: old)
         guard let leaving = before.world.focusedWindow.flatMap({ was[$0] }) else { return }
-        after.motion.nudgeFocusRing(by: leaving.delta(from: arriving), params: after.config.moveSpring)
+        after.motion.nudgeFocusRing(by: leaving.delta(from: arriving), params: after.config.spring)
+    }
+
+    /// The trip an event made, for what rides it rather than drives it: a switch on any display wins, then
+    /// a drawer opening or closing.
+    private static func trip(from before: State, to after: State) -> Trip {
+        let switched = after.monitors.ids.contains { id in
+            before.monitors.shown(on: id).map { $0 != after.monitors.shown(on: id) } ?? false
+        }
+        if switched { return .workspace }
+        return before.openDrawer != after.openDrawer ? .drawer : .window
+    }
+
+    /// Whether a trip moves on a cover. Without one nothing is drawn to move, so it lands at once.
+    static func animates(_ s: State, _ trip: Trip) -> Bool {
+        s.config.coverMode.covers && s.config.animates(trip)
+    }
+
+    static func pinches(_ s: State, _ trip: Trip) -> Bool {
+        s.config.coverMode.covers && s.config.pinches(trip)
     }
 
     private static func fold(_ state: State, _ event: Event) -> (State, [Effect]) {
@@ -737,7 +761,7 @@ public enum Engine {
         case .configChanged(let config):
             s.config = config
             // `Motion` seeds the spring only at construction.
-            s.motion.setScrollSpring(config.scrollSpring)
+            s.motion.setSpring(config.spring)
             s.workspaces.defaultKind = config.defaultLayout
             s.applySoloFullscreenEverywhere()
             if let focused = s.world.focusedWindow {
@@ -749,7 +773,7 @@ public enum Engine {
 
         case .screensChanged(let infos):
             // A dismissal is the one call safe for a display that's gone.
-            let abandoned = s.setMonitors(infos).map { Effect.endTransition($0) }
+            let abandoned = s.setMonitors(infos).map { Effect.endTransition($0, fade: Motion.snappedFade) }
             // Re-homing a stranded pin can evict the one already on that side back onto a strip.
             s.reconcileTiling()
             if let focused = s.world.focusedWindow {
@@ -844,11 +868,11 @@ public enum Engine {
 
         case .holdTimeout(let monitor):
             guard s.motion.isTransitioning(on: monitor) else { return (s, []) }
-            s.closeTransition(on: monitor)
+            let fade = s.closeTransition(on: monitor)
             // A session that timed out before its cover was up moved nothing, so its reals still need
             // placing; for a covered one this writes nothing.
             let effects = reassertTruthPlane(&s)
-            return (s, [.endTransition(monitor)] + effects)
+            return (s, [.endTransition(monitor, fade: fade)] + effects)
 
         case .crossfadeDone(let monitor):
             // A command during the cross-fade opens a new cover, and the shape and the stills are then its.
@@ -1416,11 +1440,14 @@ public enum Engine {
     /// Each display a snapshot names decides for itself whether to open a cover. The scope spans both
     /// geometries, so a column the edit evicts doesn't slide out as a hole. `mover` is drawn on top
     /// (`nil` for a departure); `focused` is framed by the display whose strip holds it (`nil` keeps the
-    /// offset); no snapshots snaps; `framedAt` is a resting offset to use instead of framing `focused`.
+    /// offset); no snapshots snaps; `framedAt` is a resting offset to use instead of framing `focused`;
+    /// `leavingDrawer` travels under the drawer style while the strip making room for it travels under
+    /// the window style.
     static func finishStructuralEdit(_ s: inout State, _ edit: LayoutEdit,
                                              focused: WindowId?, mover: WindowId?,
                                              animatingFrom snapshots: [StructuralSnapshot],
                                              travelling: WindowId? = nil,
+                                             leavingDrawer: WindowId? = nil,
                                              framedAt: Double? = nil) -> [Effect] {
         guard edit.moved else { return [] }
         if let dead = edit.destroyedColumn { s.motion.removeColumnWidthAnimator(dead) }
@@ -1438,9 +1465,9 @@ public enum Engine {
         let crossed = travelling.flatMap {
             crossing(s, $0, leaving: snapshots, widths: snapshots[0].widths)
         }
-        if let crossed, s.config.transitionMode.animates {
+        if let crossed, animates(s, crossed.window == leavingDrawer ? .drawer : .window) {
             s.motion.displaceWindow(crossed.window, by: crossed.was.delta(from: crossed.now),
-                                    params: s.config.moveSpring, on: crossed.to)
+                                    params: s.config.spring, on: crossed.to)
         }
 
         var effects: [Effect] = []
@@ -1468,7 +1495,7 @@ public enum Engine {
                                    including: movingPins.map(\.window))
 
             guard s.motion.isTransitioning(on: monitor)
-                    || (s.config.transitionMode.covers && !scope.isEmpty) else {
+                    || (s.config.coverMode.covers && !scope.isEmpty) else {
                 s.motion.snapViewport(to: end, on: monitor)
                 snapped = true
                 continue
@@ -1487,17 +1514,20 @@ public enum Engine {
                       !approximatelyEqual(was, now) else { return nil }
                 return (id, was.delta(from: now))
             }
-            // Under a pinch only a window carried from the leaving workspace onto the arriving one travels.
-            let pinching = s.config.workspaceSwitch == .pinch && s.config.transitionMode.animates
-                && old.shown != shown
+            // A window carried from the leaving workspace onto the arriving one travels as itself: its
+            // displacement is already only its change of place, and the workspaces pass it either side.
+            let switching = old.shown != shown
+            let pinching = switching && pinches(s, .workspace)
             let movers = Set(old.departing.filter { s.workspaces.workspace(of: $0) == shown })
-            if s.config.transitionMode.animates {
-                for move in moves where !pinching || movers.contains(move.id)
-                    || s.workspaces.workspace(of: move.id) == nil {
-                    s.motion.displaceWindow(move.id, by: move.delta, params: s.config.moveSpring,
-                                            on: monitor)
-                }
+            for move in moves {
+                let trip: Trip = move.id == leavingDrawer ? .drawer
+                    : switching && !movers.contains(move.id) && s.workspaces.workspace(of: move.id) != nil
+                        ? .workspace : .window
+                // A pinch's workspaces dissolve where they stand.
+                guard animates(s, trip), !(trip == .workspace && pinching) else { continue }
+                s.motion.displaceWindow(move.id, by: move.delta, params: s.config.spring, on: monitor)
             }
+            if switching, !pinching { s.motion.endDissolve(on: monitor) }
 
             // The viewport is asked separately because closing the strip's last column displaces nobody,
             // the crossing because it isn't in `moves`, and the pins because pinning a strip's only
@@ -1514,7 +1544,7 @@ public enum Engine {
             effects += driveTransition(&s, on: monitor, to: end, scope: scope)
             if pinching {
                 s.motion.beginPinch(from: old.shown, to: shown, movers: movers,
-                                    width: metrics.workingArea.width, settings: s.config.pinch,
+                                    width: metrics.workingArea.width, settings: s.config.workspacePinch,
                                     on: monitor)
             }
             // After `driveTransition`, which is where the session is born.
@@ -1754,6 +1784,7 @@ public enum Engine {
                                         mover: WindowId? = nil,
                                         animatingFrom old: [StructuralSnapshot],
                                         travelling: WindowId? = nil,
+                                        leavingDrawer: WindowId? = nil,
                                         announcingFocus: Bool = true) -> [Effect] {
         // Remembered here, not with the outgoing scroll below: on a cross-display switch the address the
         // user leaves isn't the one going off screen. A float has no column to return to.
@@ -1782,7 +1813,7 @@ public enum Engine {
 
         effects += finishStructuralEdit(&s, LayoutEdit(moved: true, destroyedColumn: nil),
                                         focused: target, mover: mover, animatingFrom: old,
-                                        travelling: travelling)
+                                        travelling: travelling, leavingDrawer: leavingDrawer)
         if let target, announcingFocus { effects.append(.focus(target)) }
         return effects
     }
@@ -1820,7 +1851,7 @@ public enum Engine {
     }
 
     private static func handlePointerEntered(_ s: inout State, _ id: WindowId) -> [Effect] {
-        guard s.config.focusFollowsMouse, s.world.focusedWindow != id,
+        guard s.config.focusFollowsPointer, s.world.focusedWindow != id,
               s.world.windows[id] != nil else { return [] }
         // An open drawer owns focus on its display: the strip under it is veiled, not hovered.
         if let open = s.openDrawer, s.display(showing: id) == open.monitor { return [] }
@@ -1867,8 +1898,7 @@ public enum Engine {
     /// workspace then remembers.
     private static func abandonTransition(_ s: inout State) -> [Effect] {
         guard let monitor = s.monitors.focused, s.motion.isTransitioning(on: monitor) else { return [] }
-        s.closeTransition(on: monitor)
-        return [.endTransition(monitor)]
+        return [.endTransition(monitor, fade: s.closeTransition(on: monitor))]
     }
 
     // Floating
@@ -1985,7 +2015,7 @@ public enum Engine {
             return reassertTruthPlane(&s)               // already in view → snap, no cover
         }
 
-        guard s.config.transitionMode.covers else {
+        guard s.config.coverMode.covers else {
             s.motion.snapViewport(to: end, on: monitor)
             return reassertTruthPlane(&s)
         }
@@ -2074,16 +2104,18 @@ public enum Engine {
     }
 
     /// Both paths bump the display's `retargetGeneration`, so a redirect re-arms its hold timer either
-    /// way. The one place a scroll pinches: a lift's glide and a drained sample aim by other paths, and
-    /// a strip scaling under the fingers would no longer follow them.
+    /// way. A window trip, even inside a switch: the switch is the workspaces' travel, and the aim is the
+    /// strip's. The one place a scroll pinches: a lift's glide and a drained sample aim by other paths,
+    /// and a strip scaling under the fingers would no longer follow them.
     private static func aimViewport(_ s: inout State, at end: Double, on monitor: MonitorId) {
-        guard s.config.transitionMode.animates else { return s.motion.snapViewport(to: end, on: monitor) }
+        guard animates(s, .window) else { return s.motion.snapViewport(to: end, on: monitor) }
         let offset = s.motion.offset(of: monitor)
         // Travel is measured from where the strip is, so a press mid-flight pulls back for what's left.
         // An aim at the destination already held is no new scroll, and restarting would delay the pop.
-        if !approximatelyEqualScalar(end, offset.target), let metrics = s.metrics(of: monitor) {
+        if pinches(s, .window), !approximatelyEqualScalar(end, offset.target),
+           let metrics = s.metrics(of: monitor) {
             s.motion.beginScrollPinch(travel: abs(end - offset.current), width: metrics.workingArea.width,
-                                      settings: s.config.pinch, under: s.config.scrollSpring, on: monitor)
+                                      settings: s.config.windowPinch, under: s.config.spring, on: monitor)
         }
         s.motion.retargetViewport(to: end, on: monitor)
     }
@@ -2133,7 +2165,7 @@ public enum Engine {
     /// the fingers have got to.
     private static func beginTrackpadScroll(_ s: inout State) -> [Effect] {
         guard s.config.trackpadScroll.isLive, case .idle = s.trackpadScroll else { return [] }
-        guard s.config.transitionMode.covers else { return [] }
+        guard s.config.coverMode.covers else { return [] }
         // The acting display, not the one under the cursor: the fingers aren't on a screen.
         guard let (monitor, metrics) = s.acting() else { return [] }
         guard s.layout.kind == .strip else { return [] }
@@ -2175,26 +2207,25 @@ public enum Engine {
         let start = s.motion.offset(of: monitor).current
         let speed = trackpadPoints(velocity, metrics, s.config.trackpadScrollDirection)
 
-        // Under `snap` there's no motion to inherit the hand's momentum.
-        let projected = s.config.transitionMode.animates
-            ? start + speed / s.config.glideSpring.naturalFrequency
-            : start
+        // Projected under either style: a flick lands where it would have coasted to, at once under
+        // `snap`.
+        let projected = start + speed / s.config.glideSpring.naturalFrequency
 
         let rest: Double
         let spring: SpringParams
         switch s.config.trackpadScroll {
         case .magnet:
-            // The projection only chooses the column, which then arrives under the scroll spring like
-            // any other.
+            // The projection only chooses the column, which then arrives under the spring like any
+            // other.
             rest = strip.magnetScrollOffset(nearest: projected, metrics: metrics,
                                             centered: s.config.centerFocusedColumn)
-            spring = s.config.scrollSpring
+            spring = s.config.spring
         case .free, .off:
             rest = strip.clampScrollOffset(projected, metrics: metrics)
             spring = s.config.glideSpring
         }
 
-        if s.config.transitionMode.animates {
+        if animates(s, .window) {
             s.motion.glideViewport(to: rest, velocity: speed, under: spring, on: monitor)
         } else {
             s.motion.snapViewport(to: rest, on: monitor)
@@ -2461,15 +2492,15 @@ public enum Engine {
 
         // No cover to make, or an empty scope: resize at once, on the same final width.
         guard s.motion.isTransitioning(on: monitor)
-                || (s.config.transitionMode.covers && !scope.isEmpty) else {
+                || (s.config.coverMode.covers && !scope.isEmpty) else {
             s.motion.snapViewport(to: end, on: monitor)
             return reassertTruthPlane(&s)
         }
 
         // Under `snap` there's no animator, so the cover's first frame resolves to the finished width.
-        if s.config.transitionMode.animates {
+        if animates(s, .window) {
             s.motion.animateColumnWidth(column.id, from: fromWidth, to: toWidth,
-                                        params: s.config.resizeSpring, on: monitor)
+                                        params: s.config.spring, on: monitor)
         }
         return driveTransition(&s, on: monitor, to: end, scope: scope)
     }
@@ -2563,8 +2594,7 @@ public enum Engine {
                                              holding contents: MonitorContents) -> [Effect] {
         guard s.motion.isReadyToClose(on: monitor, holding: contents,
                                       hand: s.trackpadScroll) else { return [] }
-        s.closeTransition(on: monitor)
-        return [.endTransition(monitor)]
+        return [.endTransition(monitor, fade: s.closeTransition(on: monitor))]
     }
 
     private static func closeSettledTransitions(_ s: inout State) -> [Effect] {
@@ -2615,7 +2645,8 @@ public enum Engine {
                                       old: [StructuralSnapshot], width: PresetSize? = nil,
                                       keepingWidth: Bool = false,
                                       announcingFocus: Bool = true,
-                                      framingFocus: Bool = false) -> [Effect] {
+                                      framingFocus: Bool = false,
+                                      leavingDrawer: Bool = false) -> [Effect] {
         s.reconcileTiling(insertingAfter: anchor)
         let announce: [Effect] = announcingFocus ? [.focus(id)] : []
         // A window that didn't join a column has nothing to animate; ordinary placement still runs.
@@ -2630,7 +2661,8 @@ public enum Engine {
         let seeded = opened.map { frame in old.map { $0.including(id, at: frame) } } ?? old
         let edit = LayoutEdit(moved: true, destroyedColumn: nil)
         return finishStructuralEdit(&s, edit, focused: framingFocus ? s.world.focusedWindow : id,
-                                    mover: id, animatingFrom: seeded) + announce
+                                    mover: id, animatingFrom: seeded,
+                                    leavingDrawer: leavingDrawer ? id : nil) + announce
     }
 
     /// Out of view, the desktop follows it only if it holds focus or `focusing` is set; ⌘H undone leaves
@@ -2952,10 +2984,13 @@ public enum Engine {
         springHeightChange(&s, on: name, column, from: stackedBefore, to: corrected, monitor: monitor)
 
         // Under a cover every layer frame is re-derived from the strip's geometry each tick, so a column
-        // that changes width between two frames jumps. Put the change under the resize spring instead.
+        // that changes width between two frames jumps. Put the change under the spring instead, unless
+        // the window style snaps, where a jump is the style.
         if s.motion.isTransitioning(on: monitor), !approximatelyEqualScalar(before, after) {
-            s.motion.animateColumnWidth(column.id, from: before, to: after,
-                                        params: s.config.resizeSpring, on: monitor)
+            if animates(s, .window) {
+                s.motion.animateColumnWidth(column.id, from: before, to: after,
+                                            params: s.config.spring, on: monitor)
+            }
             // Re-aim too: scroll targets derive from the column widths this just changed, so a session
             // keeping its old destination comes to rest past the strip's end, showing phantom desktop.
             return reaimViewport(&s, on: monitor, corrected)
@@ -3008,13 +3043,13 @@ public enum Engine {
                                            _ column: ColumnLayout,
                                            from stackedBefore: [WindowId: Rect],
                                            to corrected: LayoutMetrics, monitor: MonitorId) {
-        guard s.motion.isTransitioning(on: monitor) else { return }
+        guard s.motion.isTransitioning(on: monitor), animates(s, .window) else { return }
         let stackedAfter = s.workspaces[name].naturalFrames(scrollOffset: 0, metrics: corrected)
         for window in column.windowIds {
             guard let was = stackedBefore[window], let now = stackedAfter[window] else { continue }
             let delta = Rect(x: 0, y: was.minY - now.minY, width: 0, height: was.height - now.height)
             guard delta != .zero else { continue }
-            s.motion.displaceWindow(window, by: delta, params: s.config.resizeSpring, on: monitor)
+            s.motion.displaceWindow(window, by: delta, params: s.config.spring, on: monitor)
         }
     }
 

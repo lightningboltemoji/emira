@@ -16,7 +16,7 @@ import Testing
         .extendCover(MonitorId(2), [LayerBinding(window: WindowId(11), layer: LayerId(12))]),
         .elevateLayer(LayerId(14)),
         .refreshLayer(LayerId(15)),
-        .endTransition(MonitorId(1)),
+        .endTransition(MonitorId(1), fade: 0.22),
         .focus(WindowId(5)),
         .raise(WindowId(6)),
         .closeWindow(WindowId(13)),

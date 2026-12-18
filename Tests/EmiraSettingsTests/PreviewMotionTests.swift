@@ -8,7 +8,7 @@ import EmiraMotion
     /// One spring everywhere, for the tests about the machinery rather than about which spring drives
     /// what.
     static func uniform(_ spring: SpringParams) -> PreviewSprings {
-        PreviewSprings(scroll: spring, resize: spring, movement: spring, glide: spring)
+        PreviewSprings(spring: spring, glide: spring)
     }
 
     static let workingArea = PreviewModelTests.workingArea
@@ -139,9 +139,7 @@ import EmiraMotion
 
     // Which spring drives what
 
-    static let split = PreviewSprings(scroll: SpringParams(stiffness: 111, dampingRatio: 1),
-                                      resize: SpringParams(stiffness: 222, dampingRatio: 1),
-                                      movement: SpringParams(stiffness: 333, dampingRatio: 1),
+    static let split = PreviewSprings(spring: SpringParams(stiffness: 111, dampingRatio: 1),
                                       glide: SpringParams(stiffness: 444, dampingRatio: 1))
 
     static func played(_ take: Take, from: Double, to: Double,
@@ -154,55 +152,34 @@ import EmiraMotion
         return motion
     }
 
-    @Test func aWidthChangingTravelsUnderTheResizeSpring() throws {
+    /// One spring for every motion, so a resize and the scroll it rides add up to one clean motion.
+    @Test func aWidthChangeAndAScrollTravelOnTheOneSpring() throws {
         let take = Take(scene: Scenes.threeColumns, beats: [(1, .cycleWidth)], period: 10)
-        let motion = Self.played(take, from: 0, to: 2)
+        let cycled = try #require(Self.played(take, from: 0, to: 2).windows[WindowId(2)])
+        #expect(cycled.width.params.stiffness == 111)
 
-        let cycled = try #require(motion.windows[WindowId(2)])
-        #expect(cycled.width.params.stiffness == 222)
-    }
-
-    @Test func aViewportThatMovedTravelsUnderTheScrollSpring() throws {
-        // Two half-width columns fill the strip exactly, so it takes the *third* to scroll it — and then
-        // every window shifts by the same amount without changing size.
         var config = Config()
         config.columnGap = 8
-        let take = Take(scene: Scenes.fourColumns,
-                        beats: [(1, .focus(WindowId(13)))], period: 10)
-        let motion = Self.played(take, from: 0, to: 2, config: config)
-
-        let shifted = try #require(motion.windows[WindowId(12)])
+        let scrolled = Take(scene: Scenes.fourColumns, beats: [(1, .focus(WindowId(13)))], period: 10)
+        let shifted = try #require(Self.played(scrolled, from: 0, to: 2, config: config)
+            .windows[WindowId(12)])
         #expect(shifted.x.params.stiffness == 111)
-        #expect(shifted.width.current == 0, "nothing resized, so this is a translation")
-    }
-
-    @Test func aRearrangementThatDidNotScrollTravelsUnderTheMovementSpring() throws {
-        // A gap change slides the later columns along without resizing any of them and without moving
-        // the viewport.
-        var motion = PreviewMotion()
-        motion.snap(to: Self.state(columnGap: 8, widths: Self.pinned))
-        let after = Self.state(columnGap: 18, widths: Self.pinned)
-        #expect(after.scrollOffset == Self.state(columnGap: 8, widths: Self.pinned).scrollOffset)
-        motion.retarget(to: after, springs: Self.split)
-
-        let slid = try #require(motion.windows[Self.third])
-        #expect(slid.x.params.stiffness == 333)
     }
 
     // The mock pointer
 
-    static func pointerState(follows: MouseFollowsFocus, focus: WindowId,
+    static func pointerState(follows: PointerFollowsFocus, focus: WindowId,
                              hides: Bool = false) -> PreviewState {
         var config = Config()
-        config.mouseFollowsFocus = follows
-        config.hidesCursor = hides
+        config.pointerFollowsFocus = follows
+        config.hidesPointer = hides
         return PreviewModel.state(of: Scenes.twoColumns.focusing(focus),
                                   config: config, workingArea: workingArea)
     }
 
-    static func warping(_ follows: MouseFollowsFocus, at t: Double) -> PreviewState {
+    static func warping(_ follows: PointerFollowsFocus, at t: Double) -> PreviewState {
         var config = Config()
-        config.mouseFollowsFocus = follows
+        config.pointerFollowsFocus = follows
         let take = Take(scene: Scenes.twoColumns,
                         beats: [(0.5, .focus(WindowId(22)))], period: 3)
         return PreviewModel.state(of: take, at: t, config: config, workingArea: workingArea)
@@ -238,9 +215,9 @@ import EmiraMotion
     @Test func askingForTheCursorToGoIsOnlyGrantedWhenTheSettingIsOn() throws {
         let asked = Scenes.barePointer.moving { $0.isHidden = true }
         var off = Config()
-        off.hidesCursor = false
+        off.hidesPointer = false
         var on = Config()
-        on.hidesCursor = true
+        on.hidesPointer = true
 
         #expect(PreviewModel.state(of: asked, config: off,
                                    workingArea: Self.workingArea).isPointerShown)
@@ -250,7 +227,7 @@ import EmiraMotion
 
     @Test func aSetWithNoPointerHasNone() {
         var config = Config()
-        config.mouseFollowsFocus = .force
+        config.pointerFollowsFocus = .force
         let state = PreviewModel.state(of: Scenes.threeColumns, config: config,
                                        workingArea: Self.workingArea)
         #expect(state.pointer == nil)
@@ -273,7 +250,7 @@ import EmiraMotion
     // A scroll's pinch
 
     static func scrolling(_ config: Config) throws -> (before: PreviewState, after: PreviewState) {
-        let take = try #require(Catalog.take(for: "animation.pinch.scroll-depth", config: config))
+        let take = try #require(Catalog.take(for: "animation.window.pinch.depth", config: config))
         func state(_ t: Double) -> PreviewState {
             PreviewModel.state(of: take, at: t, config: config, workingArea: workingArea)
         }
@@ -284,8 +261,8 @@ import EmiraMotion
     }
 
     @Test func aScrollPullsTheStripBackAndPopsItHome() throws {
-        var config = Config()
-        config.pinch.scrollDepth = 40
+        var config = Config(windowStyle: .slidePinch)
+        config.windowPinch.depth = 40
         let (before, after) = try Self.scrolling(config)
         var motion = PreviewMotion()
         motion.snap(to: before)
@@ -302,7 +279,7 @@ import EmiraMotion
         #expect(motion.scale == 1)
     }
 
-    @Test func withNoScrollDepthTheMockStaysFlat() throws {
+    @Test func underSlideTheMockStaysFlat() throws {
         let (before, after) = try Self.scrolling(Config())
         var motion = PreviewMotion()
         motion.snap(to: before)
@@ -313,7 +290,7 @@ import EmiraMotion
     /// As on the desktop, a glide aims by another path.
     @Test func aGlideDoesNotPinch() throws {
         var config = HandTravelTests.config()
-        config.pinch.scrollDepth = 40
+        config.windowStyle = .slidePinch
         let hand = try HandTravelTests.swipe(config, at: 1.6)
         let glide = try HandTravelTests.swipe(config, at: 2.0)
         #expect(glide.travel == .glide)

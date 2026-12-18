@@ -220,7 +220,7 @@ public struct EdgeInsetsPatch: Sendable, Equatable, Codable {
 // Read only by the compositor, and here because it's pure.
 
 /// A resize leaves a still of the old size, and only the app can make a new one.
-public enum WindowAnimation: String, Sendable, Equatable, Codable, CaseIterable {
+public enum Fill: String, Sendable, Equatable, Codable, CaseIterable {
     /// Geometry exact, content distorted.
     case stretch
     /// Content exact, geometry incomplete: a grown window shows desktop beyond its still, and a shrunk

@@ -1569,7 +1569,7 @@ import EmiraCore
         #expect(small.corner == CornerReading(radius: 12, isAtRest: true))
     }
 
-    /// `WindowAnimation.stretch` derives the layer's drop shadow from the alpha outside its corners.
+    /// `Fill.stretch` derives the layer's drop shadow from the alpha outside its corners.
     @Test func reductionKeepsAnAlphaChannel() throws {
         let small = try #require(SurfaceCache.reduced(Self.surface(1)))
         let alpha = small.image.alphaInfo

@@ -215,7 +215,7 @@ import Testing
     /// with thin bands.
     @Test func focusFollowsMouseIsInertOnACascade() {
         var config = EngineFix.stacked()
-        config.focusFollowsMouse = true
+        config.focusFollowsPointer = true
         let s = EngineFix.world(3, config: config)
 
         let (next, effects) = Engine.reduce(s, .pointerEntered(WindowId(1)))
@@ -225,7 +225,7 @@ import Testing
 
     @Test func mouseFollowsFocusIsInertOnACascade() {
         var config = EngineFix.stacked()
-        config.mouseFollowsFocus = .force
+        config.pointerFollowsFocus = .force
         let s = EngineFix.world(3, config: config)
 
         let (next, effects) = Engine.reduce(s, .command(.focus(.left)))

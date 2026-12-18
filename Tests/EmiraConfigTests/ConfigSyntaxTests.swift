@@ -48,7 +48,7 @@ import EmiraCore
         #expect(config.columnGap == 12)
         #expect(config.windowGap == Config().windowGap)
         #expect(config.widthPresets == Config().widthPresets)
-        #expect(config.scrollSpring == Config().scrollSpring)
+        #expect(config.spring == Config().spring)
     }
 
     // Every key in the schema
@@ -64,15 +64,11 @@ import EmiraCore
         center-focused-column = true
 
         [animation]
-        transition = "off"
+        cover = "off"
         hold-timeout = 2.5
 
-        [animation.scroll]
+        [animation.spring]
         stiffness = 400
-        damping-ratio = 1.0
-
-        [animation.resize]
-        stiffness = 1200
         damping-ratio = 0.8
         """
         let config = try Self.parse(text)
@@ -80,12 +76,10 @@ import EmiraCore
         #expect(config.windowGap == 4)
         #expect(config.outerGaps == EdgeInsets(top: 16, left: 24, bottom: 16, right: 16))
         #expect(config.centerFocusedColumn)
-        #expect(config.transitionMode == .off)
+        #expect(config.coverMode == .off)
         #expect(config.holdTimeout == 2.5)
-        #expect(config.scrollSpring.stiffness == 400)
-        #expect(abs(config.scrollSpring.dampingRatio - 1.0) < 1e-9)
-        #expect(config.resizeSpring.stiffness == 1200)
-        #expect(abs(config.resizeSpring.dampingRatio - 0.8) < 1e-9)
+        #expect(config.spring.stiffness == 400)
+        #expect(abs(config.spring.dampingRatio - 0.8) < 1e-9)
     }
 
     @Test func aWidthOfOneOrLessIsAProportionAndAnythingLargerIsPoints() throws {
@@ -100,38 +94,131 @@ import EmiraCore
         #expect(Config().heightPresets == .defaultHeights)
     }
 
-    @Test func theThreeSpringsAreIndependentAndDefaultToTheSameOne() throws {
-        #expect(Config().scrollSpring == Config().resizeSpring)
-        #expect(Config().scrollSpring == Config().moveSpring)
+    @Test func everyMotionTravelsOnTheOneSpring() throws {
+        #expect(Config().spring == .smooth)
+        let stiffened = try Self.parse("[animation.spring]\nstiffness = 1500\ndamping-ratio = 0.9\n")
+        #expect(stiffened.spring.stiffness == 1500)
+        #expect(abs(stiffened.spring.dampingRatio - 0.9) < 1e-9)
+        #expect(stiffened.glideSpring == Config().glideSpring)
+    }
 
-        let resized = try Self.parse("[animation.resize]\nstiffness = 2000\n")
-        #expect(resized.resizeSpring.stiffness == 2000)
-        #expect(resized.scrollSpring == Config().scrollSpring)
-        #expect(resized.moveSpring == Config().moveSpring)
+    @Test func eachMotionHasAStyleOfItsOwn() throws {
+        #expect(Config().windowStyle == .slide)
+        #expect(Config().workspaceStyle == .slide)
+        #expect(Config().drawerStyle == .slide)
 
-        let moved = try Self.parse("[animation.movement]\nstiffness = 1500\ndamping-ratio = 0.9\n")
-        #expect(moved.moveSpring.stiffness == 1500)
-        #expect(abs(moved.moveSpring.dampingRatio - 0.9) < 1e-9)
-        #expect(moved.scrollSpring == Config().scrollSpring)
-        #expect(moved.resizeSpring == Config().resizeSpring)
+        let config = try Self.parse("""
+        [animation.window]
+        style = "slide-pinch"
+
+        [animation.workspace]
+        style = "snap"
+
+        [animation.drawer]
+        style = "snap"
+        """)
+        #expect(config.windowStyle == .slidePinch)
+        #expect(config.workspaceStyle == .snap)
+        #expect(config.drawerStyle == .snap)
+
+        // A style is a whole look, so a pinch is a style of the motions that can pinch and no other.
+        #expect(Self.diagnostic("[animation.drawer]\nstyle = \"pinch\"\n")
+                == .badValue(line: 2, key: "animation.drawer.style",
+                             message: "must be \"slide\" or \"snap\", not \"pinch\""))
+        #expect(Self.diagnostic("[animation.window]\nstyle = \"pinch\"\n")
+                == .badValue(line: 2, key: "animation.window.style",
+                             message: "must be \"slide\" or \"slide-pinch\" or \"snap\", not \"pinch\""))
+    }
+
+    @Test func eachPinchReadsItsOwnTable() throws {
+        #expect(Config().windowPinch == WindowPinch(depth: 80, dampingRatio: 0.62))
+        #expect(Config().workspacePinch == WorkspacePinch(depth: 80, dampingRatio: 0.62, duration: 0.55,
+                                                          overlap: 1))
+        let config = try Self.parse("""
+        [animation.window.pinch]
+        depth = 40
+        damping-ratio = 0.9
+
+        [animation.workspace.pinch]
+        depth = 120
+        damping-ratio = 0.5
+        duration = 0.8
+        overlap = 0.5
+        """)
+        #expect(config.windowPinch == WindowPinch(depth: 40, dampingRatio: 0.9))
+        #expect(config.workspacePinch == WorkspacePinch(depth: 120, dampingRatio: 0.5, duration: 0.8,
+                                                        overlap: 0.5))
+        // Only the workspace's pinch is timed by a duration: the window's follows the spring.
+        #expect(Self.diagnostic("[animation.window.pinch]\nduration = 0.5\n")
+                == .unknownKey(line: 2, key: "animation.window.pinch.duration"))
+    }
+
+    /// A pinch table under a style that doesn't pinch is kept, as a guide's settings are while it's off.
+    @Test func aPinchTableUnderAStyleThatDoesNotPinchIsRead() throws {
+        let config = try Self.parse("""
+        [animation.window]
+        style = "slide"
+
+        [animation.window.pinch]
+        depth = 40
+        """)
+        #expect(config.windowPinch.depth == 40)
+        #expect(!config.pinches(.window))
+    }
+
+    @Test func snapAllAndNoCoverAreDifferentThings() throws {
+        let snapped = try Self.parse("[animation]\nsnap-all = true\n")
+        #expect(snapped.snapAll)
+        #expect(snapped.coverMode.covers)
+        #expect(Trip.allCases.allSatisfy { !snapped.animates($0) && !snapped.pinches($0) })
+
+        let uncovered = try Self.parse("[animation]\ncover = \"off\"\n")
+        #expect(!uncovered.snapAll)
+        #expect(!uncovered.coverMode.covers)
+        #expect(!uncovered.coverMode.standsIn)
+        // The resolver is the styles' alone: the focus ring travels without a cover.
+        #expect(uncovered.animates(.window))
+    }
+
+    @Test func theResolverAsksEachTripItsOwnStyle() {
+        let config = Config(windowStyle: .slidePinch, workspaceStyle: .snap, drawerStyle: .slide)
+        #expect(config.animates(.window) && config.pinches(.window))
+        #expect(!config.animates(.workspace) && !config.pinches(.workspace))
+        #expect(config.animates(.drawer) && !config.pinches(.drawer))
+        #expect(Config(workspaceStyle: .pinch).pinches(.workspace))
+        #expect(!Config(windowStyle: .slide).pinches(.window))
     }
 
     @Test func theTrackpadKeysReadBackWhatTheyPrint() throws {
         #expect(Config().trackpadScroll == .off)
         for word in TrackpadScrollMode.allCases {
-            let config = try Self.parse("[mouse]\ntrackpad-scroll = \"\(word.rawValue)\"\n")
+            let config = try Self.parse("[trackpad]\nscroll = \"\(word.rawValue)\"\n")
             #expect(config.trackpadScroll == word)
         }
-        #expect(Self.diagnostic("[mouse]\ntrackpad-scroll = \"sideways\"\n")
-                == .badValue(line: 2, key: "mouse.trackpad-scroll",
+        #expect(Self.diagnostic("[trackpad]\nscroll = \"sideways\"\n")
+                == .badValue(line: 2, key: "trackpad.scroll",
                              message: "must be \"off\" or \"magnet\" or \"free\", not \"sideways\""))
 
         #expect(Config().trackpadScrollDirection == .standard)
         for word in TrackpadScrollDirection.allCases {
-            let config = try Self.parse("[mouse]\ntrackpad-scroll-direction = \"\(word.rawValue)\"\n")
+            let config = try Self.parse("[trackpad]\nscroll-direction = \"\(word.rawValue)\"\n")
             #expect(config.trackpadScrollDirection == word)
             #expect(config.trackpadScroll == .off)
         }
+    }
+
+    @Test func thePointerKeysReadBack() throws {
+        let config = try Self.parse("""
+        [pointer]
+        hide = true
+        follows-focus = "force"
+
+        [focus]
+        follows-pointer = true
+        """)
+        #expect(config.hidesPointer)
+        #expect(config.pointerFollowsFocus == .force)
+        #expect(config.focusFollowsPointer)
     }
 
     @Test func theGlideSpringIsAnOrdinarySpringTableAtASolvedDefault() throws {
@@ -139,11 +226,9 @@ import EmiraCore
         #expect(abs(Config().glideSpring.naturalFrequency - 10) < 1e-9)
         #expect(abs(Config().glideSpring.dampingRatio - 1) < 1e-9)
 
-        let glided = try Self.parse("[animation.glide]\nstiffness = 225\ndamping-ratio = 1.0\n")
+        let glided = try Self.parse("[trackpad.glide]\nstiffness = 225\ndamping-ratio = 1.0\n")
         #expect(glided.glideSpring.stiffness == 225)
-        #expect(glided.scrollSpring == Config().scrollSpring)
-        #expect(glided.resizeSpring == Config().resizeSpring)
-        #expect(glided.moveSpring == Config().moveSpring)
+        #expect(glided.spring == Config().spring)
     }
 
     @Test func theMotionBlurIsAShutterAndAnAttack() throws {
@@ -151,7 +236,7 @@ import EmiraCore
 
         let smeared = try Self.parse("[animation]\nmotion-blur = 1\nmotion-blur-attack = 0.1\n")
         #expect(smeared.motionBlur == MotionBlur(shutter: 1, attack: 0.1))
-        #expect(smeared.scrollSpring == Config().scrollSpring)
+        #expect(smeared.spring == Config().spring)
 
         let off = try Self.parse("[animation]\nmotion-blur = 0\n")
         #expect(off.motionBlur == MotionBlur(shutter: 0, attack: 0.05))
@@ -163,24 +248,24 @@ import EmiraCore
     }
 
     @Test func aMisspelledAnimationTableIsRefused() {
-        #expect(Self.diagnostic("[animation.movemnt]\nstiffness = 1500\n")
-                == .unknownKey(line: 1, key: "animation.movemnt"))
+        #expect(Self.diagnostic("[animation.sprung]\nstiffness = 1500\n")
+                == .unknownKey(line: 1, key: "animation.sprung"))
     }
 
-    /// A file that stiffens the scroll must not fall off to `ζ = 0`, an undamped spring that never
+    /// A file that stiffens the spring must not fall off to `ζ = 0`, an undamped spring that never
     /// settles.
     @Test func aPartialSpringKeepsTheOtherConstant() throws {
-        let config = try Self.parse("[animation.scroll]\nstiffness = 200\n")
-        #expect(config.scrollSpring.stiffness == 200)
-        #expect(abs(config.scrollSpring.dampingRatio - Config().scrollSpring.dampingRatio) < 1e-9)
+        let config = try Self.parse("[animation.spring]\nstiffness = 200\n")
+        #expect(config.spring.stiffness == 200)
+        #expect(abs(config.spring.dampingRatio - Config().spring.dampingRatio) < 1e-9)
     }
 
     /// The reason the file spells a spring as `stiffness` + `damping-ratio` rather than as a response
     /// time: published constants in those terms are copyable verbatim.
     @Test func documentedConstantsProduceTheDefaultSpring() throws {
-        let config = try Self.parse("[animation.scroll]\nstiffness = 800\ndamping-ratio = 1.0\n")
-        #expect(abs(config.scrollSpring.stiffness - SpringParams.smooth.stiffness) < 1e-9)
-        #expect(abs(config.scrollSpring.damping - SpringParams.smooth.damping) < 1e-9)
+        let config = try Self.parse("[animation.spring]\nstiffness = 800\ndamping-ratio = 1.0\n")
+        #expect(abs(config.spring.stiffness - SpringParams.smooth.stiffness) < 1e-9)
+        #expect(abs(config.spring.damping - SpringParams.smooth.damping) < 1e-9)
     }
 
     // Typos are refused, and the diagnostic names the line
@@ -241,10 +326,10 @@ import EmiraCore
 
     @Test func aZeroStiffnessSpringIsRefused() {
         // ζ = 0 is legal (an undamped spring is a choice); k = 0 is not a spring at all.
-        #expect(Self.diagnostic("[animation.scroll]\nstiffness = 0\n")
-                == .badValue(line: 2, key: "animation.scroll.stiffness",
+        #expect(Self.diagnostic("[animation.spring]\nstiffness = 0\n")
+                == .badValue(line: 2, key: "animation.spring.stiffness",
                              message: "must be greater than 0"))
-        #expect(Self.diagnostic("[animation.scroll]\ndamping-ratio = 0\n") == nil)
+        #expect(Self.diagnostic("[animation.spring]\ndamping-ratio = 0\n") == nil)
     }
 
     @Test func aZeroHoldTimeoutIsRefused() {
@@ -586,7 +671,7 @@ import EmiraCore
                 == "line 3: 'a.b' is set twice")
 
         // `[a.b.c]` before `[a]` is the one redefinition TOML allows: the first only said `a` exists.
-        #expect(Self.diagnostic("[animation.scroll]\nstiffness = 1\n[animation]\nwindow = \"crop\"\n")
+        #expect(Self.diagnostic("[animation.spring]\nstiffness = 1\n[animation]\nfill = \"crop\"\n")
                 == nil)
     }
 
@@ -907,14 +992,10 @@ import EmiraCore
         center-focused-column = false
 
         [animation]
-        transition = "smooth"
+        snap-all = false
         hold-timeout = 1.0
 
-        [animation.scroll]
-        stiffness = 800
-        damping-ratio = 1.0
-
-        [animation.resize]
+        [animation.spring]
         stiffness = 800
         damping-ratio = 1.0
         """
@@ -923,10 +1004,10 @@ import EmiraCore
         #expect(config.columnGap == defaults.columnGap)
         #expect(config.windowGap == defaults.windowGap)
         #expect(config.centerFocusedColumn == defaults.centerFocusedColumn)
-        #expect(config.transitionMode == defaults.transitionMode)
+        #expect(config.snapAll == defaults.snapAll)
         #expect(config.holdTimeout == defaults.holdTimeout)
-        #expect(abs(config.scrollSpring.stiffness - defaults.scrollSpring.stiffness) < 1e-9)
-        #expect(abs(config.scrollSpring.damping - defaults.scrollSpring.damping) < 1e-9)
+        #expect(abs(config.spring.stiffness - defaults.spring.stiffness) < 1e-9)
+        #expect(abs(config.spring.damping - defaults.spring.damping) < 1e-9)
         // The presets are the ⅓/½/⅔ ladder to three decimal places, which is as close as a file gets.
         #expect(config.widthPresets.presets.count == 3)
         #expect(config.widthPresets.resolved(at: 1, in: Extent(span: 1000, gap: 0)) == 500)
@@ -1186,6 +1267,7 @@ import EmiraCore
     }
 
     @Test func everyCoverModeParses() throws {
+        #expect(try ConfigSyntaxTests.parse("[animation]\ncover = \"off\"\n").coverMode == .off)
         #expect(try ConfigSyntaxTests.parse("[animation]\ncover = \"immediate\"\n").coverMode
                     == .immediate)
         #expect(try ConfigSyntaxTests.parse("[animation]\ncover = \"exact\"\n").coverMode == .exact)
@@ -1193,59 +1275,42 @@ import EmiraCore
                     == .immediateFresh)
     }
 
-    /// `window` is about a rect the still no longer fits, `cover` about a still that has not arrived.
-    @Test func theCoverModeAndTheWindowAnimationDoNotImplyEachOther() throws {
+    /// `fill` is about a rect the still no longer fits, `cover` about a still that has not arrived.
+    @Test func theCoverModeAndTheFillDoNotImplyEachOther() throws {
         let config = try ConfigSyntaxTests.parse(
-            "[animation]\nwindow = \"crop\"\ncover = \"immediate\"\n")
-        #expect(config.windowAnimation == .crop)
+            "[animation]\nfill = \"crop\"\ncover = \"immediate\"\n")
+        #expect(config.fill == .crop)
         #expect(config.coverMode == .immediate)
     }
 
     @Test func anUnknownCoverModeIsRefusedAndTheLegalOnesNamed() {
         #expect(ConfigSyntaxTests.diagnostic("[animation]\ncover = \"fast\"\n")
                 == .badValue(line: 2, key: "animation.cover",
-                             message: "must be \"exact\" or \"immediate\" or \"immediate-fresh\", not \"fast\""))
+                             message: "must be \"off\" or \"exact\" or \"immediate\" or \"immediate-fresh\", not \"fast\""))
     }
 
-    // `animation.window`
+    // `animation.fill`
 
-    @Test func theWindowAnimationIsStretchUntilAskedOtherwise() throws {
-        #expect(try ConfigSyntaxTests.parse("").windowAnimation == .stretch)
-        #expect(try ConfigSyntaxTests.parse("[animation]\nhold-timeout = 2\n").windowAnimation == .stretch)
+    @Test func theFillIsStretchUntilAskedOtherwise() throws {
+        #expect(try ConfigSyntaxTests.parse("").fill == .stretch)
+        #expect(try ConfigSyntaxTests.parse("[animation]\nhold-timeout = 2\n").fill == .stretch)
     }
 
-    @Test func bothWindowAnimationsParse() throws {
-        #expect(try ConfigSyntaxTests.parse("[animation]\nwindow = \"crop\"\n").windowAnimation == .crop)
-        #expect(try ConfigSyntaxTests.parse("[animation]\nwindow = \"stretch\"\n").windowAnimation == .stretch)
-    }
-
-    // `animation.workspace`
-
-    @Test func theWorkspaceSwitchSlidesUntilAskedOtherwise() throws {
-        #expect(try ConfigSyntaxTests.parse("").workspaceSwitch == .slide)
-        #expect(try ConfigSyntaxTests.parse("[animation]\nworkspace = \"pinch\"\n").workspaceSwitch == .pinch)
-        #expect(ConfigSyntaxTests.diagnostic("[animation]\nworkspace = \"zoom\"\n")
-                == .badValue(line: 2, key: "animation.workspace",
-                             message: "must be \"slide\" or \"pinch\", not \"zoom\""))
+    @Test func bothFillsParse() throws {
+        #expect(try ConfigSyntaxTests.parse("[animation]\nfill = \"crop\"\n").fill == .crop)
+        #expect(try ConfigSyntaxTests.parse("[animation]\nfill = \"stretch\"\n").fill == .stretch)
     }
 
     @Test func anUnknownWordIsRefusedAndTheLegalOnesNamed() {
-        #expect(ConfigSyntaxTests.diagnostic("[animation]\nwindow = \"fill\"\n")
-                == .badValue(line: 2, key: "animation.window",
-                             message: "must be \"stretch\" or \"crop\", not \"fill\""))
+        #expect(ConfigSyntaxTests.diagnostic("[animation]\nfill = \"fit\"\n")
+                == .badValue(line: 2, key: "animation.fill",
+                             message: "must be \"stretch\" or \"crop\", not \"fit\""))
     }
 
-    @Test func anUnquotedWindowAnimationIsRefused() {
-        #expect(ConfigSyntaxTests.diagnostic("[animation]\nwindow = true\n")
-                == .badValue(line: 2, key: "animation.window",
+    @Test func anUnquotedFillIsRefused() {
+        #expect(ConfigSyntaxTests.diagnostic("[animation]\nfill = true\n")
+                == .badValue(line: 2, key: "animation.fill",
                              message: "must be a word in quotes, not a boolean"))
-    }
-
-    /// `[animation.window]` would be the spelling of a spring. Refused at the header, on the line the
-    /// user wrote it, not at the key underneath.
-    @Test func theWindowAnimationIsNotATable() {
-        #expect(ConfigSyntaxTests.diagnostic("[animation.window]\nstiffness = 800\n")
-                == .unknownKey(line: 1, key: "animation.window"))
     }
 
 }
@@ -1295,7 +1360,7 @@ import EmiraCore
     }
 
     @Test func anUnknownKeyUnderFocusIsRefused() {
-        #expect(Self.diagnostic("[focus]\nfollow-mouse = true\n")
-                == .unknownKey(line: 2, key: "focus.follow-mouse"))
+        #expect(Self.diagnostic("[focus]\nfollow-pointer = true\n")
+                == .unknownKey(line: 2, key: "focus.follow-pointer"))
     }
 }

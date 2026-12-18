@@ -18,12 +18,12 @@ public enum Beat: Sendable, Equatable {
     case hover(PointerAt, over: Double)
     case cursor(MockPointer.Shape)
     case press(Bool)
-    /// A request: `mouse.hide` decides.
+    /// A request: `pointer.hide` decides.
     case hidePointer(Bool)
     case cue(Cue?)
     /// Focus emira didn't cause asks for this window; `focus.system-events` decides whether it lands.
     case systemFocus(WindowId)
-    /// Three fingers drag the strip `screens` working-widths. `mouse.trackpad-scroll` decides whether
+    /// Three fingers drag the strip `screens` working-widths. `trackpad.scroll` decides whether
     /// it's heard and `-direction` the sign.
     case scrub(screens: Double, over: Double)
     /// The fingers come off and the strip coasts.

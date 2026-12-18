@@ -11,8 +11,8 @@
 - **Focus leaving an open drawer closes it**, and focus landing on a closed drawer's window opens it.
 - **A pin is a virtual column past the near end**: `focus left` at the first column lands on a left pin, and coming back never moves the strip.
 - `World.focusedAt` is the stacking order too: macOS stacks by last activation, so a counter written on each focus change reconstructs it without asking the window server. A float arriving on screen is ranked without taking focus. At launch nothing has focused anything, so the scan adopts windows in the window server's own order, back to front, and that is the only stacking the core gets for the desktop it found.
-- `[focus] follows-mouse` fires on pointer motion only, never window motion, and is suspended while a cover is up, or focus that scrolls would chase itself. The acting display moves with the pointer.
-- `[mouse] follows-focus` warps the pointer the instant the arriving window's picture covers where the pointer will land. It has rungs that recentre as well as `lazy`, because a column is most of the screen and `lazy` would leave the pointer where it is on almost every focus change.
+- `[focus] follows-pointer` fires on pointer motion only, never window motion, and is suspended while a cover is up, or focus that scrolls would chase itself. The acting display moves with the pointer.
+- `[pointer] follows-focus` warps the pointer the instant the arriving window's picture covers where the pointer will land. It has rungs that recentre as well as `lazy`, because a column is most of the screen and `lazy` would leave the pointer where it is on almost every focus change.
 - Both pointer settings are inert on a `stack` workspace. The reducer drops the crossings; the shell keeps reporting them.
 
 ## Which reports to believe

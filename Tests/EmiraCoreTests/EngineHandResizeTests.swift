@@ -85,7 +85,7 @@ import EmiraMotion
 
     @Test func theSettingRefusesTheAdoptionOutright() {
         let config = Config(widthPresets: PresetCycle([.proportion(0.5)]),
-                            interactiveResize: false, transitionMode: .off)
+                            interactiveResize: false, coverMode: .off)
         var s = Self.columns(2, config: config)
         (s, _) = EngineFix.run(s, [.dragBegan, .windowFrameChanged(WindowId(2), Rect(x: 500, y: 0,
                                                                                       width: 620,
@@ -297,7 +297,7 @@ import EmiraMotion
 
     @Test func aDragPastTheEdgeIsExactlyOneHundredPercent() {
         let config = Config(widthPresets: PresetCycle([.proportion(0.5)]),
-                            columnGap: 12, windowGap: 8, transitionMode: .off)
+                            columnGap: 12, windowGap: 8, coverMode: .off)
         var s = Self.twoDisplays(1, config: config)
         (s, _) = Self.drag(s, WindowId(1), to: Rect(x: 0, y: 0, width: 1400, height: 1100))
 

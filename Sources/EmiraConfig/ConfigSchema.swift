@@ -14,6 +14,9 @@ public struct Setting: Sendable {
     public let section: Section
     /// A dial rather than a preference: behind a disclosure, not on the main surface.
     public let isAdvanced: Bool
+    /// Whether the setting means anything under the rest of `config`, as a pinch's depth does only while
+    /// its style pinches. Shown or hidden, never removed: the file may hold it either way.
+    private let shownWhen: @Sendable (Config) -> Bool
 
     /// Closures, since one array holds settings of every type. `read` takes the key a complaint names.
     private let read: @Sendable (TOMLValue, String, inout Config) throws -> Void
@@ -28,6 +31,8 @@ public struct Setting: Sendable {
 
     public func value(in config: Config) -> TOMLValue { render(config) }
 
+    public func isShown(in config: Config) -> Bool { shownWhen(config) }
+
     public var defaultValue: TOMLValue { render(Config()) }
 
     public func isDefault(in config: Config) -> Bool { isDefault(render(config)) }
@@ -37,8 +42,10 @@ public struct Setting: Sendable {
     }
 
     init<Value>(_ key: String, _ field: WritableKeyPath<Config, Value> & Sendable, _ codec: Codec<Value>,
-                label: String, help: String, section: Section, advanced: Bool = false) {
+                label: String, help: String, section: Section, advanced: Bool = false,
+                shownWhen: @escaping @Sendable (Config) -> Bool = { _ in true }) {
         self.init(key, codec, label: label, help: help, section: section, advanced: advanced,
+                  shownWhen: shownWhen,
                   get: { $0[keyPath: field] },
                   set: { $0[keyPath: field] = $1 })
     }
@@ -46,6 +53,7 @@ public struct Setting: Sendable {
     /// For a key that is one coordinate of a field, as a spring's stiffness is.
     init<Value>(_ key: String, _ codec: Codec<Value>, label: String, help: String, section: Section,
                 advanced: Bool = false,
+                shownWhen: @escaping @Sendable (Config) -> Bool = { _ in true },
                 get: @escaping @Sendable (Config) -> Value,
                 set: @escaping @Sendable (inout Config, Value) -> Void) {
         self.key = key
@@ -54,6 +62,7 @@ public struct Setting: Sendable {
         self.kind = codec.kind
         self.section = section
         self.isAdvanced = advanced
+        self.shownWhen = shownWhen
         self.read = { value, key, config in set(&config, try codec.read(value, key)) }
         self.render = { codec.write(get($0)) }
     }
@@ -124,14 +133,16 @@ extension Setting {
 
     /// `keys` and `windowRules` hold no settings, only bespoke surfaces, so a window's sections are one
     /// list. No springs section: one whose every entry is advanced would open on a bare disclosure.
+    /// `pointer` holds `[trackpad]` too. Not `mouse`, which beside `[trackpad]` reads as not for trackpad
+    /// users.
     public enum Section: String, CaseIterable, Sendable {
-        case layout, focus, mouse, animation, guide, drawers, keys, windowRules
+        case layout, focus, pointer, animation, guide, drawers, keys, windowRules
 
         public var title: String {
             switch self {
             case .layout:      return "Layout"
             case .focus:       return "Focus"
-            case .mouse:       return "Mouse"
+            case .pointer:     return "Pointer"
             case .animation:   return "Animation"
             case .guide:       return "Guide"
             case .drawers:     return "Drawers"
@@ -322,7 +333,7 @@ extension Setting.Kind {
 public enum ConfigSchema {
 
     public static let settings: [Setting] =
-        layout + focus + mouse + animation + motionBlur + springs + pinch + guide + drawers
+        layout + focus + pointer + animation + guide + drawers
 
     /// `nil` for the bespoke surfaces too, which are edited as blocks rather than one value at a time.
     public static func setting(for key: String) -> Setting? {
@@ -571,9 +582,9 @@ public enum ConfigSchema {
                 label: "System focus events",
                 help: "Which focus changes emira did not cause it honours.", section: .focus),
 
-        // In `[focus]` rather than `[mouse]`: it's another source of focus changes.
-        Setting("focus.follows-mouse", \.focusFollowsMouse, .toggle,
-                label: "Focus follows the mouse",
+        // In `[focus]` rather than `[pointer]`: it's another source of focus changes.
+        Setting("focus.follows-pointer", \.focusFollowsPointer, .toggle,
+                label: "Focus follows the pointer",
                 help: "Focus a window when the pointer crosses into it.",
                 section: .focus),
 
@@ -619,33 +630,41 @@ public enum ConfigSchema {
                 section: .drawers),
     ]
 
-    private static let mouse: [Setting] = [
-        Setting("mouse.hide", \.hidesCursor, .toggle,
+    private static let pointer: [Setting] = [
+        Setting("pointer.hide", \.hidesPointer, .toggle,
                 label: "Hide the pointer",
-                help: "Hide the cursor on events such as focus change.",
-                section: .mouse),
+                help: "Hide the pointer on events such as focus change.",
+                section: .pointer),
 
-        Setting("mouse.follows-focus", \.mouseFollowsFocus, .word,
+        Setting("pointer.follows-focus", \.pointerFollowsFocus, .word,
                 label: "Pointer follows focus",
                 help: "Send the pointer after focus; except-hover skips a hover, lazy skips already "
                     + "inside.",
-                section: .mouse),
+                section: .pointer),
 
-        Setting("mouse.trackpad-scroll", \.trackpadScroll, .word,
-                label: "Trackpad scroll",
+        Setting("trackpad.scroll", \.trackpadScroll, .word,
+                label: "Scroll",
                 help: "Scroll the strip with a three-finger swipe; magnet settles on a column edge.",
-                section: .mouse),
+                section: .pointer),
 
-        Setting("mouse.trackpad-scroll-direction", \.trackpadScrollDirection, .word,
-                label: "Trackpad scroll direction",
+        Setting("trackpad.scroll-direction", \.trackpadScrollDirection, .word,
+                label: "Scroll direction",
                 help: "Which way a swipe carries the strip; natural moves the columns with your fingers.",
-                section: .mouse),
-    ]
+                section: .pointer),
+    ] + spring("trackpad.glide", \.glideSpring, drives: "a trackpad scroll after the lift", section: .pointer)
 
+    /// `[animation]`'s own keys first and together, since the document opens a header per run of a
+    /// table. Labels below it are short because the group a row sits under names its motion.
     private static let animation: [Setting] = [
-        Setting("animation.transition", \.transitionMode, .word,
-                label: "Transition mode",
-                help: "smooth for spring animations, snap for no motion, off to disable.",
+        Setting("animation.snap-all", \.snapAll, .toggle,
+                label: "Snap everything",
+                help: "Land every motion at once whatever its style says, keeping the cover up.",
+                section: .animation),
+
+        Setting("animation.cover", \.coverMode, .word,
+                label: "Cover",
+                help: "off animates nothing; exact waits for new screenshots; immediate reuses old ones; "
+                    + "immediate-fresh retakes them in the background.",
                 section: .animation),
 
         Setting("animation.hold-timeout", \.holdTimeout, .number(greaterThan: 0, unit: .seconds),
@@ -653,26 +672,11 @@ public enum ConfigSchema {
                 help: "Maximum seconds a cover can stay up waiting for windows to adjust.",
                 section: .animation, advanced: true),
 
-        Setting("animation.window", \.windowAnimation, .word,
-                label: "Window animation",
+        Setting("animation.fill", \.fill, .word,
+                label: "Fill",
                 help: "How a window's still is painted into a rect it no longer fits.",
                 section: .animation),
 
-        Setting("animation.workspace", \.workspaceSwitch, .word,
-                label: "Workspace switch",
-                help: "How a workspace switch moves: slide stacks workspaces a screen apart; pinch "
-                    + "dissolves between them.",
-                section: .animation),
-
-        Setting("animation.cover", \.coverMode, .word,
-                label: "Cover mode",
-                help: "exact waits for new screenshots; immediate reuses old ones; immediate-fresh retakes them in the background.",
-                section: .animation),
-    ]
-
-    /// In `[animation]` itself: a sub-table with one row on the main surface would get a sub-tab of its
-    /// own for one slider.
-    private static let motionBlur: [Setting] = [
         Setting("animation.motion-blur", \.motionBlur.shutter, .number(atLeast: 0, unit: .bare),
                 label: "Motion blur",
                 help: "The share of each frame's motion that is smeared — 0.5 is a 180° film shutter, 0 is off.",
@@ -683,6 +687,51 @@ public enum ConfigSchema {
                 help: "Seconds the blur takes to build as a window speeds up; it clears at once as it settles.",
                 section: .animation, advanced: true),
     ]
+        + spring("animation.spring", \.spring, drives: "every motion", section: .animation)
+        + [
+            Setting("animation.window.style", \.windowStyle, .word,
+                    label: "Style",
+                    help: "How the strip moves as it scrolls, rearranges and resizes; slide-pinch also "
+                        + "pulls it back while it scrolls.",
+                    section: .animation),
+
+            pinchDepth(of: "window", \.windowPinch, when: { $0.windowStyle == .slidePinch },
+                       help: "Under slide-pinch, points each side edge travels in on a scroll of a "
+                           + "screen's width, less on a shorter one; a rearrange that doesn't scroll "
+                           + "stays flat."),
+            pinchDampingRatio(of: "window", \.windowPinch, when: { $0.windowStyle == .slidePinch }),
+
+            Setting("animation.workspace.style", \.workspaceStyle, .word,
+                    label: "Style",
+                    help: "How a workspace switch moves: slide stacks workspaces a screen apart; pinch "
+                        + "dissolves between them.",
+                    section: .animation),
+
+            pinchDepth(of: "workspace", \.workspacePinch, when: { $0.workspaceStyle == .pinch },
+                       help: "Under pinch, points each side edge travels in at the bottom of a switch; "
+                           + "0 dissolves in place."),
+            pinchDampingRatio(of: "workspace", \.workspacePinch, when: { $0.workspaceStyle == .pinch }),
+
+            Setting("animation.workspace.pinch.duration", \.workspacePinch.duration,
+                    .number(greaterThan: 0, unit: .seconds),
+                    label: "Duration",
+                    help: "Seconds a switch's pinch is stretched to; hold-timeout bounds it, so raise both "
+                        + "together.",
+                    section: .animation, shownWhen: { $0.workspaceStyle == .pinch }),
+
+            Setting("animation.workspace.pinch.overlap", \.workspacePinch.overlap,
+                    .number(atLeast: 0, unit: .bare),
+                    label: "Overlap",
+                    help: "0 fades the old workspace out before the new one in; 1 fades it after, under the "
+                        + "new one.",
+                    section: .animation, shownWhen: { $0.workspaceStyle == .pinch }),
+
+            Setting("animation.drawer.style", \.drawerStyle, .word,
+                    label: "Style",
+                    help: "How a window moves across a drawer's edge: opening, closing, and going into or "
+                        + "out of one.",
+                    section: .animation),
+        ]
 
     /// Labels are short because the group a row sits under names its guide.
     private static let guide: [Setting] = [
@@ -769,50 +818,39 @@ public enum ConfigSchema {
         }
     }
 
-    private static let springs: [Setting] =
-        spring("scroll", \.scrollSpring, "Scroll", "the viewport scroll")
-        + spring("resize", \.resizeSpring, "Resize", "a column's width")
-        + spring("movement", \.moveSpring, "Movement", "a window the strip rearranged")
-        + spring("glide", \.glideSpring, "Glide", "a trackpad scroll after the lift")
+    /// Both pinch tables have a depth, but not one meaning: a window pinch's scales with its travel.
+    private static func pinchDepth<Table: PinchTable>(
+        of motion: String, _ table: WritableKeyPath<Config, Table> & Sendable,
+        when shown: @escaping @Sendable (Config) -> Bool, help: String
+    ) -> Setting {
+        Setting("animation.\(motion).pinch.depth", .number(atLeast: 0, unit: .points), label: "Depth",
+                help: help, section: .animation, shownWhen: shown,
+                get: { $0[keyPath: table].depth },
+                set: { $0[keyPath: table].depth = $1 })
+    }
 
-    private static let pinch: [Setting] = [
-        Setting("animation.pinch.depth", \.pinch.depth, .number(atLeast: 0, unit: .points),
-                label: "Pinch depth",
-                help: "Points each side edge travels in at the bottom of a workspace switch; 0 dissolves in place.",
-                section: .animation, advanced: true),
-
-        Setting("animation.pinch.duration", \.pinch.duration, .number(greaterThan: 0, unit: .seconds),
-                label: "Pinch duration",
-                help: "Seconds a switch's pinch is stretched to; hold-timeout bounds it, so raise both together.",
-                section: .animation, advanced: true),
-
-        Setting("animation.pinch.overlap", \.pinch.overlap, .number(atLeast: 0, unit: .bare),
-                label: "Pinch overlap",
-                help: "0 fades the old workspace out before the new one in; 1 fades it after, under the new one.",
-                section: .animation, advanced: true),
-
-        Setting("animation.pinch.damping-ratio", \.pinch.dampingRatio, .number(atLeast: 0, unit: .bare),
-                label: "Pinch damping ratio",
+    /// The key both pinch tables answer with one sentence.
+    private static func pinchDampingRatio<Table: PinchTable>(
+        of motion: String, _ table: WritableKeyPath<Config, Table> & Sendable,
+        when shown: @escaping @Sendable (Config) -> Bool
+    ) -> Setting {
+        Setting("animation.\(motion).pinch.damping-ratio", .number(atLeast: 0, unit: .bare),
+                label: "Damping ratio",
                 help: "ζ for the pop back to full size — 1 settles without overshoot, less overshoots.",
-                section: .animation, advanced: true),
+                section: .animation, shownWhen: shown,
+                get: { $0[keyPath: table].dampingRatio },
+                set: { $0[keyPath: table].dampingRatio = $1 })
+    }
 
-        Setting("animation.pinch.scroll-depth", \.pinch.scrollDepth, .number(atLeast: 0, unit: .points),
-                label: "Scroll pinch depth",
-                help: "Points each side edge travels in on a scroll of a screen's width, less on a shorter one; "
-                    + "0 keeps scrolls flat. Paced by the scroll spring, under either workspace switch.",
-                section: .animation, advanced: true),
-    ]
-
-    /// Each key holds the other coordinate when it's written, so a file that stiffens a spring and says
-    /// nothing of damping keeps its `ζ`, not its `c`.
-    private static func spring(_ motion: String, _ field: WritableKeyPath<Config, SpringParams> & Sendable,
-                               _ title: String, _ drives: String) -> [Setting] {
-        let table = "animation.\(motion)"
-        return [
+    /// Advanced: a spring is a dial. Each key holds the other coordinate when it's written, so a file
+    /// that stiffens a spring and says nothing of damping keeps its `ζ`, not its `c`.
+    private static func spring(_ table: String, _ field: WritableKeyPath<Config, SpringParams> & Sendable,
+                               drives: String, section: Setting.Section) -> [Setting] {
+        [
             Setting("\(table).stiffness", .number(greaterThan: 0, unit: .bare),
-                    label: "\(title) stiffness",
+                    label: "Stiffness",
                     help: "Spring constant k for \(drives) — larger is stiffer, and faster.",
-                    section: .animation, advanced: true,
+                    section: section, advanced: true,
                     get: { $0[keyPath: field].stiffness },
                     set: { config, stiffness in
                         let spring = config[keyPath: field]
@@ -821,9 +859,9 @@ public enum ConfigSchema {
                     }),
 
             Setting("\(table).damping-ratio", .number(atLeast: 0, unit: .bare),
-                    label: "\(title) damping ratio",
+                    label: "Damping ratio",
                     help: "ζ for \(drives) — 1 settles without overshoot, less overshoots.",
-                    section: .animation, advanced: true,
+                    section: section, advanced: true,
                     get: { $0[keyPath: field].dampingRatio },
                     set: { config, ratio in
                         let spring = config[keyPath: field]

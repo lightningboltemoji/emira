@@ -378,7 +378,7 @@ import EmiraCore
     @Test func theScrimPlaneHearsWhenACoverStandsOverItAndWhenItLifts() {
         let (executor, _, timeline, log) = Self.scrimHarness()
         executor.execute([.beginTransition(MonitorId(1), [])], feedback: log.sink)
-        executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
 
         let covering = timeline.entries.filter { $0.contains("covered") }
         #expect(covering == ["covered@1", "uncovered@1"])
@@ -407,7 +407,7 @@ import EmiraCore
         #expect(CompositingExecutor.plane(of: .setLayerFrame(LayerId(1), .zero)) == .presentation)
         #expect(CompositingExecutor.plane(of: .setLayerOpacity(LayerId(1), 0.5)) == .presentation)
         #expect(CompositingExecutor.plane(of: .setCoverScale(MonitorId(1), 0.9)) == .presentation)
-        #expect(CompositingExecutor.plane(of: .endTransition(MonitorId(1))) == .presentation)
+        #expect(CompositingExecutor.plane(of: .endTransition(MonitorId(1), fade: Motion.animatedFade)) == .presentation)
         #expect(CompositingExecutor.plane(of: .setFrame(WindowId(1), .zero)) == .truth)
         #expect(CompositingExecutor.plane(of: .park(WindowId(1), .zero)) == .truth)
         #expect(CompositingExecutor.plane(of: .focus(WindowId(1))) == .truth)
@@ -587,7 +587,7 @@ import EmiraCore
         executor.execute([.setLayerFrame(LayerId(1), Self.rect(0))], feedback: log.sink)
         executor.execute([.extendCover(MonitorId(1), [LayerBinding(window: WindowId(3), layer: LayerId(3))]),
                           .setLayerFrame(LayerId(3), Self.rect(1))], feedback: log.sink)
-        executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
 
         #expect(reported == 2)
     }
@@ -602,7 +602,7 @@ import EmiraCore
         usleep(60_000)
         surface.heldFence?()
         executor.execute([.setLayerFrame(LayerId(1), Self.rect(0))], feedback: log.sink)
-        executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
 
         // What follows the fence costs microseconds; timed from the raise it would be over 60 ms.
         #expect((reported ?? .infinity) < 0.03, "the wait before the glass is not animation")
@@ -612,7 +612,7 @@ import EmiraCore
     @Test func theStillsAreReleasedOnlyAfterTheCrossFadeCompletes() {
         let (executor, surface, _, store, timeline, log) = Self.fullHarness()
         surface.completesDismissal = false
-        executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
         #expect(store.discards == 0)
 
         surface.heldCompletion?()
@@ -623,28 +623,21 @@ import EmiraCore
         #expect(store.discarded.count == 1)
     }
 
-    /// `off` raises no cover of its own, but one whose transition outlived a reload still needs a length.
-    @Test func eachModeLeavesOverItsOwnLength() {
-        let expected: [TransitionMode: TimeInterval] = [
-            .smooth: CompositingExecutor.smoothFade,
-            .snap: CompositingExecutor.snapFade,
-            .off: CompositingExecutor.snapFade,
-        ]
-        for mode in TransitionMode.allCases {
+    /// The core prices the fade; the shell only plays it.
+    @Test func eachDismissalLeavesOverTheLengthItCarries() {
+        for fade in [Motion.animatedFade, Motion.snappedFade] {
             let (executor, surface, _, _, log) = Self.harness()
-            executor.transitionMode = mode
-            executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
-            #expect(surface.dismissedOver == expected[mode], "\(mode) left over the wrong length")
+            executor.execute([.endTransition(MonitorId(1), fade: fade)], feedback: log.sink)
+            #expect(surface.dismissedOver == fade)
         }
         // About two frames at 60 Hz, which reads as a seam rather than as motion.
-        #expect(CompositingExecutor.snapFade <= 0.05)
-        #expect(CompositingExecutor.snapFade < CompositingExecutor.smoothFade)
+        #expect(Motion.snappedFade <= 0.05)
+        #expect(Motion.snappedFade < Motion.animatedFade)
     }
 
     @Test func aSnappedDismissalTearsTheCoverDownLikeAnyOther() {
         let (executor, _, _, store, timeline, log) = Self.fullHarness()
-        executor.transitionMode = .snap
-        executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.endTransition(MonitorId(1), fade: Motion.snappedFade)], feedback: log.sink)
 
         #expect(timeline.entries == ["beginFrame", "endFrame", "closeCover@1", "dismiss@1", "discard"])
         #expect(store.discards == 1)
@@ -655,7 +648,7 @@ import EmiraCore
         // The last tick of a scroll emits its blits *and* `endTransition` in one batch; fading before
         // committing them would cross-fade away from a stale frame.
         let (executor, _, _, timeline, log) = Self.harness()
-        executor.execute([.setLayerFrame(LayerId(1), Self.rect(42)), .endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.setLayerFrame(LayerId(1), Self.rect(42)), .endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
 
         #expect(timeline.entries == ["beginFrame", "blit(1@42)", "endFrame",
                                      "closeCover@1", "dismiss@1", "discard"])
@@ -665,7 +658,7 @@ import EmiraCore
     @Test func everyPresentationRunEndsByReportingItWasPresented() {
         let (executor, _, _, timeline, log) = Self.harness()
         executor.onPresented = { timeline.record("presented") }
-        executor.execute([.setLayerFrame(LayerId(1), Self.rect(42)), .endTransition(MonitorId(1))],
+        executor.execute([.setLayerFrame(LayerId(1), Self.rect(42)), .endTransition(MonitorId(1), fade: Motion.animatedFade)],
                          feedback: log.sink)
         executor.execute([.setLayerFrame(LayerId(2), Self.rect(7))], feedback: log.sink)
 
@@ -676,7 +669,7 @@ import EmiraCore
 
     @Test func aFinishedCrossFadeAcksCrossfadeDone() {
         let (executor, _, _, _, log) = Self.harness()
-        executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
 
         #expect(log.events == [.crossfadeDone(MonitorId(1))])
     }
@@ -684,7 +677,7 @@ import EmiraCore
     @Test func anInFlightCrossFadeAcksNothingUntilItLands() {
         let (executor, surface, _, _, log) = Self.harness()
         surface.completesDismissal = false
-        executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
         #expect(log.events.isEmpty)
 
         surface.heldCompletion?()
@@ -703,7 +696,7 @@ import EmiraCore
             executor.execute([.setLayerFrame(LayerId(1), Self.rect(Double(step))),
                               .setLayerFrame(LayerId(2), Self.rect(Double(step)))], feedback: log.sink)
         }
-        executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
 
         #expect(counter.frames == 3)
     }
@@ -717,7 +710,7 @@ import EmiraCore
         executor.execute([.beginTransition(MonitorId(1), Self.bindings)], feedback: log.sink)
         executor.execute([.setLayerFrame(LayerId(1), Self.rect(0)),
                           .hideLayer(LayerId(2))], feedback: log.sink)
-        executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
 
         #expect(counter.frames == 1)
         #expect(surface.timeline.entries.contains("hide(2)"))
@@ -736,7 +729,7 @@ import EmiraCore
         executor.execute([.beginTransition(MonitorId(1), Self.bindings)], feedback: log.sink)
         executor.execute([.setLayerFrame(LayerId(1), Self.rect(0))], feedback: log.sink)
         executor.execute([.refreshLayer(LayerId(1)), .refreshLayer(LayerId(2))], feedback: log.sink)
-        executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+        executor.execute([.endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
 
         #expect(counter.frames == 1)
         #expect(surface.timeline.entries.contains("refresh(1)"))
@@ -764,7 +757,7 @@ import EmiraCore
         for _ in 0..<2 {
             executor.execute([.beginTransition(MonitorId(1), Self.bindings)], feedback: log.sink)
             executor.execute([.setLayerFrame(LayerId(1), Self.rect(0))], feedback: log.sink)
-            executor.execute([.endTransition(MonitorId(1))], feedback: log.sink)
+            executor.execute([.endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
         }
 
         #expect(counter.frames == 1)
@@ -774,7 +767,7 @@ import EmiraCore
         let (executor, _, truth, _, log) = Self.harness()
         executor.execute([.beginTransition(MonitorId(1), Self.bindings),
                           .setLayerFrame(LayerId(1), Self.rect(0)),
-                          .endTransition(MonitorId(1))], feedback: log.sink)
+                          .endTransition(MonitorId(1), fade: Motion.animatedFade)], feedback: log.sink)
 
         #expect(truth.batches.isEmpty)
     }

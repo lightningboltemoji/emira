@@ -496,7 +496,7 @@ import Testing
     @Test func aCoveredTransitionIsRecutAheadOfItsDismissal() throws {
         var config = EngineFix.halfWidth
         config.unfocusedOpacity = 0.7
-        config.transitionMode = .snap
+        config.snapAll = true
         var s = EngineFix.world(3, config: config)
         s = EngineFix.settle(s, Engine.reduce(s, .command(.focus(.left))).1)
         var effects: [Effect] = []

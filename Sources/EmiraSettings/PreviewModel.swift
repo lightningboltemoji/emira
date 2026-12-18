@@ -210,7 +210,7 @@ public enum PreviewModel {
                                 ?? handPoint(of: scene, offset: offset, metrics: metrics,
                                              hand: hand, phase: phase),
                             isPointerShown: scene.pointer.map {
-                                !($0.isHidden && config.hidesCursor)
+                                !($0.isHidden && config.hidesPointer)
                             } ?? false,
                             guides: GuideFrame.all(showing: raised(scene, raisedAt: raisedAt,
                                                                    phase: phase, config: config,
@@ -385,7 +385,7 @@ public enum PreviewModel {
 
     private static func warp(after scene: Scene, config: Config, offset: Double,
                              metrics: LayoutMetrics, from: Point?, pointerCaused: Bool) -> Point? {
-        let mode = config.mouseFollowsFocus
+        let mode = config.pointerFollowsFocus
         guard mode.warps(pointerCaused: pointerCaused) else { return nil }
         // Clamped into the working area, as the reducer clamps it, so a half-revealed column takes the
         // pointer to the part of itself on screen.

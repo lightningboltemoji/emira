@@ -8,10 +8,10 @@ import EmiraCore
     static let area = PreviewModelTests.workingArea
 
     static func config(followsMouse: Bool = false,
-                       followsFocus: MouseFollowsFocus = .off) -> Config {
+                       followsFocus: PointerFollowsFocus = .off) -> Config {
         var config = Config()
-        config.focusFollowsMouse = followsMouse
-        config.mouseFollowsFocus = followsFocus
+        config.focusFollowsPointer = followsMouse
+        config.pointerFollowsFocus = followsFocus
         return config
     }
 
@@ -27,7 +27,7 @@ import EmiraCore
         // so a ring that moved with the beat would move while the cursor was still in the window it
         // came from.
         let on = Self.config(followsMouse: true)
-        let take = try #require(Catalog.take(for: "focus.follows-mouse", config: on))
+        let take = try #require(Catalog.take(for: "focus.follows-pointer", config: on))
 
         var transferred: Double?
         var crossed: Double?
@@ -48,8 +48,8 @@ import EmiraCore
 
     @Test func offLeavesTheRingWhereItIsWhileTheCursorKeepsGoing() throws {
         let off = Self.config(followsMouse: false)
-        let mid = try Self.state("focus.follows-mouse", off, at: 1.5)
-        let after = try Self.state("focus.follows-mouse", off, at: 2.2)
+        let mid = try Self.state("focus.follows-pointer", off, at: 1.5)
+        let after = try Self.state("focus.follows-pointer", off, at: 2.2)
 
         #expect(mid.scene.focus == WindowId(41))
         #expect(after.scene.focus == WindowId(41))
@@ -59,19 +59,19 @@ import EmiraCore
 
     @Test func crossingIntoTheOffScreenColumnScrollsTheStripToRevealIt() throws {
         let on = Self.config(followsMouse: true)
-        let before = try Self.state("focus.follows-mouse", on, at: 2.3)
-        let after = try Self.state("focus.follows-mouse", on, at: 3.4)
+        let before = try Self.state("focus.follows-pointer", on, at: 2.3)
+        let after = try Self.state("focus.follows-pointer", on, at: 3.4)
 
         #expect(after.scene.focus == WindowId(43))
         #expect(after.scrollOffset > before.scrollOffset)
 
         let off = Self.config(followsMouse: false)
-        let never = try Self.state("focus.follows-mouse", off, at: 3.4)
+        let never = try Self.state("focus.follows-pointer", off, at: 3.4)
         #expect(never.scrollOffset == before.scrollOffset)
     }
 
     @Test func theThirdColumnStartsPartlyOffTheRightEdge() throws {
-        let state = try Self.state("focus.follows-mouse", Self.config(), at: 0)
+        let state = try Self.state("focus.follows-pointer", Self.config(), at: 0)
         let third = try #require(state.frames[WindowId(43)])
         #expect(third.minX < Self.area.maxX)
         #expect(third.maxX > Self.area.maxX)
@@ -79,22 +79,22 @@ import EmiraCore
 
     // `mouse.follows-focus` — four rungs, and every one gets a distinct picture.
 
-    static func rests(_ rung: MouseFollowsFocus) throws -> [Point] {
+    static func rests(_ rung: PointerFollowsFocus) throws -> [Point] {
         let config = Self.config(followsFocus: rung)
         // Sampled at the end of each beat's hold, where the travel has finished.
-        return try [2.3, 3.7, 6.2].map { try #require(Self.state("mouse.follows-focus", config, at: $0).pointer) }
+        return try [2.3, 3.7, 6.2].map { try #require(Self.state("pointer.follows-focus", config, at: $0).pointer) }
     }
 
     @Test func beatASeparatesOff() throws {
         // Focus moves to a window the pointer is not in: `off` leaves it, the other three send it.
         let config = Self.config(followsFocus: .off)
-        let before = try #require(Self.state("mouse.follows-focus", config, at: 0.9).pointer)
-        let after = try #require(Self.state("mouse.follows-focus", config, at: 2.3).pointer)
+        let before = try #require(Self.state("pointer.follows-focus", config, at: 0.9).pointer)
+        let after = try #require(Self.state("pointer.follows-focus", config, at: 2.3).pointer)
         #expect(before == after)
 
-        for rung in [MouseFollowsFocus.lazy, .exceptHover, .force] {
+        for rung in [PointerFollowsFocus.lazy, .exceptHover, .force] {
             let live = Self.config(followsFocus: rung)
-            let moved = try #require(Self.state("mouse.follows-focus", live, at: 2.3).pointer)
+            let moved = try #require(Self.state("pointer.follows-focus", live, at: 2.3).pointer)
             #expect(moved != before, "\(rung) should have sent the pointer after focus")
         }
     }
@@ -103,14 +103,14 @@ import EmiraCore
         // The pointer crosses a seam and moves focus itself. `force` yanks the cursor to the centre,
         // visibly away from the spot the hand aimed at; the other two leave it where it was put.
         let aimed = PointerAt.inside(WindowId(21), x: 0.3, y: 0.72)
-        for rung in [MouseFollowsFocus.off, .lazy, .exceptHover] {
+        for rung in [PointerFollowsFocus.off, .lazy, .exceptHover] {
             let config = Self.config(followsFocus: rung)
-            let state = try Self.state("mouse.follows-focus", config, at: 3.7)
+            let state = try Self.state("pointer.follows-focus", config, at: 3.7)
             let cursor = try #require(state.pointer)
             let intended = try #require(aimed.point(frames: state.frames, workingArea: Self.area))
             #expect(abs(cursor.x - intended.x) < 0.5, "\(rung) should leave the hand's own spot alone")
         }
-        let forced = try Self.state("mouse.follows-focus", Self.config(followsFocus: .force), at: 3.7)
+        let forced = try Self.state("pointer.follows-focus", Self.config(followsFocus: .force), at: 3.7)
         let cursor = try #require(forced.pointer)
         let centre = try #require(forced.frames[forced.scene.focus]).center
         #expect(abs(cursor.x - centre.x) < 0.5)
@@ -119,13 +119,13 @@ import EmiraCore
     @Test func beatBSeparatesLazy() throws {
         // Focus lands on the window the pointer is already inside. `lazy` declines and the pointer does
         // not twitch; `except-hover` and `force` recentre.
-        let lazyState = try Self.state("mouse.follows-focus", Self.config(followsFocus: .lazy), at: 6.2)
+        let lazyState = try Self.state("pointer.follows-focus", Self.config(followsFocus: .lazy), at: 6.2)
         let lazyCursor = try #require(lazyState.pointer)
         let lazyCentre = try #require(lazyState.frames[lazyState.scene.focus]).center
         #expect(abs(lazyCursor.x - lazyCentre.x) > 1)
 
-        for rung in [MouseFollowsFocus.exceptHover, .force] {
-            let state = try Self.state("mouse.follows-focus", Self.config(followsFocus: rung), at: 6.2)
+        for rung in [PointerFollowsFocus.exceptHover, .force] {
+            let state = try Self.state("pointer.follows-focus", Self.config(followsFocus: rung), at: 6.2)
             let cursor = try #require(state.pointer)
             let centre = try #require(state.frames[state.scene.focus]).center
             #expect(abs(cursor.x - centre.x) < 0.5, "\(rung) should recentre")
@@ -134,7 +134,7 @@ import EmiraCore
 
     @Test func everyRungGetsADistinctReading() throws {
         var seen: [[Point]] = []
-        for rung in MouseFollowsFocus.allCases {
+        for rung in PointerFollowsFocus.allCases {
             let rests = try Self.rests(rung)
             #expect(!seen.contains(rests), "\(rung) is indistinguishable from a rung above it")
             seen.append(rests)
@@ -145,7 +145,7 @@ import EmiraCore
 
     @Test func aScriptedTravelAcceleratesCoastsAndDeceleratesAndIsBowed() throws {
         let config = Self.config(followsMouse: true)
-        let take = try #require(Catalog.take(for: "focus.follows-mouse", config: config))
+        let take = try #require(Catalog.take(for: "focus.follows-pointer", config: config))
         func at(_ t: Double) throws -> Point {
             try #require(PreviewModel.state(of: take, at: t, config: config,
                                             workingArea: Self.area).pointer)
@@ -165,7 +165,7 @@ import EmiraCore
         // Easing the pace must not move the destination or the moment it is reached, or every beat
         // scheduled after a travel drifts.
         let config = Self.config(followsMouse: true)
-        let take = try #require(Catalog.take(for: "focus.follows-mouse", config: config))
+        let take = try #require(Catalog.take(for: "focus.follows-pointer", config: config))
         func at(_ t: Double) throws -> Point {
             try #require(PreviewModel.state(of: take, at: t, config: config,
                                             workingArea: Self.area).pointer)
