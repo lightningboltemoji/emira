@@ -124,6 +124,19 @@ import EmiraCore
     outer-gap = 8
     """#
 
+    /// A sub-table written as dotted keys under its parent's header, which no `[header]` may then name.
+    static let dotted = """
+    [animation]
+    cover = "immediate"
+    scroll.stiffness = 400
+    """
+
+    /// A sub-table written inline, which opens and closes on its one line.
+    static let inline = """
+    [animation]
+    scroll = { stiffness = 400 }
+    """
+
     static let corpus: [File] = [
         File(name: "Tanner's own file", text: real),
         File(name: "CRLF", text: crlf),
@@ -132,6 +145,8 @@ import EmiraCore
         File(name: "window rules", text: windowRules),
         File(name: "displays", text: displays),
         File(name: "literal strings", text: literalStrings),
+        File(name: "dotted keys", text: dotted),
+        File(name: "inline table", text: inline),
         File(name: "empty", text: ""),
         File(name: "nothing but a comment", text: "# not a setting in sight\n"),
     ]
@@ -220,6 +235,98 @@ import EmiraCore
         try document.set("animation.cover", to: .string("immediate"))
         #expect(document.rendered == "[animation]\ncover = \"immediate\"\n\n[layout]\ncolumn-gap = 8\n")
         #expect(document.config.coverMode == .immediate)
+    }
+
+    @Test func aKeyInATableMadeByDottedKeysIsWrittenDottedUnderTheHeader() throws {
+        var document = try ConfigDocument(Self.dotted + "\n")
+        try document.set("animation.scroll.damping-ratio", to: .number(0.9))
+        #expect(document.rendered == """
+        [animation]
+        cover = "immediate"
+        scroll.stiffness = 400
+        scroll.damping-ratio = 0.9
+
+        """)
+        #expect(document.config.scrollSpring.stiffness == 400)
+        #expect(document.config.scrollSpring.dampingRatio == 0.9)
+    }
+
+    @Test func aKeyInATopLevelDottedTableJoinsTheTopLevelKeys() throws {
+        var document = try ConfigDocument("animation.scroll.stiffness = 400\n\n[layout]\ncolumn-gap = 8\n")
+        try document.set("animation.scroll.damping-ratio", to: .number(0.9))
+        #expect(document.rendered == """
+        animation.scroll.stiffness = 400
+        animation.scroll.damping-ratio = 0.9
+
+        [layout]
+        column-gap = 8
+
+        """)
+        #expect(document.config.scrollSpring.stiffness == 400)
+        #expect(document.config.scrollSpring.dampingRatio == 0.9)
+    }
+
+    @Test func aNewSubtableIsHeadedBesideItsParent() throws {
+        var document = try ConfigDocument("[animation]\ncover = \"immediate\"\n\n[layout]\ncolumn-gap = 8\n")
+        try document.set("animation.scroll.stiffness", to: .number(400))
+        #expect(document.rendered == """
+        [animation]
+        cover = "immediate"
+
+        [animation.scroll]
+        stiffness = 400
+
+        [layout]
+        column-gap = 8
+
+        """)
+    }
+
+    @Test func aNewSubtableFollowsItsParentsOtherSubtables() throws {
+        var document = try ConfigDocument("""
+        [animation]
+        cover = "immediate"
+
+        [animation.scroll]
+        stiffness = 400
+
+        [layout]
+        column-gap = 8
+
+        """)
+        try document.set("animation.resize.stiffness", to: .number(300))
+        #expect(document.rendered == """
+        [animation]
+        cover = "immediate"
+
+        [animation.scroll]
+        stiffness = 400
+
+        [animation.resize]
+        stiffness = 300
+
+        [layout]
+        column-gap = 8
+
+        """)
+    }
+
+    @Test func aValueInAnInlineTableIsReplacedInPlace() throws {
+        var document = try ConfigDocument(Self.inline)
+        try document.set("animation.scroll.stiffness", to: .number(500))
+        #expect(document.rendered == "[animation]\nscroll = { stiffness = 500 }")
+        #expect(document.config.scrollSpring.stiffness == 500)
+    }
+
+    @Test func anInlineTableRefusesAKeyAddedOrRemoved() throws {
+        var document = try ConfigDocument(Self.inline)
+        let added = #expect(throws: ConfigSyntaxError.self) {
+            try document.set("animation.scroll.damping-ratio", to: .number(0.9))
+        }
+        #expect(added?.description == "line 2: 'animation.scroll.damping-ratio' is in an inline table, "
+                + "which can't be edited here — write that table under a [header] of its own first")
+        #expect(throws: ConfigSyntaxError.self) { try document.remove("animation.scroll.stiffness") }
+        #expect(document.rendered == Self.inline)
     }
 
     @Test func aFileWithNoTableAtAllGetsOneAppended() throws {

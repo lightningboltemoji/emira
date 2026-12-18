@@ -265,6 +265,53 @@ struct TOMLTable: Equatable {
         table(at: path[...])?.extent
     }
 
+    /// The tables `path` walks through, shallowest first, as far as they exist.
+    func tables(along path: [String]) -> [TOMLTable] {
+        var found: [TOMLTable] = []
+        for depth in path.indices {
+            guard let table = table(at: path[...depth]) else { break }
+            found.append(table)
+        }
+        return found
+    }
+
+    /// The end of the last statement written under no header: the document's own run, which has no
+    /// extent since nothing opens it.
+    var topLevelEnd: String.Index? {
+        var latest: String.Index?
+        for entry in entries.values {
+            let end: String.Index?
+            switch entry {
+            case .value(let value):
+                end = value.span?.statement.upperBound
+            case .table(let child) where child.origin == .dotted:
+                end = child.topLevelEnd
+            default:
+                end = nil
+            }
+            if let end, latest.map({ end > $0 }) ?? true { latest = end }
+        }
+        return latest
+    }
+
+    /// The end of the last header block written for this table or any table under it, wherever in the
+    /// file that block is.
+    var blockEnd: String.Index? {
+        var latest = extent?.upperBound
+        func consider(_ end: String.Index?) {
+            guard let end else { return }
+            if latest.map({ end > $0 }) ?? true { latest = end }
+        }
+        for entry in entries.values {
+            switch entry {
+            case .value:               continue
+            case .table(let child):    consider(child.blockEnd)
+            case .array(let elements): for element in elements { consider(element.blockEnd) }
+            }
+        }
+        return latest
+    }
+
     var firstHeaderStart: String.Index? {
         var earliest: String.Index?
         collectExtents { start in
